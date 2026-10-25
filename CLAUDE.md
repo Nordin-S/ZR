@@ -54,6 +54,9 @@ This is the user's daily-driver laptop (Omarchy + Hyprland + NVIDIA).
 
 ## Commands
 
+- Dev loop: `./dev.sh <command>` (`./dev.sh help`): `host`, `apk`, `install`, `launch`, `deploy`, `all`,
+  `stream <win>`, `logs`. Prefer it over retyping the commands below.
+
 - Build plugin: `make -C hypr` → `hypr/build/zr-hypr.so` (headers come from hyprpm's cache and must
   match the running Hyprland. Run `hyprpm update` after a Hyprland upgrade.)
 - Nested dev Hyprland: `hypr/dev/run-nested.sh`. It uses `hypr/dev/nested.lua`, never Omarchy's config.
