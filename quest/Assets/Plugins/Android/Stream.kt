@@ -29,6 +29,13 @@ class Stream(private val host: String, private val port: Int) {
     /** Stream size as `width shl 16 or height`, 0 before the first HELLO. Packed so Unity never reads a torn pair. */
     @Volatile var size = 0
         private set
+    /**
+     * Decoder output as `bufW shl 48 or bufH shl 32 or picW shl 16 or picH`, 0 until it is known. The decoder
+     * pads its buffers to its block alignment and the overlay shows the whole buffer, ignoring the crop, so
+     * Unity crops to the picture itself.
+     */
+    @Volatile var crop = 0L
+        private set
     @Volatile var framesDecoded = 0L
         private set
 
@@ -94,6 +101,7 @@ class Stream(private val host: String, private val port: Int) {
                         // this decoder renders into.
                         decoder?.release()
                         decoder = null
+                        crop = 0
                         val target = awaitSurface((w shl 16) or h) ?: return
                         decoder = Decoder(target, w, h, out, received)
                         send(out, READY, 0) {}
@@ -185,6 +193,7 @@ class Stream(private val host: String, private val port: Int) {
         try {
             while (alive[0]) {
                 val index = dec.dequeueOutputBuffer(info, 10_000)
+                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) publishCrop(dec.outputFormat)
                 if (index < 0) continue
                 dec.releaseOutputBuffer(index, true)
                 val decoded = System.nanoTime()
@@ -200,6 +209,15 @@ class Stream(private val host: String, private val port: Int) {
         } catch (e: Exception) {
             if (alive[0]) Log.w(TAG, "decoder output: $e")
         }
+    }
+
+    private fun publishCrop(f: MediaFormat) {
+        val bufW = f.getInteger(MediaFormat.KEY_WIDTH)
+        val bufH = f.getInteger(MediaFormat.KEY_HEIGHT)
+        val picW = if (f.containsKey("crop-right")) f.getInteger("crop-right") - f.getInteger("crop-left") + 1 else bufW
+        val picH = if (f.containsKey("crop-bottom")) f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1 else bufH
+        Log.i(TAG, "decoder output: buffer ${bufW}x$bufH, picture ${picW}x$picH ($f)")
+        crop = (bufW.toLong() shl 48) or (bufH.toLong() shl 32) or (picW.toLong() shl 16) or picH.toLong()
     }
 
     private fun ping(out: OutputStream, alive: BooleanArray) {

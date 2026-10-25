@@ -13,6 +13,7 @@ public class ZrStream : MonoBehaviour
     OVROverlay overlay;
     AndroidJavaObject stream;
     int shownSize; // the plugin's packed stream size the overlay was built for
+    long shownCrop;
     bool surfaceGiven;
 
     void Start()
@@ -42,6 +43,7 @@ public class ZrStream : MonoBehaviour
                 // OVROverlay only fetches the layer's surface while this is zero, and keeps it across a disable.
                 overlay.externalSurfaceObject = IntPtr.Zero;
                 surfaceGiven = false;
+                shownCrop = 0;
                 return; // recreate next frame, once the old layer is gone
             }
             int w = size >> 16, h = size & 0xffff;
@@ -62,6 +64,21 @@ public class ZrStream : MonoBehaviour
             args[1].i = shownSize;
             AndroidJNI.CallVoidMethod(stream.GetRawObject(), method, args);
             surfaceGiven = true;
+        }
+
+        long crop = stream.Call<long>("getCrop");
+        if (crop != 0 && crop != shownCrop && size == shownSize && overlay.enabled)
+        {
+            float bufW = (crop >> 48) & 0xffff, bufH = (crop >> 32) & 0xffff;
+            float picW = (crop >> 16) & 0xffff, picH = crop & 0xffff;
+            // The picture is the buffer's top-left corner; the decoder's alignment padding is right and below.
+            // Rect y runs bottom-up, so the top rows start at 1 - height.
+            var src = new Rect(0, 1 - picH / bufH, picW / bufW, picH / bufH);
+            var dest = new Rect(0, 0, 1, 1);
+            overlay.overrideTextureRectMatrix = true;
+            overlay.SetSrcDestRects(src, src, dest, dest);
+            shownCrop = crop;
+            Debug.Log($"zr: crop {picW}x{picH} of {bufW}x{bufH}");
         }
     }
 
