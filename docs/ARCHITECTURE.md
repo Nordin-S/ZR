@@ -51,6 +51,15 @@ client wl_buffer ──(compositor blit, P1 | direct import, P5)──▶ dmabuf
 
 - Capture is **damage-driven**: no damage ⇒ no frame ⇒ no bandwidth.
 - Each frame carries the window geometry it was captured at, so input mapping stays correct during resizes.
+- A resize shows up as a capture frame failing with `buffer_constraints`. The host reallocates its buffer
+  and renegotiates on the same connection (new HELLO → headset rebuilds its decoder and overlay → READY →
+  fresh encoder). The headset releases its decoder *before* it exposes the new size, because Unity destroys
+  the old surface as soon as it sees that size. Reconnecting on each resize used to freeze the panel for
+  ~1 s per size and leave it stuck at its first shape.
+- The Quest decoder pads its output buffers to its block alignment and reports the picture as a crop rect.
+  The OVROverlay external surface shows the whole buffer and ignores the crop, so the headset sets the
+  overlay's source rect from the decoder's output format. Without that, black strips appear right and
+  bottom, sized by how far the window size is from the alignment.
 - Panel rendering modes:
   - **Overlay layer** (default): crispest text; always drawn above scene geometry.
   - **Underlay + hole-punch**: lets 3D objects (pets, avatar) pass in front of panels.

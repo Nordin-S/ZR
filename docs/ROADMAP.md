@@ -43,10 +43,15 @@ and windows on the headless output update continuously.
 Goal: a live window in the Quest.
 
 - [ ] `proto/` v0: control messages (hello, window list, geometry, clock sync) + video framing
-- [ ] Transport over USB: `adb reverse` TCP
-- [ ] Android native plugin: socket reader, MediaCodec low-latency HEVC decode into a Surface
+      (`proto/wire.md`: HELLO, clock sync and video framing done. HELLO is resent on resize. Window list and
+      geometry not yet)
+- [x] Transport over USB: `adb reverse` TCP
+- [x] Android native plugin: socket reader, MediaCodec low-latency HEVC decode into a Surface
 - [ ] Unity: OVROverlay external-surface quad fed by the decoder; fallback in-scene texture path
+      (overlay quad done: follows window resizes, crops the decoder's alignment padding. Fallback not yet)
 - [ ] Clock sync + timestamp overlay test window → end-to-end latency measurement
+      (clock sync done; `zr-host stream` prints presented→sent/received/decoded p50/p95. Not yet measured
+      against the exit criteria, and resize renegotiation time during a drag not yet measured)
 
 **Exit:** a window shows live in the headset at native refresh with no judder on head motion.
 Window-content latency (capture → photon) p95 < 40 ms over USB. Text readable at a normal viewing distance.
@@ -132,7 +137,7 @@ A pet/avatar reacts to scene and desktop events.
 | Unity editor unstable on Hyprland/XWayland | P0 | Found in P0 before any pipeline code exists. Fallback: Godot 4 |
 | No Quest Link on Linux ⇒ slow iteration | P0+ | Desktop mock mode; keep headset-only code thin; incremental builds |
 | CUDA import of Hyprland-allocated dmabufs (modifiers) | P1 | Allocate buffers ourselves with modifiers CUDA accepts; Vulkan interop fallback |
-| OVROverlay external surface glitches (reconnect on shape change) | P2 | Recreate surface on shape change; in-scene texture fallback |
+| OVROverlay external surface glitches (reconnect on shape change) | P2 | Done: overlay recreated on each HELLO (no reconnect) and cropped to the decoder's picture. Open: in-scene texture fallback |
 | Hyprland updates break plugin ABI | P5 | `IgnorePkg` pin, nested testing, automatic fallback to protocol path |
 | NVENC session cap with many windows | P4 | Atlas stream for background windows |
 | Quest 2 GPU budget vs "high fidelity" goals | P8 | Mobile-first art budget; Unity project stays portable to Quest 3 |
