@@ -1,0 +1,143 @@
+# zr — Architecture
+
+XR desktop for Hyprland on Meta Quest 2. Linux windows become live, interactive panels in a
+headset-rendered 3D space.
+
+## Decisions (2026-10-25)
+
+| Area | Decision | Notes |
+|---|---|---|
+| Rendering topology | **Headset renders the scene (Option B)**; host streams individual windows | Head tracking is native/local; only window *content* crosses the network |
+| Headset app | **Unity 6 LTS + Meta XR SDK** + native Android plugin for video | See "Engine choice" |
+| Window capture | **Start:** `ext-image-copy-capture-v1` (foreign-toplevel source) → dmabuf. **Target:** Hyprland plugin (`zr-hypr`) with direct client-buffer access | Capture path stays as fallback when the plugin ABI breaks |
+| Encode | NVENC **HEVC** low-latency, per window | Turing: no AV1 encode; Quest 2: no AV1 decode |
+| Input | **Start:** uinput (absolute tablet + keyboard). **Target:** plugin injects per-surface (no cursor/focus stealing) | |
+| Hidden-window throttling | Dedicated **headless output** hosts VR windows | Clients keep receiving frame callbacks; arbitrary resolution |
+| Transport | USB first (`adb reverse`, TCP), Wi-Fi/UDP later | |
+| Shell | VR-native shell fed by a host **shell bridge**; Omarchy's Quickshell left untouched | Policy file controls what is exposed |
+| AI | Later phase; host owns a spatial scene graph exposed via MCP; per-window AI visibility toggle, default **off** | |
+
+## Hardware facts this design relies on
+
+- Hyprland renders on the GTX 1660 Ti (`AQ_DRM_DEVICES=/dev/dri/card1:/dev/dri/card2`, card1 = NVIDIA),
+  so window buffers and NVENC share a GPU — no cross-GPU copy.
+- NVIDIA proprietary driver 610.x (nvidia-open-dkms). Consumer NVENC session cap ≈ 8.
+- Root FS is btrfs with snapper + limine-snapper-sync (bootable rollback).
+- Quest 2: Adreno 650, H.264/HEVC hardware decode, 72/90 Hz (120 Hz experimental).
+
+## Components
+
+```
+zr/
+├─ host/        zr-host   Rust daemon: capture, encode, transport, input, scene-state authority, shell bridge
+├─ hypr/        zr-hypr   Hyprland plugin (C++): zero-copy buffers, per-surface input, offscreen control
+├─ ctl/         zr-ctl    CLI for Hyprland keybinds / scripting (talks to zr-host over a unix socket)
+├─ proto/                 Wire schema shared by Rust and C# (protobuf for control; raw NAL units for video)
+├─ quest/       Unity project (zr-quest)
+│  └─ native/   Android plugin (Kotlin + C++): sockets, MediaCodec → Surface, clock sync
+└─ mcp/         zr-mcp    (later) MCP server exposing scene graph + desktop to AI agents
+```
+
+## Outbound pipeline (window → headset)
+
+```
+client wl_buffer ──(compositor blit, P1 | direct import, P5)──▶ dmabuf (NVIDIA, GBM)
+   ──▶ CUDA external-memory import ──▶ NVENC HEVC (low-latency, intra-refresh, no B-frames)
+   ──▶ framed NAL units + {window_id, frame_id, geometry, capture_ts}
+   ──▶ adb-reverse TCP (USB) | UDP+FEC (Wi-Fi)
+   ──▶ MediaCodec (low-latency mode) decoding straight into an Android Surface
+   ──▶ OVROverlay external-surface compositor layer (sharpest text, zero-copy on headset)
+```
+
+- Capture is **damage-driven**: no damage ⇒ no frame ⇒ no bandwidth.
+- Each frame carries the window geometry it was captured at, so input mapping stays correct during resizes.
+- Panel rendering modes:
+  - **Overlay layer** (default): crispest text; always drawn above scene geometry.
+  - **Underlay + hole-punch**: lets 3D objects (pets, avatar) pass in front of panels.
+  - **In-scene texture** (SurfaceTexture → OES): for effects/curvature; lowest clarity.
+- More windows than NVENC sessions: pack inactive windows into a shared atlas stream at low rate;
+  dedicated sessions for the focused / gazed-at windows.
+
+## Inbound pipeline (headset → window)
+
+```
+ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ + window pos on headless output
+   ─▶ P3: uinput abs tablet event (global layout coords)  |  P5: zr-hypr sends wl_pointer to target surface
+```
+
+### Input modes (headset-local state machine; mode switch never waits on the host)
+
+| Mode | Ray / hands | Keyboard (VR + laptop) | Enter / leave |
+|---|---|---|---|
+| **Scene** | Move/scale/arrange panels, shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode |
+| **Pointer** | Hover = cursor motion on the hit window; click focuses + clicks | To Hyprland-focused window | Ray enters a panel |
+| **Captured** | All controller input to the window (games, drawing, fullscreen apps) | To the window | Explicit action (e.g. double-click title / button); leave with release chord |
+
+- Release chord is handled on the headset (and mirrored by a Hyprland keybind → `zr-ctl release`), so it
+  always works even if the host or the app hangs.
+- Hyprland focus is kept in sync with the VR-selected panel (`focuswindow`), so the physical laptop
+  keyboard types where the user is looking/working.
+
+## Headless VR output
+
+- `hyprctl output create headless zr-0`, sized large; VR-managed windows are moved there as floating.
+- Keeps windows rendering while invisible on physical monitors; lets panel size in VR drive real window
+  size (`resizewindowpixel`); scale factor > 1 for supersampled text.
+- Physical monitors remain usable; user can pull a window back to a physical monitor at any time.
+
+## Shell bridge (VR replacement for Quickshell surfaces)
+
+Omarchy's shell runs from `/usr/share/omarchy/shell` and owns `org.freedesktop.Notifications` and the
+StatusNotifier watcher. We do **not** modify it (it is overwritten by updates). The bridge reads:
+
+| Feature | Source |
+|---|---|
+| Windows, workspaces, focus, titles | Hyprland IPC event socket (`.socket2.sock`) |
+| App launcher | XDG `.desktop` entries |
+| Notifications | D-Bus monitor on `org.freedesktop.Notifications` (read-only) |
+| Tray | `StatusNotifierWatcher.RegisteredStatusNotifierItems` |
+| Media | MPRIS |
+| Volume | PipeWire / WirePlumber |
+| Battery / network | UPower / NetworkManager |
+| Theme | Omarchy current theme colors → VR UI theme |
+| Omarchy actions | `omarchy-*` commands (allowlisted) |
+
+`~/.config/zr/policy.toml` controls exposure: app/window allow- and deny-lists (by class/title regex),
+which shell modules appear in VR, never-stream rules (e.g. password managers), and per-window AI
+visibility defaults.
+
+## Scene graph & AI (later)
+
+`zr-host` is the single source of truth for: windows (id, app, title, pose, size, ai_visible), scene
+objects, environment, NPC state. The headset mirrors it. `zr-mcp` exposes read/write tools so an agent
+can reason about "what is where" and act (arrange panels, drive NPC intents, operate apps).
+Window pixels/titles reach AI **only** when that window's `ai_visible` is on — enforced in `zr-host`,
+not the headset. NPCs: AI decides high-level intents (go to, look at, say, emote); animation and
+navigation run locally on the headset.
+
+## Engine choice
+
+Unity over Unreal, for this machine and headset:
+
+- **Linux workflow:** Unity ships a Linux editor and builds Android/Quest APKs from it. On Linux, Unreal's
+  Android support means building the engine from source (large disk use, hours of compiling on an i7-9750H).
+- **Quest ecosystem:** Meta's SDKs, Interaction SDK, avatars and passthrough samples are Unity-first.
+  OVROverlay external surfaces give MediaCodec output a zero-copy path into compositor layers.
+- **Fidelity ceiling is the Quest 2 GPU, not the engine.** Lumen/Nanite don't run on Quest. High-fidelity
+  scenes on Quest 2 mean baked lighting, LODs and careful materials, which Unity handles well.
+- **Known Unity-on-Linux friction:** official support targets Ubuntu + X11, so on Hyprland the editor runs
+  through XWayland. There's no Quest Link on Linux, so expect build-and-sideload loops. Mitigation: a
+  desktop mock mode (mouse/keyboard standing in for controllers) for most iteration.
+- **Fallback:** Godot 4 (native Linux, OpenXR on Quest) if Unity's Linux friction proves unacceptable.
+  It has a lower fidelity ceiling and a smaller asset ecosystem.
+
+## Safety rules
+
+- No kernel modules, no driver changes, no edits to `AQ_DRM_DEVICES` or Omarchy-owned files.
+- Only system change: a udev rule granting `/dev/uinput` access (currently `root:root 660`). Reversible.
+- Snapper snapshot before every system package install; verify it is listed in the Limine menu.
+- Plugin development in **nested Hyprland** first; load in the real session only via `hyprctl plugin load`
+  (never autoloaded) until stable. TTY fallback: Ctrl+Alt+F3.
+- Pin `hyprland` in `IgnorePkg` while the plugin is in use; update deliberately and rebuild.
+- `zr-host` degrades gracefully: plugin missing/incompatible ⇒ protocol capture + uinput.
+- Quest: sideloaded APK only; uninstall restores stock state.

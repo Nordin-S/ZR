@@ -1,0 +1,23 @@
+# Build outputs
+/hypr/build/
+*.so
+*.o
+
+# Rust
+/target/
+
+# Unity (project lives in quest/)
+/quest/[Ll]ibrary/
+/quest/[Tt]emp/
+/quest/[Oo]bj/
+/quest/[Bb]uild/
+/quest/[Bb]uilds/
+/quest/[Ll]ogs/
+/quest/[Uu]ser[Ss]ettings/
+/quest/*.csproj
+/quest/*.sln
+/quest/*.slnx
+/quest/.vscode/
+*.apk
+*.aab
+/quest/.utmp/

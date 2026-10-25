@@ -1,0 +1,133 @@
+# zr — Roadmap
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the decisions behind this. Phases are sequential unless noted.
+Every phase ends with measured exit criteria. P3 is the deliverable from the original spec: a desktop
+window updating live in 3D that accepts clicks injected from VR.
+
+---
+
+## P0 — Foundations & safety rails
+Goal: remove the biggest unknowns (Unity on this Linux box, building for Quest) before writing pipeline code.
+
+- [x] Snapper snapshot; confirm it's listed in the Limine menu
+- [x] `git init` (component directories are created when their phase starts)
+- [x] `/dev/uinput` writable without sudo (already granted via `uaccess` by `steam-devices`; no custom rule needed)
+- [x] Unity Hub (AUR) + Unity 6.3 LTS (6000.3.27f1) + Android Build Support (SDK/NDK/OpenJDK) + Meta XR Core SDK 207.0.1
+- [x] Quest 2: adb authorized over USB (Android 14, build 52322490017100150)
+- [x] Unity project `quest/`: Android/OpenXR/Meta Quest settings, `Hello.unity`, APK builds and launches
+      (OpenXR session created on the Quest 2)
+- [x] Nested Hyprland dev session runs; build an empty `zr-hypr` plugin skeleton and load it **there**
+- [ ] Add `hyprland` to `IgnorePkg` (only once plugin work starts)
+
+**Exit (met 2026-10-25):** a Unity "hello cube" APK built on this laptop runs on the Quest 2. The nested Hyprland loads the
+empty plugin. No changes to the live session.
+
+## P1 — Host capture & encode
+Goal: prove the host half of the pipeline with numbers.
+
+- [ ] `zr-host` (Rust): enumerate toplevels (`ext-foreign-toplevel-list`), capture one window via
+      `ext-image-copy-capture-v1` into GBM dmabufs, damage-driven
+- [ ] dmabuf → CUDA import → NVENC HEVC (low-latency preset, intra refresh, no B-frames)
+- [ ] Headless output `zr-0`: move a test window there; confirm Chromium/Electron keep rendering
+- [ ] Instrumentation: capture_ts, encode-done ts, per-frame sizes; dump stream to file for checking
+
+**Exit:** 1080p window at ≥ 90 fps, capture + encode p95 < 8 ms, no CPU pixel copies (verified),
+and windows on the headless output update continuously.
+
+## P2 — Stream to headset
+Goal: a live window in the Quest.
+
+- [ ] `proto/` v0: control messages (hello, window list, geometry, clock sync) + video framing
+- [ ] Transport over USB: `adb reverse` TCP
+- [ ] Android native plugin: socket reader, MediaCodec low-latency HEVC decode into a Surface
+- [ ] Unity: OVROverlay external-surface quad fed by the decoder; fallback in-scene texture path
+- [ ] Clock sync + timestamp overlay test window → end-to-end latency measurement
+
+**Exit:** a window shows live in the headset at native refresh with no judder on head motion.
+Window-content latency (capture → photon) p95 < 40 ms over USB. Text readable at a normal viewing distance.
+
+## P3 — Input back (spec prototype ✔)
+Goal: interact with the window from VR.
+
+- [ ] Ray/panel intersection → UV → window px → global coords (using frame geometry)
+- [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
+- [ ] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
+- [ ] Hyprland focus sync on panel click
+- [ ] Laptop keyboard types into the VR-focused window
+
+**Exit:** click, drag, scroll and type in a browser and a terminal from VR. Pointer error < 2 px.
+Input-to-visible-response p95 < 60 ms. Recorded demo.
+
+## P4 — Multi-window spatial window manager
+Goal: a usable desktop.
+
+- [ ] Window lifecycle sync (open/close/title/app icon) from Hyprland IPC events
+- [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
+- [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
+- [ ] Panel resize ⇒ host window resize on `zr-0`; scale > 1 for supersampled text
+- [ ] Layout persistence (per workspace / per app rules)
+- [ ] Captured mode (input mode v2) for games/drawing apps
+- [ ] Send a window back to a physical monitor and pull it in again
+
+**Exit:** 6+ windows open simultaneously at stable headset frame rate. Daily-drivable for an hour of
+browsing, terminal and editor use.
+
+## P5 — Hyprland plugin `zr-hypr`
+Goal: maximum control and minimum overhead. Developed in nested Hyprland, then loaded at runtime.
+
+- [ ] Direct client-buffer access (skip the compositor blit) with explicit sync
+- [ ] Per-surface input injection: no cursor movement or focus stealing on the physical desktop
+- [ ] Offscreen/unmapped window control; frame-callback pacing tied to headset refresh
+- [ ] Version handshake with `zr-host`; automatic fallback to P1/P3 paths
+
+**Exit:** measured latency/GPU-time improvement over P1. Physical cursor unaffected by VR input.
+A plugin failure leaves the session usable (falls back automatically).
+
+## P6 — VR shell & policy
+Goal: replace Quickshell's role inside VR, under user control.
+
+- [ ] Shell bridge in `zr-host` (Hyprland IPC, .desktop, notifications, tray, MPRIS, PipeWire,
+      UPower, NetworkManager, Omarchy theme)
+- [ ] VR UI: launcher, workspace/window switcher, notifications, media, volume, tray, status
+- [ ] `~/.config/zr/policy.toml`: exposed apps/windows, shell modules, never-stream rules
+- [ ] Omarchy theme → VR UI theme sync
+
+**Exit:** a full session works without taking the headset off to use the desktop shell. Denied windows
+never leave the host (verified).
+
+## P7 — Wireless
+- [ ] UDP transport, FEC, adaptive bitrate per window, jitter buffer tuning
+- [ ] Wi-Fi setup guidance (dedicated 5 GHz / 6 GHz, laptop hotspot option), link monitor in VR
+
+**Exit:** P2/P3 latency targets within +15 ms over Wi-Fi. No visible artifacts at normal motion.
+
+## P8 — Environments & content pipeline
+- [ ] Install Blender (repo) + blender-mcp; install a Unity MCP server (pick one at that time)
+- [ ] Quest 2 performance budget doc (draw calls, tris, baked lighting, texture memory)
+- [ ] Environment/theme system (swappable scenes, skyboxes, passthrough mode)
+- [ ] Underlay + hole-punch panel mode so 3D objects can appear in front of panels
+
+**Exit:** 2+ themed environments at stable 90 Hz with 6 panels open.
+
+## P9 — AI layer
+- [ ] Scene graph API in `zr-host`; `zr-mcp` server (read scene/windows, arrange panels, operate apps)
+- [ ] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
+- [ ] Voice input → agent → actions (input layer + `hyprctl` + AT-SPI)
+- [ ] NPCs: pet and avatar driven by AI intents; local animation and navigation on the headset
+
+**Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
+A pet/avatar reacts to scene and desktop events.
+
+---
+
+## Top risks
+
+| Risk | Phase | Mitigation |
+|---|---|---|
+| Unity editor unstable on Hyprland/XWayland | P0 | Found in P0 before any pipeline code exists. Fallback: Godot 4 |
+| No Quest Link on Linux ⇒ slow iteration | P0+ | Desktop mock mode; keep headset-only code thin; incremental builds |
+| CUDA import of Hyprland-allocated dmabufs (modifiers) | P1 | Allocate buffers ourselves with modifiers CUDA accepts; Vulkan interop fallback |
+| OVROverlay external surface glitches (reconnect on shape change) | P2 | Recreate surface on shape change; in-scene texture fallback |
+| Hyprland updates break plugin ABI | P5 | `IgnorePkg` pin, nested testing, automatic fallback to protocol path |
+| NVENC session cap with many windows | P4 | Atlas stream for background windows |
+| Quest 2 GPU budget vs "high fidelity" goals | P8 | Mobile-first art budget; Unity project stays portable to Quest 3 |
