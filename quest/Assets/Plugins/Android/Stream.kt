@@ -26,9 +26,8 @@ private const val REPORT = 6
  * The video path never touches C#; Unity only reads the stream size and hands over the panel's surface.
  */
 class Stream(private val host: String, private val port: Int) {
-    @Volatile var width = 0
-        private set
-    @Volatile var height = 0
+    /** Stream size as `width shl 16 or height`, 0 before the first HELLO. Packed so Unity never reads a torn pair. */
+    @Volatile var size = 0
         private set
     @Volatile var framesDecoded = 0L
         private set
@@ -52,8 +51,11 @@ class Stream(private val host: String, private val port: Int) {
         }
     }
 
-    fun setSurface(s: Surface) {
+    /** Unity hands over the panel's surface along with the [size] it was created for. */
+    fun setSurface(s: Surface, forSize: Int) {
         synchronized(surfaceLock) {
+            // A surface built for a size we have since moved away from is about to be destroyed by Unity.
+            if (forSize != size) return
             surface = s
             surfaceLock.notifyAll()
         }
@@ -72,64 +74,52 @@ class Stream(private val host: String, private val port: Int) {
         sock.connect(InetSocketAddress(host, port), 2000)
         val input = DataInputStream(BufferedInputStream(sock.getInputStream(), 1 shl 16))
         val out = sock.getOutputStream()
-        var codec: MediaCodec? = null
-        val threads = mutableListOf<Thread>()
         val alive = booleanArrayOf(true)
+        val pinger = thread(name = "zr-ping") { ping(out, alive) }
+        val received = LongArray(256)
+        var decoder: Decoder? = null
         try {
-            val (kind, len) = readHeader(input)
-            check(kind == HELLO) { "expected HELLO, got $kind" }
-            val version = readU16(input)
-            check(version == 0) { "unsupported wire version $version" }
-            val w = readU16(input)
-            val h = readU16(input)
-            input.skipBytes(len - 1 - 6)
-            Log.i(TAG, "connected: stream ${w}x$h")
-            // Unity sizes the panel from these, then hands over its surface.
-            width = w
-            height = h
-            val target = synchronized(surfaceLock) {
-                while (surface == null && running) surfaceLock.wait()
-                surface
-            } ?: return
-
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, w, h)
-            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
-            format.setInteger(MediaFormat.KEY_PRIORITY, 0)
-            val dec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC)
-            codec = dec
-            dec.configure(format, target, null, 0)
-            dec.start()
-
-            val received = LongArray(256)
-            threads += thread(name = "zr-decode-out") { drain(dec, out, received, alive) }
-            threads += thread(name = "zr-ping") { ping(out, alive) }
-            send(out, READY, 0) {}
-
             while (running) {
                 val (k, n) = readHeader(input)
                 when (k) {
+                    // The first HELLO, and a new one whenever the window changes size.
+                    HELLO -> {
+                        val version = readU16(input)
+                        check(version == 0) { "unsupported wire version $version" }
+                        val w = readU16(input)
+                        val h = readU16(input)
+                        input.skipBytes(n - 1 - 6)
+                        Log.i(TAG, "stream ${w}x$h")
+                        // Released before Unity can see the new size, because Unity then destroys the surface
+                        // this decoder renders into.
+                        decoder?.release()
+                        decoder = null
+                        val target = awaitSurface((w shl 16) or h) ?: return
+                        decoder = Decoder(target, w, h, out, received)
+                        send(out, READY, 0) {}
+                    }
                     VIDEO -> {
+                        val dec = checkNotNull(decoder) { "VIDEO before HELLO" }.codec
                         val frameId = readU32(input)
                         readU64(input) // presented host_ns: the host does the latency maths
-                        val size = n - 1 - 12
+                        val auSize = n - 1 - 12
                         var index: Int
                         do {
                             index = dec.dequeueInputBuffer(100_000)
                         } while (index < 0 && running)
                         if (index < 0) break
                         val buf = dec.getInputBuffer(index)!!
-                        check(buf.capacity() >= size) { "access unit of $size bytes exceeds input buffer" }
+                        check(buf.capacity() >= auSize) { "access unit of $auSize bytes exceeds input buffer" }
                         buf.clear()
                         if (buf.hasArray()) {
-                            input.readFully(buf.array(), buf.arrayOffset(), size)
+                            input.readFully(buf.array(), buf.arrayOffset(), auSize)
                         } else {
-                            val tmp = ByteArray(size)
+                            val tmp = ByteArray(auSize)
                             input.readFully(tmp)
                             buf.put(tmp)
                         }
                         received[frameId and 255] = System.nanoTime()
-                        dec.queueInputBuffer(index, 0, size, frameId.toLong(), 0)
+                        dec.queueInputBuffer(index, 0, auSize, frameId.toLong(), 0)
                     }
                     PONG -> {
                         val t0 = readU64(input)
@@ -143,14 +133,49 @@ class Stream(private val host: String, private val port: Int) {
         } finally {
             alive[0] = false
             sock.close()
-            threads.forEach { it.join(500) }
-            codec?.let {
-                try {
-                    it.stop()
-                } catch (_: Exception) {
-                }
-                it.release()
+            pinger.join(500)
+            decoder?.release()
+        }
+    }
+
+    /**
+     * Publish the stream size and wait for Unity's surface for it. The current surface is kept if the size is
+     * unchanged (e.g. after a reconnect); otherwise Unity rebuilds the panel and hands over a new one.
+     */
+    private fun awaitSurface(newSize: Int): Surface? = synchronized(surfaceLock) {
+        if (newSize != size) {
+            surface = null
+            size = newSize
+        }
+        while (surface == null && running) surfaceLock.wait()
+        surface
+    }
+
+    /** One MediaCodec session at one stream size, with its own output thread. */
+    private inner class Decoder(target: Surface, w: Int, h: Int, out: OutputStream, received: LongArray) {
+        val codec: MediaCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+        private val alive = booleanArrayOf(true)
+        private val drainer: Thread
+
+        init {
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, w, h)
+            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+            format.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            codec.configure(format, target, null, 0)
+            codec.start()
+            drainer = thread(name = "zr-decode-out") { drain(codec, out, received, alive) }
+        }
+
+        /** Returns once the codec no longer touches its surface. */
+        fun release() {
+            alive[0] = false
+            drainer.join(500)
+            try {
+                codec.stop()
+            } catch (_: Exception) {
             }
+            codec.release()
         }
     }
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
 
-use crate::capture::Capture;
+use crate::capture::{Capture, Captured};
 use crate::stats::Samples;
 use crate::wire::{self, Fields, Message};
 use crate::wl::monotonic_ns;
@@ -54,66 +54,72 @@ fn serve(target: &str, sock: TcpStream) -> anyhow::Result<()> {
 
 fn stream(target: &str, writer: &Mutex<TcpStream>, events: &Receiver<Event>) -> anyhow::Result<()> {
     let mut capture = Capture::open(target)?;
-    Message::new(wire::HELLO)
-        .u16(0)
-        .u16(capture.width as u16)
-        .u16(capture.height as u16)
-        .send(&mut *writer.lock().unwrap())?;
-    match events.recv()? {
-        Event::Ready => println!("headset ready"),
-        Event::Closed(e) => return Err(e),
-        Event::Report { .. } => bail!("REPORT before READY"),
-    }
-
-    // Fresh per session: the first frame is then an IDR carrying VPS/SPS/PPS.
-    let mut encoding = capture.encoder(FPS, BITRATE)?;
-    let mut presented: HashMap<u32, u64> = HashMap::new();
-    let mut period = Period::new();
-    for frame_id in 0u32.. {
-        let frame = capture.next_frame()?;
-        let presented_ns = frame.presented_ns.unwrap_or(frame.ready_ns);
-        let mut size = 0;
-        encoding.encode(frame.ready_ns, |au| {
-            size = au.len();
-            let msg = Message::new(wire::VIDEO)
-                .u32(frame_id)
-                .u64(presented_ns)
-                .bytes(au);
-            Ok(msg.send(&mut *writer.lock().unwrap())?)
-        })?;
-        let sent = monotonic_ns();
-        period.frames += 1;
-        period.kib.push(size as u64 / 1024);
-        period.sent.push(sent - presented_ns);
-        presented.insert(frame_id, presented_ns);
-
+    let mut stats = Stats::new();
+    let mut frame_id = 0u32;
+    // One pass per window size: a resize keeps the connection and renegotiates with a new HELLO.
+    loop {
+        let (width, height) = capture.size();
+        Message::new(wire::HELLO)
+            .u16(0)
+            .u16(width as u16)
+            .u16(height as u16)
+            .send(&mut *writer.lock().unwrap())?;
         loop {
-            match events.try_recv() {
-                Ok(Event::Report {
+            match events.recv()? {
+                Event::Ready => break,
+                // Late reports for frames of the previous size.
+                Event::Report {
                     frame_id,
                     received_ns,
                     decoded_ns,
-                }) => {
-                    if let Some(p) = presented.remove(&frame_id) {
-                        period.received.push(received_ns.saturating_sub(p));
-                        period.decoded.push(decoded_ns.saturating_sub(p));
-                    }
-                }
-                Ok(Event::Ready) => {}
-                Ok(Event::Closed(e)) => return Err(e),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => bail!("reader thread gone"),
+                } => stats.report(frame_id, received_ns, decoded_ns),
+                Event::Closed(e) => return Err(e),
             }
         }
-        // Frames the headset never reported (dropped or still in flight) must not pile up.
-        presented.retain(|&id, _| frame_id - id < 1000);
+        println!("headset ready for {width}x{height}");
 
-        if sent - period.start >= REPORT_EVERY_NS {
-            period.print(sent);
-            period = Period::new();
+        // Fresh per size: the first frame is then an IDR carrying VPS/SPS/PPS for that size.
+        let mut encoding = capture.encoder(FPS, BITRATE)?;
+        loop {
+            let frame = match capture.next_frame()? {
+                Captured::Frame(frame) => frame,
+                Captured::Resized => break,
+            };
+            let presented_ns = frame.presented_ns.unwrap_or(frame.ready_ns);
+            let mut size = 0;
+            encoding.encode(frame.ready_ns, |au| {
+                size = au.len();
+                let msg = Message::new(wire::VIDEO)
+                    .u32(frame_id)
+                    .u64(presented_ns)
+                    .bytes(au);
+                Ok(msg.send(&mut *writer.lock().unwrap())?)
+            })?;
+            stats.sent(frame_id, presented_ns, size);
+            frame_id = frame_id.wrapping_add(1);
+
+            loop {
+                match events.try_recv() {
+                    Ok(Event::Report {
+                        frame_id,
+                        received_ns,
+                        decoded_ns,
+                    }) => stats.report(frame_id, received_ns, decoded_ns),
+                    Ok(Event::Ready) => {}
+                    Ok(Event::Closed(e)) => return Err(e),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => bail!("reader thread gone"),
+                }
+            }
+            // Frames the headset never reported (dropped or still in flight) must not pile up.
+            stats
+                .presented
+                .retain(|&id, _| frame_id.wrapping_sub(id) < 1000);
         }
+        // The encoder reads the old buffer, so it goes before the buffer is replaced.
+        drop(encoding);
+        capture.resize()?;
     }
-    Ok(())
 }
 
 /// Read headset messages on their own thread so clock pings are answered while capture blocks.
@@ -152,7 +158,42 @@ fn spawn_reader(mut sock: TcpStream, writer: Arc<Mutex<TcpStream>>) -> Receiver<
     rx
 }
 
-/// Stats for one reporting period; latencies are measured from the compositor's presentation time.
+/// Latencies measured from the compositor's presentation time, printed every few seconds.
+struct Stats {
+    /// Presentation time of each sent frame the headset has not reported yet.
+    presented: HashMap<u32, u64>,
+    period: Period,
+}
+
+impl Stats {
+    fn new() -> Self {
+        Self {
+            presented: HashMap::new(),
+            period: Period::new(),
+        }
+    }
+
+    fn sent(&mut self, frame_id: u32, presented_ns: u64, size: usize) {
+        let now = monotonic_ns();
+        let p = &mut self.period;
+        p.frames += 1;
+        p.kib.push(size as u64 / 1024);
+        p.sent.push(now - presented_ns);
+        self.presented.insert(frame_id, presented_ns);
+        if now - p.start >= REPORT_EVERY_NS {
+            p.print(now);
+            self.period = Period::new();
+        }
+    }
+
+    fn report(&mut self, frame_id: u32, received_ns: u64, decoded_ns: u64) {
+        if let Some(p) = self.presented.remove(&frame_id) {
+            self.period.received.push(received_ns.saturating_sub(p));
+            self.period.decoded.push(decoded_ns.saturating_sub(p));
+        }
+    }
+}
+
 struct Period {
     start: u64,
     frames: u64,

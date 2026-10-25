@@ -16,7 +16,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | HELLO | host → headset | `u16 version` (0), `u16 width`, `u16 height` of the stream |
+| 1 | HELLO | host → headset | `u16 version` (0), `u16 width`, `u16 height` of the stream; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
 | 3 | PING | headset → host | `u64 t0 hs_ns` |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
@@ -30,6 +30,11 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 3. Host starts a fresh encoder (so the first frame is an IDR with VPS/SPS/PPS) and streams VIDEO.
 4. Headset sends PING about once a second (a burst at start) and a REPORT for every decoded frame,
    converted to the host clock with its current offset estimate.
+5. When the window changes size, the host sends a new HELLO on the same connection and waits for READY
+   again. The headset releases its decoder *before* exposing the new size (Unity destroys the old surface
+   once it sees it), rebuilds the panel surface and decoder, and replies READY; the host then starts a fresh
+   encoder at the new size. `frame_id` keeps counting across sizes. REPORTs for old frames may still arrive
+   in between.
 
 ## Clock sync
 

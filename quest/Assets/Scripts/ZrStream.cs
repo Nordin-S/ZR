@@ -12,6 +12,7 @@ public class ZrStream : MonoBehaviour
 
     OVROverlay overlay;
     AndroidJavaObject stream;
+    int shownSize; // the plugin's packed stream size the overlay was built for
     bool surfaceGiven;
 
     void Start()
@@ -29,25 +30,36 @@ public class ZrStream : MonoBehaviour
     {
         if (stream == null)
             return;
-        if (!overlay.enabled)
+        int size = stream.Call<int>("getSize");
+        if (size == 0)
+            return;
+        if (size != shownSize)
         {
-            int w = stream.Call<int>("getWidth");
-            int h = stream.Call<int>("getHeight");
-            if (w == 0)
-                return;
+            if (overlay.enabled)
+            {
+                // The plugin released its decoder before publishing the new size, so the old surface can go.
+                overlay.enabled = false;
+                // OVROverlay only fetches the layer's surface while this is zero, and keeps it across a disable.
+                overlay.externalSurfaceObject = IntPtr.Zero;
+                surfaceGiven = false;
+                return; // recreate next frame, once the old layer is gone
+            }
+            int w = size >> 16, h = size & 0xffff;
             overlay.isExternalSurface = true;
             overlay.externalSurfaceWidth = w;
             overlay.externalSurfaceHeight = h;
             transform.localScale = new Vector3(widthMeters, widthMeters * h / w, 1);
             overlay.enabled = true;
+            shownSize = size;
             Debug.Log($"zr: panel {w}x{h}");
         }
         else if (!surfaceGiven && overlay.externalSurfaceObject != IntPtr.Zero)
         {
             // AndroidJavaObject can't wrap a raw jobject argument, so call through JNI directly.
-            IntPtr method = AndroidJNIHelper.GetMethodID(stream.GetRawClass(), "setSurface", "(Landroid/view/Surface;)V");
-            var args = new jvalue[1];
+            IntPtr method = AndroidJNIHelper.GetMethodID(stream.GetRawClass(), "setSurface", "(Landroid/view/Surface;I)V");
+            var args = new jvalue[2];
             args[0].l = overlay.externalSurfaceObject;
+            args[1].i = shownSize;
             AndroidJNI.CallVoidMethod(stream.GetRawObject(), method, args);
             surfaceGiven = true;
         }

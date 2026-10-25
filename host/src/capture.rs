@@ -11,6 +11,7 @@ use gbm::{BufferObject, BufferObjectFlags, Format, Modifier};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_protocols::ext::image_capture_source::v1::client::ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1;
 use wayland_protocols::ext::image_copy_capture::v1::client::{
+    ext_image_copy_capture_frame_v1::FailureReason,
     ext_image_copy_capture_manager_v1::{ExtImageCopyCaptureManagerV1, Options},
     ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
 };
@@ -33,13 +34,26 @@ const PREFERRED_FORMATS: &[Format] = &[
 pub struct Capture {
     client: Client,
     session: ExtImageCopyCaptureSessionV1,
-    buffer: WlBuffer,
-    pub width: u32,
-    pub height: u32,
+    dmabuf: ZwpLinuxDmabufV1,
+    gbm: gbm::Device<File>,
+    buffer: Buffer,
+}
+
+/// The dmabuf frames are copied into, matching one batch of session constraints.
+struct Buffer {
+    wl: WlBuffer,
+    bo: BufferObject<()>,
+    width: u32,
+    height: u32,
     format: Format,
     modifier: u64,
-    bo: BufferObject<()>,
-    gbm: gbm::Device<File>,
+    batch: u32,
+}
+
+pub enum Captured {
+    Frame(Frame),
+    /// The window changed size: call `Capture::resize` before the next frame.
+    Resized,
 }
 
 pub struct Frame {
@@ -77,95 +91,38 @@ impl Capture {
         if c.stopped {
             bail!("compositor stopped the capture session before it started");
         }
-        let (width, height) = c.size.context("compositor sent no buffer size")?;
         let device = c
             .dmabuf_device
             .context("compositor offers no dmabuf capture for this window")?;
-
-        let (format, modifiers) = PREFERRED_FORMATS
-            .iter()
-            .find_map(|f| {
-                c.dmabuf_formats
-                    .iter()
-                    .find(|(code, _)| *code == *f as u32)
-                    .map(|(_, m)| (*f, m.clone()))
-            })
-            .with_context(|| {
-                format!(
-                    "no usable dmabuf format among {:?}",
-                    c.dmabuf_formats
-                        .iter()
-                        .map(|(f, _)| fourcc(*f))
-                        .collect::<Vec<_>>()
-                )
-            })?;
-        println!(
-            "buffer {width}x{height}, format {format:?}, {} modifiers offered, device {}",
-            modifiers.len(),
-            render_node_path(device)?.display()
-        );
-
+        println!("device {}", render_node_path(device)?.display());
         let gbm = gbm::Device::new(
             File::options()
                 .read(true)
                 .write(true)
                 .open(render_node_path(device)?)?,
         )?;
-        let bo = gbm
-            .create_buffer_object_with_modifiers2::<()>(
-                width,
-                height,
-                format,
-                modifiers.iter().map(|&m| Modifier::from(m)),
-                BufferObjectFlags::RENDERING,
-            )
-            .context("GBM could not allocate a capture buffer")?;
-        let modifier: u64 = bo.modifier().into();
-        println!(
-            "allocated: modifier {modifier:#018x}, {} plane(s)",
-            bo.plane_count()
-        );
-
-        let params = dmabuf.create_params(&client.qh, ());
-        for plane in 0..bo.plane_count() as i32 {
-            let fd = bo.fd_for_plane(plane)?;
-            params.add(
-                fd.as_fd(),
-                plane as u32,
-                bo.offset(plane),
-                bo.stride_for_plane(plane),
-                (modifier >> 32) as u32,
-                modifier as u32,
-            );
-        }
-        let buffer = params.create_immed(
-            width as i32,
-            height as i32,
-            format as u32,
-            Flags::empty(),
-            &client.qh,
-            (),
-        );
+        let buffer = allocate(&client, &dmabuf, &gbm)?;
 
         Ok(Self {
             client,
             session,
-            buffer,
-            width,
-            height,
-            format,
-            modifier,
-            bo,
+            dmabuf,
             gbm,
+            buffer,
         })
     }
 
+    pub fn size(&self) -> (u32, u32) {
+        (self.buffer.width, self.buffer.height)
+    }
+
     /// Block until the window has new content and it has been copied into the buffer.
-    pub fn next_frame(&mut self) -> anyhow::Result<Frame> {
+    pub fn next_frame(&mut self) -> anyhow::Result<Captured> {
+        let (width, height) = self.size();
         self.client.state.frame = FrameEvents::default();
         let frame = self.session.create_frame(&self.client.qh, ());
-        frame.attach_buffer(&self.buffer);
-        frame.damage_buffer(0, 0, self.width as i32, self.height as i32);
+        frame.attach_buffer(&self.buffer.wl);
+        frame.damage_buffer(0, 0, width as i32, height as i32);
         frame.capture();
         self.client.dispatch_until(|s| s.frame.outcome.is_some())?;
         let ready_ns = monotonic_ns();
@@ -173,6 +130,10 @@ impl Capture {
 
         let events = &self.client.state.frame;
         if let Some(Err(reason)) = events.outcome {
+            // How the compositor tells us the window was resized: our buffer no longer fits.
+            if reason == FailureReason::BufferConstraints as u32 {
+                return Ok(Captured::Resized);
+            }
             bail!("capture failed (reason {reason})");
         }
         let area: i64 = events
@@ -180,36 +141,43 @@ impl Capture {
             .iter()
             .map(|&(_, _, w, h)| w as i64 * h as i64)
             .sum();
-        Ok(Frame {
+        Ok(Captured::Frame(Frame {
             ready_ns,
             presented_ns: events.presented_ns,
-            damaged_pct: (area * 100 / (self.width as i64 * self.height as i64)) as u64,
-        })
+            damaged_pct: (area * 100 / (width as i64 * height as i64)) as u64,
+        }))
+    }
+
+    /// Reallocate the buffer for the session's new constraints. Drop any `Encoding` first: it reads the
+    /// old buffer.
+    pub fn resize(&mut self) -> anyhow::Result<()> {
+        let batch = self.buffer.batch;
+        // The new constraints may have arrived before the failed frame or may still be on their way.
+        self.client
+            .dispatch_until(|s| s.constraints.batches > batch || s.constraints.stopped)?;
+        let buffer = allocate(&self.client, &self.dmabuf, &self.gbm)?;
+        std::mem::replace(&mut self.buffer, buffer).wl.destroy();
+        Ok(())
     }
 
     /// An HEVC encoder reading this capture's buffer. It must be dropped before the Capture.
     pub fn encoder(&self, fps: u32, bitrate: u32) -> anyhow::Result<Encoding> {
+        let b = &self.buffer;
         let mut gpu = Gpu::new(&self.gbm)?;
-        let fd = self.bo.fd_for_plane(0)?;
+        let fd = b.bo.fd_for_plane(0)?;
         let plane = DmabufPlane {
             fd: fd.as_fd(),
-            offset: self.bo.offset(0),
-            stride: self.bo.stride_for_plane(0),
+            offset: b.bo.offset(0),
+            stride: b.bo.stride_for_plane(0),
         };
-        let captured = gpu.import(
-            self.width,
-            self.height,
-            self.format as u32,
-            self.modifier,
-            plane,
-        )?;
-        let staging = gpu.staging_texture(self.width, self.height)?;
+        let captured = gpu.import(b.width, b.height, b.format as u32, b.modifier, plane)?;
+        let staging = gpu.staging_texture(b.width, b.height)?;
         gpu.setup_copy(captured, staging)?;
         let encoder = Encoder::new(
             staging,
             Settings {
-                width: self.width,
-                height: self.height,
+                width: b.width,
+                height: b.height,
                 fps,
                 bitrate,
             },
@@ -217,8 +185,8 @@ impl Capture {
         Ok(Encoding {
             encoder,
             gpu,
-            width: self.width,
-            height: self.height,
+            width: b.width,
+            height: b.height,
         })
     }
 }
@@ -263,7 +231,11 @@ pub fn run(target: &str, frames: usize, out: Option<&str>) -> anyhow::Result<()>
     let started = monotonic_ns();
     for i in 0..frames {
         let requested = monotonic_ns();
-        let frame = capture.next_frame().with_context(|| format!("frame {i}"))?;
+        let frame = match capture.next_frame().with_context(|| format!("frame {i}"))? {
+            Captured::Frame(f) => f,
+            // One output file has one size; `zr-host stream` is the path that follows resizes.
+            Captured::Resized => bail!("window resized during capture (frame {i})"),
+        };
         if let Some((e, file)) = &mut encoding {
             let start = monotonic_ns();
             let mut size = 0;
@@ -307,6 +279,82 @@ pub fn run(target: &str, frames: usize, out: Option<&str>) -> anyhow::Result<()>
         println!("frame size (KiB)     {}", frame_kb.summary_raw());
     }
     Ok(())
+}
+
+/// Allocate a capture buffer for the session's latest constraints.
+fn allocate(
+    client: &Client,
+    dmabuf: &ZwpLinuxDmabufV1,
+    gbm: &gbm::Device<File>,
+) -> anyhow::Result<Buffer> {
+    let c = &client.state.constraints;
+    if c.stopped {
+        bail!("compositor stopped the capture session");
+    }
+    let (width, height) = c.size.context("compositor sent no buffer size")?;
+    let (format, modifiers) = PREFERRED_FORMATS
+        .iter()
+        .find_map(|f| {
+            c.dmabuf_formats
+                .iter()
+                .find(|(code, _)| *code == *f as u32)
+                .map(|(_, m)| (*f, m.clone()))
+        })
+        .with_context(|| {
+            format!(
+                "no usable dmabuf format among {:?}",
+                c.dmabuf_formats
+                    .iter()
+                    .map(|(f, _)| fourcc(*f))
+                    .collect::<Vec<_>>()
+            )
+        })?;
+
+    let bo = gbm
+        .create_buffer_object_with_modifiers2::<()>(
+            width,
+            height,
+            format,
+            modifiers.iter().map(|&m| Modifier::from(m)),
+            BufferObjectFlags::RENDERING,
+        )
+        .context("GBM could not allocate a capture buffer")?;
+    let modifier: u64 = bo.modifier().into();
+    println!(
+        "buffer {width}x{height}, format {format:?}, modifier {modifier:#018x} ({} offered), {} plane(s)",
+        modifiers.len(),
+        bo.plane_count()
+    );
+
+    let params = dmabuf.create_params(&client.qh, ());
+    for plane in 0..bo.plane_count() as i32 {
+        let fd = bo.fd_for_plane(plane)?;
+        params.add(
+            fd.as_fd(),
+            plane as u32,
+            bo.offset(plane),
+            bo.stride_for_plane(plane),
+            (modifier >> 32) as u32,
+            modifier as u32,
+        );
+    }
+    let wl = params.create_immed(
+        width as i32,
+        height as i32,
+        format as u32,
+        Flags::empty(),
+        &client.qh,
+        (),
+    );
+    Ok(Buffer {
+        wl,
+        bo,
+        width,
+        height,
+        format,
+        modifier,
+        batch: c.batches,
+    })
 }
 
 /// Find the render node whose device number matches the dev_t the compositor announced.

@@ -37,6 +37,8 @@ pub struct Constraints {
     /// (DRM fourcc, modifiers)
     pub dmabuf_formats: Vec<(u32, Vec<u64>)>,
     pub done: bool,
+    /// Completed batches; the compositor sends a new one whenever the constraints change (e.g. a resize).
+    pub batches: u32,
     pub stopped: bool,
 }
 
@@ -205,6 +207,13 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for State {
     ) {
         use ext_image_copy_capture_session_v1::Event;
         let c = &mut state.constraints;
+        // The first event after a `done` starts a replacement batch, not an addition to the old one.
+        if c.done && !matches!(event, Event::Done | Event::Stopped) {
+            c.size = None;
+            c.dmabuf_device = None;
+            c.dmabuf_formats.clear();
+            c.done = false;
+        }
         match event {
             Event::BufferSize { width, height } => c.size = Some((width, height)),
             Event::DmabufDevice { device } => {
@@ -217,7 +226,10 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for State {
                     .collect();
                 c.dmabuf_formats.push((format, mods));
             }
-            Event::Done => c.done = true,
+            Event::Done => {
+                c.done = true;
+                c.batches += 1;
+            }
             Event::Stopped => c.stopped = true,
             _ => {}
         }
