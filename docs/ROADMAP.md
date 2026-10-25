@@ -31,7 +31,7 @@ Goal: prove the host half of the pipeline with numbers.
       GL blit into a GL-owned texture (NVENC rejects EGLImage textures) → NVENC OpenGL input. Intra refresh: not yet
 - [ ] Headless output `zr-0`: move a test window there; confirm Chromium/Electron keep rendering
 - [x] Instrumentation: capture_ts, encode-done ts, per-frame sizes; dump stream to file for checking
-      (906x1002 @ 87 fps: presented→encoded p50 1.87 ms, p95 2.88 ms)
+      (906x1002 @ 87 fps: presented→encoded p50 1.87 ms, p95 2.88 ms; 6% of one CPU core at 60 fps)
 
 **Exit:** 1080p window at ≥ 90 fps, capture + encode p95 < 8 ms, no CPU pixel copies (verified),
 and windows on the headless output update continuously.

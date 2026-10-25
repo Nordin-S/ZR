@@ -60,6 +60,11 @@ This is the user's daily-driver laptop (Omarchy + Hyprland + NVIDIA).
 - Load plugin into the nested instance only: `hypr/dev/load-plugin.sh`
 - Exit nested: `hyprctl -i <nested-instance> dispatch 'hl.dsp.exit()'`. Never run this without `-i`.
 - Hyprland 0.56 config and dispatchers are **Lua** (`hl.*`). API stubs: `/usr/share/hypr/stubs/hl.meta.lua`
+- Host: `cargo build --release` in `host/`. `zr-host probe` lists windows. `zr-host capture <identifier|app_id>
+  [frames] [out.hevc]` captures, encodes and prints timings. Check the output with
+  `ffmpeg -i out.hevc -vf "select=eq(n\,N),format=rgb24" -frames:v 1 f.png`.
+- Test windows: start them with a unique class and stop **only that PID** (`$!` or `hyprctl clients` → pid).
+  Never `pkill` by program name (`kitty`, `ffplay`): that kills the user's own windows.
 - Unity editor control (needs the editor open on `quest/`; run from `quest/`):
   - `unity status`: wait for state `ready`. While it imports or compiles, commands return 503 "Server Busy", so retry.
   - Grouped commands use **dotted** names: `unity command console.get`, `build.status`, `build.target.switch`.
