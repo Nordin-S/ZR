@@ -84,6 +84,14 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 - Keeps windows rendering while invisible on physical monitors; lets panel size in VR drive real window
   size (`resizewindowpixel`); scale factor > 1 for supersampled text.
 - Physical monitors remain usable; user can pull a window back to a physical monitor at any time.
+- **hyprmoncfgd conflict:** Omarchy's monitor-profile daemon re-applies the saved profile on every
+  `monitoradded` and disables outputs the profile doesn't list. It disables zr-0 about 1 s after creation
+  and writes a `zr-0 disabled` block into `~/.config/hypr/hyprmoncfg-monitors.lua`. zr-host must coexist
+  with it (for example, zr-0 saved in the user's profile, or re-enabled after each apply). This is not solved yet.
+- A disabled headless output can't be removed (`output remove` says "not found"). Enable it, then remove it.
+- **Not testable in nested Hyprland on this GPU:** without a DRM backend, aquamarine 0.15 offers headless
+  outputs only LINEAR buffers, and NVIDIA can't render to linear GBM buffers (the swapchain allocation fails).
+  Headless tests need the real session.
 
 ## Shell bridge (VR replacement for Quickshell surfaces)
 

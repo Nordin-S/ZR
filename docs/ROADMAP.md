@@ -29,11 +29,14 @@ Goal: prove the host half of the pipeline with numbers.
       `ext-image-copy-capture-v1` into GBM dmabufs, damage-driven
 - [x] dmabuf → NVENC HEVC (P1 + ultra-low-latency, CBR, no B-frames, BT.709 VUI). Path: EGL dmabuf import →
       GL blit into a GL-owned texture (NVENC rejects EGLImage textures) → NVENC OpenGL input. Intra refresh: not yet
-- [ ] Headless output `zr-0`: move a test window there; confirm Chromium/Electron keep rendering
+- [x] Headless output `zr-0`: move a test window there; confirm Chromium/Electron keep rendering
+      (Chromium keeps rendering while on zr-0 only. It caps at 60 fps unless started with
+      `--disable-frame-rate-limit`. hyprmoncfgd disables zr-0, so the test ran with it paused: see ARCHITECTURE.md)
 - [x] Instrumentation: capture_ts, encode-done ts, per-frame sizes; dump stream to file for checking
       (906x1002 @ 87 fps: presented→encoded p50 1.87 ms, p95 2.88 ms; 6% of one CPU core at 60 fps)
 
-**Exit:** 1080p window at ≥ 90 fps, capture + encode p95 < 8 ms, no CPU pixel copies (verified),
+**Exit (met 2026-10-25):** Chromium 1920x1080 on zr-0 at 120 Hz: 119.2 fps, presented→encoded p50 2.66 ms,
+p95 3.26 ms; ~15% of one CPU core at 120 fps. Criteria: 1080p window at ≥ 90 fps, capture + encode p95 < 8 ms, no CPU pixel copies (verified),
 and windows on the headless output update continuously.
 
 ## P2 — Stream to headset
