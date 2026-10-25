@@ -32,6 +32,8 @@ const PREFERRED_FORMATS: &[Format] = &[
 
 /// A capture session for one window, writing every frame into the same dmabuf.
 pub struct Capture {
+    /// The window's ext-foreign-toplevel identifier.
+    pub identifier: String,
     client: Client,
     session: ExtImageCopyCaptureSessionV1,
     dmabuf: ZwpLinuxDmabufV1,
@@ -79,6 +81,7 @@ impl Capture {
             "capturing [{}] {} — {}",
             toplevel.identifier, toplevel.app_id, toplevel.title
         );
+        let identifier = toplevel.identifier.clone();
 
         let sources = client.bind::<ExtForeignToplevelImageCaptureSourceManagerV1>(1)?;
         let capture = client.bind::<ExtImageCopyCaptureManagerV1>(1)?;
@@ -104,6 +107,7 @@ impl Capture {
         let buffer = allocate(&client, &dmabuf, &gbm)?;
 
         Ok(Self {
+            identifier,
             client,
             session,
             dmabuf,

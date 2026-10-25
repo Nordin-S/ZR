@@ -43,8 +43,8 @@ and windows on the headless output update continuously.
 Goal: a live window in the Quest.
 
 - [ ] `proto/` v0: control messages (hello, window list, geometry, clock sync) + video framing
-      (`proto/wire.md`: HELLO, clock sync and video framing done. HELLO is resent on resize. Window list and
-      geometry not yet)
+      (`proto/wire.md` v1: HELLO, clock sync, video framing and geometry done. HELLO is resent on resize and
+      carries buffer + logical size; position stays host-side by design. Window list not yet)
 - [x] Transport over USB: `adb reverse` TCP
 - [x] Android native plugin: socket reader, MediaCodec low-latency HEVC decode into a Surface
 - [ ] Unity: OVROverlay external-surface quad fed by the decoder; fallback in-scene texture path

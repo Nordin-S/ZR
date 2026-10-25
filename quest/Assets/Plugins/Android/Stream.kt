@@ -26,8 +26,11 @@ private const val REPORT = 6
  * The video path never touches C#; Unity only reads the stream size and hands over the panel's surface.
  */
 class Stream(private val host: String, private val port: Int) {
-    /** Stream size as `width shl 16 or height`, 0 before the first HELLO. Packed so Unity never reads a torn pair. */
-    @Volatile var size = 0
+    /**
+     * Stream size from HELLO as `bufW shl 48 or bufH shl 32 or logicalW shl 16 or logicalH`, 0 before the first
+     * one. Packed so Unity never reads half an update.
+     */
+    @Volatile var size = 0L
         private set
     /**
      * Decoder output as `bufW shl 48 or bufH shl 32 or picW shl 16 or picH`, 0 until it is known. The decoder
@@ -59,7 +62,7 @@ class Stream(private val host: String, private val port: Int) {
     }
 
     /** Unity hands over the panel's surface along with the [size] it was created for. */
-    fun setSurface(s: Surface, forSize: Int) {
+    fun setSurface(s: Surface, forSize: Long) {
         synchronized(surfaceLock) {
             // A surface built for a size we have since moved away from is about to be destroyed by Unity.
             if (forSize != size) return
@@ -92,17 +95,21 @@ class Stream(private val host: String, private val port: Int) {
                     // The first HELLO, and a new one whenever the window changes size.
                     HELLO -> {
                         val version = readU16(input)
-                        check(version == 0) { "unsupported wire version $version" }
+                        check(version == 1) { "unsupported wire version $version" }
                         val w = readU16(input)
                         val h = readU16(input)
-                        input.skipBytes(n - 1 - 6)
-                        Log.i(TAG, "stream ${w}x$h")
+                        val logicalW = readU16(input)
+                        val logicalH = readU16(input)
+                        input.skipBytes(n - 1 - 10)
+                        Log.i(TAG, "stream ${w}x$h, logical ${logicalW}x$logicalH")
                         // Released before Unity can see the new size, because Unity then destroys the surface
                         // this decoder renders into.
                         decoder?.release()
                         decoder = null
                         crop = 0
-                        val target = awaitSurface((w shl 16) or h) ?: return
+                        val packed = (w.toLong() shl 48) or (h.toLong() shl 32) or
+                            (logicalW.toLong() shl 16) or logicalH.toLong()
+                        val target = awaitSurface(packed) ?: return
                         decoder = Decoder(target, w, h, out, received)
                         send(out, READY, 0) {}
                     }
@@ -150,7 +157,7 @@ class Stream(private val host: String, private val port: Int) {
      * Publish the stream size and wait for Unity's surface for it. The current surface is kept if the size is
      * unchanged (e.g. after a reconnect); otherwise Unity rebuilds the panel and hands over a new one.
      */
-    private fun awaitSurface(newSize: Int): Surface? = synchronized(surfaceLock) {
+    private fun awaitSurface(newSize: Long): Surface? = synchronized(surfaceLock) {
         if (newSize != size) {
             surface = null
             size = newSize

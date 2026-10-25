@@ -14,6 +14,7 @@ headset-rendered 3D space.
 | Input | **Start:** uinput (absolute tablet + keyboard). **Target:** plugin injects per-surface (no cursor/focus stealing) | |
 | Hidden-window throttling | Dedicated **headless output** hosts VR windows | Clients keep receiving frame callbacks; arbitrary resolution |
 | Transport | USB first (`adb reverse`, TCP), Wi-Fi/UDP later | |
+| Frame geometry | Sent in HELLO per size change, not per frame; window position stays on the host | Changed 2026-10-25: was "each frame carries geometry". Size changes always come with a new buffer, hence a HELLO, and only the host uses position |
 | Shell | VR-native shell fed by a host **shell bridge**; Omarchy's Quickshell left untouched | Policy file controls what is exposed |
 | AI | Later phase; host owns a spatial scene graph exposed via MCP; per-window AI visibility toggle, default **off** | |
 
@@ -50,7 +51,11 @@ client wl_buffer ──(compositor blit, P1 | direct import, P5)──▶ dmabuf
 ```
 
 - Capture is **damage-driven**: no damage ⇒ no frame ⇒ no bandwidth.
-- Each frame carries the window geometry it was captured at, so input mapping stays correct during resizes.
+- Window geometry is tied to frames through HELLO. Each HELLO starts a run of frames with one buffer size
+  and logical size, and any size or scale change starts a new one. That keeps input mapping correct during
+  resizes: in P3 the host maps input with the geometry of the run its frame id belongs to. The headset sizes panels from the
+  logical size (fixed m per logical px), so text keeps one physical size. The window's position never
+  crosses the wire: only the host needs it, to map input to global coordinates.
 - A resize shows up as a capture frame failing with `buffer_constraints`. The host reallocates its buffer
   and renegotiates on the same connection (new HELLO → headset rebuilds its decoder and overlay → READY →
   fresh encoder). The headset releases its decoder *before* it exposes the new size, because Unity destroys

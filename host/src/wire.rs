@@ -1,8 +1,11 @@
-//! Wire protocol v0 (spec: `proto/wire.md`).
+//! Wire protocol (spec: `proto/wire.md`).
 
 use std::io::{Read, Write};
 
 use anyhow::bail;
+
+/// Sent in HELLO; the headset refuses versions it doesn't know.
+pub const VERSION: u16 = 1;
 
 pub const HELLO: u8 = 1;
 pub const VIDEO: u8 = 2;

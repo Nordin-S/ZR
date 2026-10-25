@@ -1,4 +1,4 @@
-# zr wire protocol v0
+# zr wire protocol v1
 
 One TCP connection per headset. The host listens on `127.0.0.1:7600`; over USB the headset reaches it through
 `adb reverse tcp:7600 tcp:7600`.
@@ -16,7 +16,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | HELLO | host → headset | `u16 version` (0), `u16 width`, `u16 height` of the stream; sent again on resize |
+| 1 | HELLO | host → headset | `u16 version` (1), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
 | 3 | PING | headset → host | `u64 t0 hs_ns` |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
@@ -41,6 +41,16 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 With `t3` the headset's receive time of a PONG: `rtt = (t3 - t0) - (t2 - t1)` and
 `offset = ((t1 - t0) + (t2 - t3)) / 2`, so `host_ns = hs_ns + offset`. The headset keeps the offset from the
 lowest-rtt sample of the last 16.
+
+## Geometry
+
+HELLO carries all the geometry the headset needs: buffer size for the surface and decoder, and logical
+size (Hyprland layout px, before monitor scale) for the panel's physical size. Every logical size or scale
+change also changes the buffer, which triggers a new HELLO, so geometry never needs its own message. The
+window's position on the desktop stays on the host, which is where input gets mapped to global
+coordinates (P3). If Hyprland can't report the logical size, the host sends the buffer size.
+
+v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 

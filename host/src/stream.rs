@@ -1,4 +1,4 @@
-//! `zr-host stream <window> [port]`: serve one window to the headset over TCP (wire v0, `proto/wire.md`).
+//! `zr-host stream <window> [port]`: serve one window to the headset over TCP (wire protocol, `proto/wire.md`).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, bail};
 
 use crate::capture::{Capture, Captured};
+use crate::hyprland;
 use crate::stats::Samples;
 use crate::wire::{self, Fields, Message};
 use crate::wl::monotonic_ns;
@@ -59,10 +60,21 @@ fn stream(target: &str, writer: &Mutex<TcpStream>, events: &Receiver<Event>) -> 
     // One pass per window size: a resize keeps the connection and renegotiates with a new HELLO.
     loop {
         let (width, height) = capture.size();
+        // Asked per HELLO: every logical size or scale change also changes the buffer, which means a new HELLO.
+        let (logical_w, logical_h) = match hyprland::logical_size(&capture.identifier) {
+            Ok(size) => size,
+            Err(e) => {
+                println!("no logical size from Hyprland ({e:#}); assuming scale 1");
+                (width, height)
+            }
+        };
+        println!("window {width}x{height} px, logical {logical_w}x{logical_h}");
         Message::new(wire::HELLO)
-            .u16(0)
+            .u16(wire::VERSION)
             .u16(width as u16)
             .u16(height as u16)
+            .u16(logical_w as u16)
+            .u16(logical_h as u16)
             .send(&mut *writer.lock().unwrap())?;
         loop {
             match events.recv()? {
