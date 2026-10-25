@@ -21,3 +21,4 @@
 *.apk
 *.aab
 /quest/.utmp/
+/host/target/

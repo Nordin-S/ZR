@@ -25,11 +25,13 @@ empty plugin. No changes to the live session.
 ## P1 — Host capture & encode
 Goal: prove the host half of the pipeline with numbers.
 
-- [ ] `zr-host` (Rust): enumerate toplevels (`ext-foreign-toplevel-list`), capture one window via
+- [x] `zr-host` (Rust): enumerate toplevels (`ext-foreign-toplevel-list`), capture one window via
       `ext-image-copy-capture-v1` into GBM dmabufs, damage-driven
-- [ ] dmabuf → CUDA import → NVENC HEVC (low-latency preset, intra refresh, no B-frames)
+- [x] dmabuf → NVENC HEVC (P1 + ultra-low-latency, CBR, no B-frames, BT.709 VUI). Path: EGL dmabuf import →
+      GL blit into a GL-owned texture (NVENC rejects EGLImage textures) → NVENC OpenGL input. Intra refresh: not yet
 - [ ] Headless output `zr-0`: move a test window there; confirm Chromium/Electron keep rendering
-- [ ] Instrumentation: capture_ts, encode-done ts, per-frame sizes; dump stream to file for checking
+- [x] Instrumentation: capture_ts, encode-done ts, per-frame sizes; dump stream to file for checking
+      (906x1002 @ 87 fps: presented→encoded p50 1.87 ms, p95 2.88 ms)
 
 **Exit:** 1080p window at ≥ 90 fps, capture + encode p95 < 8 ms, no CPU pixel copies (verified),
 and windows on the headless output update continuously.
