@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,8 +50,8 @@ enum Input {
 }
 
 pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
-    // Before any thread starts, so they all inherit it and only the exit thread sees these signals.
-    let signals = block_exit_signals();
+    // First, so an exit at any point after zr-0 appears still puts the windows back.
+    let exits = catch_exit_signals()?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let windows = windows::watch(targets)?;
     let headless = match Headless::ensure() {
@@ -67,7 +67,7 @@ pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
     if let Some(h) = &headless {
         spawn_adopter(windows.clone(), h.clone());
     }
-    spawn_exit(signals, headless.clone());
+    spawn_exit(exits, headless.clone());
     println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
     let result = accept(listener, windows);
     if let Some(h) = headless {
@@ -123,25 +123,50 @@ fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>) {
     });
 }
 
-fn block_exit_signals() -> libc::sigset_t {
-    unsafe {
-        let mut set = std::mem::zeroed::<libc::sigset_t>();
-        libc::sigemptyset(&mut set);
-        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::sigaddset(&mut set, sig);
-        }
-        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
-        set
+/// Write end of the pipe the signal handler pokes; -1 until it exists.
+static EXIT_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_exit_signal(_: libc::c_int) {
+    // Only async-signal-safe work here: wake the exit thread, which does the rest.
+    let fd = EXIT_PIPE.load(Ordering::Relaxed);
+    if fd >= 0 {
+        unsafe { libc::write(fd, [1u8].as_ptr().cast(), 1) };
     }
+}
+
+/// A real handler rather than blocking the signals and waiting for them on one thread: libraries (the NVIDIA
+/// driver's among them) start threads that may unblock signals, and a signal landing on one of those would
+/// kill the process with the windows still on zr-0. A handler runs on whichever thread receives it.
+fn catch_exit_signals() -> anyhow::Result<i32> {
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
+        bail!("pipe for signals: {}", std::io::Error::last_os_error());
+    }
+    EXIT_PIPE.store(fds[1], Ordering::Relaxed);
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        unsafe {
+            let mut action = std::mem::zeroed::<libc::sigaction>();
+            action.sa_sigaction = on_exit_signal as *const () as usize;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            if libc::sigaction(sig, &action, std::ptr::null_mut()) < 0 {
+                bail!(
+                    "handler for signal {sig}: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
+    }
+    Ok(fds[0])
 }
 
 /// Ctrl+C, a closed terminal or a kill put the windows back before exiting, so none stay stranded on an output
 /// nobody can see.
-fn spawn_exit(signals: libc::sigset_t, headless: Option<Arc<Headless>>) {
+fn spawn_exit(exits: i32, headless: Option<Arc<Headless>>) {
     std::thread::spawn(move || {
-        let mut sig = 0;
-        unsafe { libc::sigwait(&signals, &mut sig) };
-        println!("exiting (signal {sig})");
+        let mut byte = 0u8;
+        while unsafe { libc::read(exits, (&mut byte as *mut u8).cast(), 1) } < 0 {}
+        println!("exiting");
         if let Some(h) = headless {
             h.release();
         }
@@ -621,6 +646,18 @@ mod tests {
             let (sock, _) = listener.accept().unwrap();
             assert!(open(&registry, sock).is_err());
         }
+    }
+
+    #[test]
+    fn exit_signals_reach_the_pipe() {
+        let fd = catch_exit_signals().unwrap();
+        // Raised from this test's thread among the harness's others, as a terminal's Ctrl+C would land anywhere.
+        unsafe { libc::raise(libc::SIGTERM) };
+        let mut byte = 0u8;
+        assert_eq!(
+            unsafe { libc::read(fd, (&mut byte as *mut u8).cast(), 1) },
+            1
+        );
     }
 
     #[test]
