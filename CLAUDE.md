@@ -66,6 +66,8 @@ This is the user's daily-driver laptop (Omarchy + Hyprland + NVIDIA).
 - Host: `cargo build --release` in `host/`. `zr-host probe` lists windows. `zr-host capture <identifier|app_id>
   [frames] [out.hevc]` captures, encodes and prints timings. Check the output with
   `ffmpeg -i out.hevc -vf "select=eq(n\,N),format=rgb24" -frames:v 1 f.png`.
+- `zr-host stream` moves the streamed windows to the headless output `zr-0` and back on exit. If it died
+  without restoring them: `hyprctl output remove zr-0` (Hyprland moves its workspaces to another monitor).
 - Test windows: start them with a unique class and stop **only that PID** (`$!` or `hyprctl clients` → pid).
   Never `pkill` by program name (`kitty`, `ffplay`): that kills the user's own windows.
 - Unity editor control (needs the editor open on `quest/`; run from `quest/`):

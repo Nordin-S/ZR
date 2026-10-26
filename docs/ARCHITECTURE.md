@@ -111,10 +111,19 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 - Keeps windows rendering while invisible on physical monitors; lets panel size in VR drive real window
   size (`resizewindowpixel`); scale factor > 1 for supersampled text.
 - Physical monitors remain usable; user can pull a window back to a physical monitor at any time.
-- **hyprmoncfgd conflict:** Omarchy's monitor-profile daemon re-applies the saved profile on every
-  `monitoradded` and disables outputs the profile doesn't list. It disables zr-0 about 1 s after creation
-  and writes a `zr-0 disabled` block into `~/.config/hypr/hyprmoncfg-monitors.lua`. zr-host must coexist
-  with it (for example, zr-0 saved in the user's profile, or re-enabled after each apply). This is not solved yet.
+- **hyprmoncfgd conflict:** the monitor-profile daemon (hyprmoncfg) re-applies the matching profile on every
+  monitor change. A profile with `disable_unknown_outputs: true` ("disable displays outside the profile", U in
+  the hyprmoncfg TUI) disables any output it doesn't list, zr-0 included, about 1 s after it appears. With it
+  off (hyprmoncfg's default) unknown outputs are added to the right of the layout and stay enabled, so that's
+  the setting zr needs; it's the user's to change. zr-host doesn't fight the daemon: re-enabling zr-0 would
+  itself be a monitor change and could loop. If zr-0 doesn't stay up for 3 s, zr-host says why and streams
+  the windows where they are.
+- **Why windows must be on zr-0:** Hyprland copies a window capture only when the window's monitor commits a
+  frame with the window on it. A window covered by a fullscreen one, or on a hidden workspace, of a physical
+  monitor gets no frames until that changes.
+- `zr-host stream` creates zr-0 if needed, floats each offered window and moves it there, and on exit
+  (Ctrl+C, SIGTERM, SIGHUP) moves each back to its workspace (and position, or tiled state) and removes a zr-0
+  it created. If zr-host dies without that, `hyprctl output remove zr-0` returns the windows.
 - A disabled headless output can't be removed (`output remove` says "not found"). Enable it, then remove it.
 - **Not testable in nested Hyprland on this GPU:** without a DRM backend, aquamarine 0.15 offers headless
   outputs only LINEAR buffers, and NVIDIA can't render to linear GBM buffers (the swapchain allocation fails).

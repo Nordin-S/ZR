@@ -18,6 +18,7 @@ use crate::stats::Samples;
 use crate::windows::{self, Change};
 use crate::wire::{self, Fields, Message};
 use crate::wl::monotonic_ns;
+use crate::zr0::{self, Headless};
 
 pub const DEFAULT_PORT: u16 = 7600;
 const FPS: u32 = 90;
@@ -49,9 +50,33 @@ enum Input {
 }
 
 pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
-    let windows = windows::watch(targets)?;
+    // Before any thread starts, so they all inherit it and only the exit thread sees these signals.
+    let signals = block_exit_signals();
     let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let windows = windows::watch(targets)?;
+    let headless = match Headless::ensure() {
+        Ok(h) => Some(Arc::new(h)),
+        Err(e) => {
+            println!(
+                "no {}: {e:#}\nwindows stay where they are, and stall while hidden on the desktop",
+                zr0::OUTPUT
+            );
+            None
+        }
+    };
+    if let Some(h) = &headless {
+        spawn_adopter(windows.clone(), h.clone());
+    }
+    spawn_exit(signals, headless.clone());
     println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
+    let result = accept(listener, windows);
+    if let Some(h) = headless {
+        h.release();
+    }
+    result
+}
+
+fn accept(listener: TcpListener, windows: windows::Shared) -> anyhow::Result<()> {
     loop {
         let (sock, peer) = listener.accept()?;
         let windows = windows.clone();
@@ -69,6 +94,59 @@ pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
             }
         });
     }
+}
+
+/// Move each offered window to zr-0 as it appears.
+fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>) {
+    let (current, changes) = windows.lock().unwrap().subscribe();
+    std::thread::spawn(move || {
+        let mut identifiers = HashMap::new();
+        let adopt = |identifiers: &mut HashMap<u32, String>, w: windows::Window| {
+            if let Err(e) = headless.adopt(&w.identifier) {
+                println!("couldn't move [{}] to {}: {e:#}", w.identifier, zr0::OUTPUT);
+            }
+            identifiers.insert(w.id, w.identifier);
+        };
+        for w in current {
+            adopt(&mut identifiers, w);
+        }
+        for change in changes {
+            match change {
+                Change::Open(w) => adopt(&mut identifiers, w),
+                Change::Closed(id) => {
+                    if let Some(identifier) = identifiers.remove(&id) {
+                        headless.forget(&identifier);
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn block_exit_signals() -> libc::sigset_t {
+    unsafe {
+        let mut set = std::mem::zeroed::<libc::sigset_t>();
+        libc::sigemptyset(&mut set);
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaddset(&mut set, sig);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    }
+}
+
+/// Ctrl+C, a closed terminal or a kill put the windows back before exiting, so none stay stranded on an output
+/// nobody can see.
+fn spawn_exit(signals: libc::sigset_t, headless: Option<Arc<Headless>>) {
+    std::thread::spawn(move || {
+        let mut sig = 0;
+        unsafe { libc::sigwait(&signals, &mut sig) };
+        println!("exiting (signal {sig})");
+        if let Some(h) = headless {
+            h.release();
+        }
+        std::process::exit(0);
+    });
 }
 
 /// What a connection is for, from the headset's first message.
