@@ -60,15 +60,15 @@ fn stream(target: &str, writer: &Mutex<TcpStream>, events: &Receiver<Event>) -> 
     // One pass per window size: a resize keeps the connection and renegotiates with a new HELLO.
     loop {
         let (width, height) = capture.size();
-        // Asked per HELLO: every logical size or scale change also changes the buffer, which means a new HELLO.
-        let (logical_w, logical_h) = match hyprland::logical_size(&capture.identifier) {
-            Ok(size) => size,
-            Err(e) => {
-                println!("no logical size from Hyprland ({e:#}); assuming scale 1");
-                (width, height)
-            }
-        };
-        println!("window {width}x{height} px, logical {logical_w}x{logical_h}");
+        // Asked per HELLO: moving to a monitor with another scale also changes the buffer, so it brings a HELLO.
+        let scale = hyprland::scale(&capture.identifier).unwrap_or_else(|e| {
+            println!("no monitor scale from Hyprland ({e:#}); assuming 1");
+            1.0
+        });
+        // From the captured buffer, so it always describes the frames that follow.
+        let logical_w = (width as f64 / scale).round() as u32;
+        let logical_h = (height as f64 / scale).round() as u32;
+        println!("window {width}x{height} px, scale {scale}, logical {logical_w}x{logical_h}");
         Message::new(wire::HELLO)
             .u16(wire::VERSION)
             .u16(width as u16)

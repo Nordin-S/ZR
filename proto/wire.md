@@ -48,7 +48,11 @@ HELLO carries all the geometry the headset needs: buffer size for the surface an
 size (Hyprland layout px, before monitor scale) for the panel's physical size. Every logical size or scale
 change also changes the buffer, which triggers a new HELLO, so geometry never needs its own message. The
 window's position on the desktop stays on the host, which is where input gets mapped to global
-coordinates (P3). If Hyprland can't report the logical size, the host sends the buffer size.
+coordinates (P3).
+
+The host computes the logical size as buffer size ÷ the window's monitor scale (from Hyprland IPC), so it
+always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
+of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
 v1 added the logical size; v0 was HELLO with buffer size only.
 
