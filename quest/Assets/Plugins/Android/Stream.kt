@@ -20,9 +20,12 @@ private const val PING = 3
 private const val PONG = 4
 private const val READY = 5
 private const val REPORT = 6
+private const val POINTER = 7
+private const val SCROLL = 8
+private const val VERSION = 2
 
 /**
- * Wire v0 client (proto/wire.md): receives one window's HEVC stream and decodes it straight into a Surface.
+ * Wire client (proto/wire.md): receives one window's HEVC stream and decodes it straight into a Surface.
  * The video path never touches C#; Unity only reads the stream size and hands over the panel's surface.
  */
 class Stream(private val host: String, private val port: Int) {
@@ -46,6 +49,9 @@ class Stream(private val host: String, private val port: Int) {
     @Volatile private var surface: Surface? = null
     @Volatile private var running = true
     @Volatile private var socket: Socket? = null
+    @Volatile private var out: OutputStream? = null
+    /** The frame last handed to the panel; input is placed in its picture. -1 until one is shown. */
+    @Volatile private var shownFrame = -1L
     private val clock = Clock()
 
     fun start() {
@@ -71,6 +77,37 @@ class Stream(private val host: String, private val port: Int) {
         }
     }
 
+    /**
+     * Where the ray hits the panel (0..1, top-left origin) and the buttons held (1 left, 2 right, 4 middle).
+     * Called from Unity's thread; a failed send is left to the session thread to notice.
+     */
+    fun pointer(u: Float, v: Float, buttons: Int) {
+        val o = out ?: return
+        val frame = shownFrame
+        if (frame < 0) return
+        try {
+            send(o, POINTER, 13) {
+                it.putInt(frame.toInt())
+                it.putFloat(u)
+                it.putFloat(v)
+                it.put(buttons.toByte())
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** In 1/120 wheel notches; positive is up / right. */
+    fun scroll(vertical: Int, horizontal: Int) {
+        val o = out ?: return
+        try {
+            send(o, SCROLL, 4) {
+                it.putShort(vertical.coerceIn(-32768, 32767).toShort())
+                it.putShort(horizontal.coerceIn(-32768, 32767).toShort())
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun stop() {
         running = false
         socket?.close()
@@ -84,6 +121,8 @@ class Stream(private val host: String, private val port: Int) {
         sock.connect(InetSocketAddress(host, port), 2000)
         val input = DataInputStream(BufferedInputStream(sock.getInputStream(), 1 shl 16))
         val out = sock.getOutputStream()
+        shownFrame = -1L
+        this.out = out
         val alive = booleanArrayOf(true)
         val pinger = thread(name = "zr-ping") { ping(out, alive) }
         val received = LongArray(256)
@@ -95,7 +134,7 @@ class Stream(private val host: String, private val port: Int) {
                     // The first HELLO, and a new one whenever the window changes size.
                     HELLO -> {
                         val version = readU16(input)
-                        check(version == 1) { "unsupported wire version $version" }
+                        check(version == VERSION) { "unsupported wire version $version" }
                         val w = readU16(input)
                         val h = readU16(input)
                         val logicalW = readU16(input)
@@ -146,6 +185,7 @@ class Stream(private val host: String, private val port: Int) {
                 }
             }
         } finally {
+            this.out = null
             alive[0] = false
             sock.close()
             pinger.join(500)
@@ -206,6 +246,7 @@ class Stream(private val host: String, private val port: Int) {
                 val decoded = System.nanoTime()
                 framesDecoded++
                 val frameId = info.presentationTimeUs.toInt()
+                shownFrame = frameId.toLong() and 0xffffffffL
                 val offset = clock.offset ?: continue
                 send(out, REPORT, 20) {
                     it.putInt(frameId)

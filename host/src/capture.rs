@@ -88,7 +88,8 @@ impl Capture {
         let dmabuf = client.bind::<ZwpLinuxDmabufV1>(4)?;
 
         let source = sources.create_source(&toplevel.handle, &client.qh, ());
-        let session = capture.create_session(&source, Options::empty(), &client.qh, ());
+        // The cursor is the only feedback for where the headset's ray points; it is drawn where uinput put it.
+        let session = capture.create_session(&source, Options::PaintCursors, &client.qh, ());
         client.dispatch_until(|s| s.constraints.done || s.constraints.stopped)?;
         let c = &client.state.constraints;
         if c.stopped {

@@ -1,4 +1,4 @@
-# zr wire protocol v1
+# zr wire protocol v2
 
 One TCP connection per headset. The host listens on `127.0.0.1:7600`; over USB the headset reaches it through
 `adb reverse tcp:7600 tcp:7600`.
@@ -16,7 +16,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | HELLO | host → headset | `u16 version` (1), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
+| 1 | HELLO | host → headset | `u16 version` (2), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
 | 3 | PING | headset → host | `u64 t0 hs_ns` |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
@@ -46,8 +46,8 @@ run (frames since one HELLO) that frame belongs to, so a click during a resize s
 it. The window's position is read from Hyprland when the input arrives. Buttons are sent as the full held set
 so a lost transition can't leave a button stuck; the host injects press/release for whatever changed.
 
-POINTER and SCROLL are additions for P3. Hosts from this point on accept them; HELLO's version goes to 2 when
-the headset starts sending them.
+The host paints the cursor into captured frames, so the user sees where the ray points in the window
+itself. Hyprland draws it where the injected pointer put it.
 
 ## Clock sync
 
@@ -67,7 +67,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v1 added the logical size; v0 was HELLO with buffer size only.
+v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 

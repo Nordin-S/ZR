@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use anyhow::bail;
 
 /// Sent in HELLO; the headset refuses versions it doesn't know.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 pub const HELLO: u8 = 1;
 pub const VIDEO: u8 = 2;

@@ -86,6 +86,9 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 - The headset sends a UV in the frame it shows plus that frame's id. The host maps it with that frame's run
   geometry, so input during a resize lands where the user saw it.
 - Focus sync in P3 comes from the click itself (Hyprland focuses the window clicked).
+- Captured frames include the cursor: it's the user's feedback for where the ray points, drawn by Hyprland
+  where the injected pointer is. No separate pointer is drawn on the headset, since overlay layers cover
+  scene geometry anyway.
 
 ### Input modes (headset-local state machine; mode switch never waits on the host)
 

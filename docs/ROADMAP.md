@@ -43,7 +43,7 @@ and windows on the headless output update continuously.
 Goal: a live window in the Quest.
 
 - [x] `proto/` v0: control messages (hello, geometry, clock sync) + video framing
-      (`proto/wire.md` v1. HELLO is resent on resize and carries buffer + logical size; position stays
+      (`proto/wire.md`, now v2 with P3's input messages. HELLO is resent on resize and carries buffer + logical size; position stays
       host-side by design. The window list moved to P4, where there is more than one window to list)
 - [x] Transport over USB: `adb reverse` TCP
 - [x] Android native plugin: socket reader, MediaCodec low-latency HEVC decode into a Surface
@@ -64,7 +64,8 @@ Goal: interact with the window from VR.
       (host side done: POINTER carries frame id + UV, mapped with that frame's run geometry and the window's
       current position into the layout box. `zr-host point` checks the mapping without the headset:
       cursor within 0.5 px of the target on a 4920x1920 layout, which is the rounding of `cursorpos` itself.
-      Scaled monitors not yet checked. Headset ray not yet)
+      Scaled monitors not yet checked. Headset: right-controller ray → UV → POINTER (trigger left, A right,
+      stick click middle), stick → SCROLL; not yet run on the Quest)
 - [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
       (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet. Keyboard not yet: the
       laptop keyboard covers the P3 exit, and nothing on the headset produces keys yet)

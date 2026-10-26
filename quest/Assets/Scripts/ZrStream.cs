@@ -1,8 +1,9 @@
 using System;
 using UnityEngine;
 
-/// Shows one streamed window on an OVROverlay quad. The native plugin (dev.zr.Stream) owns the socket and the
-/// decoder; this only sizes the panel from the stream and hands the overlay's Android surface to the plugin.
+/// Shows one streamed window on an OVROverlay quad and points at it with the right controller. The native plugin
+/// (dev.zr.Stream) owns the socket and the decoder; this sizes the panel from the stream, hands the overlay's
+/// Android surface to the plugin, and passes on where the ray hits the panel.
 [RequireComponent(typeof(OVROverlay))]
 public class ZrStream : MonoBehaviour
 {
@@ -11,6 +12,8 @@ public class ZrStream : MonoBehaviour
     // Panel size per logical window pixel, so text keeps one physical size whatever the window's size or monitor
     // scale. A 1920-wide window comes out 1.2 m wide.
     public float metersPerPixel = 0.000625f;
+    // Full thumbstick deflection scrolls this many wheel notches per second.
+    public float notchesPerSecond = 12f;
 
     OVROverlay overlay;
     AndroidJavaObject stream;
@@ -18,11 +21,18 @@ public class ZrStream : MonoBehaviour
     long shownCrop;
     bool surfaceGiven;
 
+    OVRCameraRig rig;
+    Vector2 sentUV = new Vector2(-1, -1);
+    int sentButtons;
+    int lastRaw;
+    Vector2 scrollCarry; // hi-res wheel units not sent yet
+
     void Start()
     {
         overlay = GetComponent<OVROverlay>();
         // The external surface's size is fixed when the layer is created, so the overlay waits for HELLO.
         overlay.enabled = false;
+        rig = FindFirstObjectByType<OVRCameraRig>();
 #if UNITY_ANDROID && !UNITY_EDITOR
         stream = new AndroidJavaObject("dev.zr.Stream", host, port);
         stream.Call("start");
@@ -84,6 +94,61 @@ public class ZrStream : MonoBehaviour
             overlay.SetSrcDestRects(src, src, dest, dest);
             shownCrop = crop;
             Debug.Log($"zr: crop {picW}x{picH} of {bufW}x{bufH}");
+        }
+
+        if (overlay.enabled && size == shownSize)
+            Point();
+    }
+
+    void Point()
+    {
+        if (rig == null)
+            return;
+        const OVRInput.Controller hand = OVRInput.Controller.RTouch;
+        Transform aim = rig.rightControllerAnchor;
+        var ray = new Ray(aim.position, aim.forward);
+
+        bool onPlane = new Plane(transform.forward, transform.position).Raycast(ray, out float distance);
+        Vector2 uv = sentUV;
+        bool onPanel = false;
+        if (onPlane)
+        {
+            // Local coordinates divide out the panel's scale, so the quad spans -0.5..0.5 either way.
+            Vector3 p = transform.InverseTransformPoint(ray.GetPoint(distance));
+            uv = new Vector2(p.x + 0.5f, 0.5f - p.y);
+            onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
+        }
+
+        int raw = (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, hand) ? 1 : 0)
+                | (OVRInput.Get(OVRInput.Button.One, hand) ? 2 : 0)
+                | (OVRInput.Get(OVRInput.Button.PrimaryThumbstick, hand) ? 4 : 0);
+        // A press counts only if it starts on the panel; once held it follows the ray off the edge, so a drag
+        // can end outside (the host clamps it to the window).
+        int buttons = raw & (sentButtons | (onPanel ? ~lastRaw : 0));
+        lastRaw = raw;
+
+        if ((onPanel || sentButtons != 0) && (uv != sentUV || buttons != sentButtons))
+        {
+            stream.Call("pointer", uv.x, uv.y, buttons);
+            sentUV = uv;
+            sentButtons = buttons;
+        }
+
+        if (!onPanel)
+        {
+            scrollCarry = Vector2.zero;
+            return;
+        }
+        Vector2 stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, hand);
+        // A dead zone, so resting a thumb on the stick or clicking it doesn't scroll.
+        if (stick.magnitude < 0.2f)
+            stick = Vector2.zero;
+        scrollCarry += stick * (notchesPerSecond * 120f * Time.deltaTime);
+        int vertical = (int)scrollCarry.y, horizontal = (int)scrollCarry.x;
+        if (vertical != 0 || horizontal != 0)
+        {
+            stream.Call("scroll", vertical, horizontal);
+            scrollCarry -= new Vector2(horizontal, vertical);
         }
     }
 
