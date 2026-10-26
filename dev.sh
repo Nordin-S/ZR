@@ -76,23 +76,31 @@ EOF
         return 1
     fi
 
+    # build.status describes the latest build, which right after build.run can still be the previous one.
+    local previous
+    previous="$(build_status | jq -r '.buildId // ""' 2>/dev/null || true)"
     rm -f "$apk"
-    unity_cmd command build.run --target Android --outputPath Builds/zr.apk --confirm true
+    unity_cmd command build.run --target Android --outputPath Builds/zr.apk --confirm true >/dev/null
     echo "building APK..."
     local status
     while true; do
         sleep 5
-        status="$(unity_cmd command build.status)"
-        if grep -qiE "fail|error|cancel" <<<"$status"; then
-            printf '%s\n' "$status" >&2
-            echo "APK build failed (details: unity command console.get)" >&2
-            return 1
-        fi
-        if grep -qiE "succe|complete|done|finished" <<<"$status" && [[ -f "$apk" ]]; then
+        status="$(build_status)"
+        [[ "$(jq -r '.buildId // ""' <<<"$status")" != "$previous" ]] || continue
+        [[ "$(jq -r '.status' <<<"$status")" == "completed" ]] || continue
+        if [[ "$(jq -r '.result' <<<"$status")" == "Succeeded" && -f "$apk" ]]; then
             echo "built $apk ($(du -h "$apk" | cut -f1))"
             return 0
         fi
+        echo "APK build $(jq -r '.result' <<<"$status"):" >&2
+        jq -r '.errors[]?.message' <<<"$status" >&2
+        return 1
     done
+}
+
+# The JSON part of `unity command build.status` (the CLI prints status lines around it).
+build_status() {
+    unity_cmd command build.status | sed -n '/^{/,/^}/p'
 }
 
 install() {
