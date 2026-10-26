@@ -13,6 +13,8 @@ pub const PING: u8 = 3;
 pub const PONG: u8 = 4;
 pub const READY: u8 = 5;
 pub const REPORT: u8 = 6;
+pub const POINTER: u8 = 7;
+pub const SCROLL: u8 = 8;
 
 /// Largest message we accept from the headset; everything it sends is a few bytes.
 const MAX_INCOMING: usize = 64;
@@ -81,6 +83,18 @@ impl<'a> Fields<'a> {
         let (head, rest) = self.0.split_at(N);
         self.0 = rest;
         Ok(head.try_into().unwrap())
+    }
+
+    pub fn u8(&mut self) -> anyhow::Result<u8> {
+        Ok(u8::from_le_bytes(self.take()?))
+    }
+
+    pub fn i16(&mut self) -> anyhow::Result<i16> {
+        Ok(i16::from_le_bytes(self.take()?))
+    }
+
+    pub fn f32(&mut self) -> anyhow::Result<f32> {
+        Ok(f32::from_le_bytes(self.take()?))
     }
 
     pub fn u32(&mut self) -> anyhow::Result<u32> {

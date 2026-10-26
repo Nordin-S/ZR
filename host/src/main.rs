@@ -1,6 +1,7 @@
 mod capture;
 mod gpu;
 mod hyprland;
+mod input;
 mod nvenc;
 mod probe;
 mod stats;
@@ -22,9 +23,11 @@ fn main() -> anyhow::Result<()> {
         ["capture", target, frames, out] => capture::run(target, frames.parse()?, Some(out)),
         ["stream", target] => stream::run(target, stream::parse_port(None)?),
         ["stream", target, port] => stream::run(target, stream::parse_port(Some(port))?),
+        ["point", target, u, v] => input::point(target, u.parse()?, v.parse()?, false),
+        ["point", target, u, v, "click"] => input::point(target, u.parse()?, v.parse()?, true),
         _ => {
             eprintln!(
-                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream <identifier|app_id> [port]"
+                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream <identifier|app_id> [port]\n       zr-host point <identifier|app_id> <u> <v> [click]"
             );
             std::process::exit(2);
         }

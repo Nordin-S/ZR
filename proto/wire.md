@@ -22,6 +22,8 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
 | 5 | READY | headset → host | none: decoder and surface are set up; the host starts capturing |
 | 6 | REPORT | headset → host | `u32 frame_id`, `u64 received host_ns`, `u64 decoded host_ns` |
+| 7 | POINTER | headset → host | `u32 frame_id` shown under the ray, `f32 u`, `f32 v` in that frame's picture (0..1, top-left origin), `u8 buttons` held (1 left, 2 right, 4 middle) |
+| 8 | SCROLL | headset → host | `i16 vertical`, `i16 horizontal` in 1/120 wheel notches; positive is up / right |
 
 ## Flow
 
@@ -35,6 +37,17 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
    once it sees it), rebuilds the panel surface and decoder, and replies READY; the host then starts a fresh
    encoder at the new size. `frame_id` keeps counting across sizes. REPORTs for old frames may still arrive
    in between.
+
+## Input
+
+The headset sends where its ray hits the panel as a point in the picture of the frame it is showing, not in
+window pixels: it doesn't need the window's size, and the host maps the point with the logical size of the
+run (frames since one HELLO) that frame belongs to, so a click during a resize still lands where the user saw
+it. The window's position is read from Hyprland when the input arrives. Buttons are sent as the full held set
+so a lost transition can't leave a button stuck; the host injects press/release for whatever changed.
+
+POINTER and SCROLL are additions for P3. Hosts from this point on accept them; HELLO's version goes to 2 when
+the headset starts sending them.
 
 ## Clock sync
 

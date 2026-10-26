@@ -79,6 +79,14 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
    ─▶ P3: uinput abs tablet event (global layout coords)  |  P5: zr-hypr sends wl_pointer to target surface
 ```
 
+- P3's device is a uinput absolute pointer shaped like a VM's USB tablet (ABS_X/Y, three buttons, hi-res
+  wheel), which libinput treats as a mouse reporting positions. Hyprland spreads its range over the bounding
+  box of all enabled monitors, so the host converts the window's layout position into that box. The window
+  must be visible and on top where the ray points: the click goes to whatever is under the cursor.
+- The headset sends a UV in the frame it shows plus that frame's id. The host maps it with that frame's run
+  geometry, so input during a resize lands where the user saw it.
+- Focus sync in P3 comes from the click itself (Hyprland focuses the window clicked).
+
 ### Input modes (headset-local state machine; mode switch never waits on the host)
 
 | Mode | Ray / hands | Keyboard (VR + laptop) | Enter / leave |

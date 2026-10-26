@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 
 use anyhow::{Context, bail};
+use serde_json::Value;
 
 /// Scale of the monitor the window with this ext-foreign-toplevel identifier is on. Hyprland uses the window's
 /// stable ID in hex for that identifier, and `clients` reports it.
@@ -11,28 +12,107 @@ use anyhow::{Context, bail};
 /// Only the scale is taken from Hyprland. Its window size is the layout target, which runs ahead of the buffer
 /// the app has actually drawn while a resize is in progress.
 pub fn scale(identifier: &str) -> anyhow::Result<f64> {
-    let monitor = monitor_of(&request("j/clients")?, identifier)?;
-    scale_of(&request("j/monitors")?, monitor)
+    let clients = parse(&request("j/clients")?)?;
+    let monitors = parse(&request("j/monitors")?)?;
+    scale_of(&monitors, monitor_of(client(&clients, identifier)?)?)
 }
 
-fn monitor_of(clients: &[u8], identifier: &str) -> anyhow::Result<i64> {
-    let clients: serde_json::Value = serde_json::from_slice(clients)?;
-    let client = clients
-        .as_array()
-        .context("`clients` reply is not a list")?
+/// A rectangle in Hyprland's layout coordinates (logical px, shared by all monitors).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Where a window sits, and the area an absolute pointer device spans: Hyprland maps such a device's full range
+/// onto the bounding box of all enabled monitors.
+pub struct Placement {
+    /// Hyprland's window size here is its layout target; only the `point` test command uses it.
+    pub window: Rect,
+    pub layout: Rect,
+}
+
+/// `target` is a stable ID (the ext-foreign-toplevel identifier) or a class (app_id).
+pub fn placement(target: &str) -> anyhow::Result<Placement> {
+    let clients = parse(&request("j/clients")?)?;
+    let monitors = parse(&request("j/monitors")?)?;
+    placement_of(&clients, &monitors, target)
+}
+
+pub fn cursor() -> anyhow::Result<(f64, f64)> {
+    let pos = parse(&request("j/cursorpos")?)?;
+    Ok((
+        pos["x"].as_f64().context("cursorpos has no x")?,
+        pos["y"].as_f64().context("cursorpos has no y")?,
+    ))
+}
+
+fn placement_of(clients: &Value, monitors: &Value, target: &str) -> anyhow::Result<Placement> {
+    let c = client(clients, target)?;
+    let pair = |key: &str| -> anyhow::Result<(f64, f64)> {
+        match (c[key][0].as_f64(), c[key][1].as_f64()) {
+            (Some(a), Some(b)) => Ok((a, b)),
+            _ => bail!("window {target} has no `{key}`"),
+        }
+    };
+    let (x, y) = pair("at")?;
+    let (w, h) = pair("size")?;
+    Ok(Placement {
+        window: Rect { x, y, w, h },
+        layout: layout_of(monitors)?,
+    })
+}
+
+fn layout_of(monitors: &Value) -> anyhow::Result<Rect> {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for m in list(monitors, "monitors")? {
+        let field = |key: &str| {
+            m[key]
+                .as_f64()
+                .with_context(|| format!("monitor has no `{key}`"))
+        };
+        let scale = field("scale")?;
+        // Monitor position is already logical; its size is the mode's pixels, before rotation and scale.
+        let (mut w, mut h) = (field("width")? / scale, field("height")? / scale);
+        if m["transform"].as_i64().unwrap_or(0) % 2 == 1 {
+            std::mem::swap(&mut w, &mut h);
+        }
+        let (x, y) = (field("x")?, field("y")?);
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x + w);
+        y1 = y1.max(y + h);
+    }
+    if x1 <= x0 || y1 <= y0 {
+        bail!("Hyprland reports no enabled monitor");
+    }
+    Ok(Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    })
+}
+
+fn client<'a>(clients: &'a Value, target: &str) -> anyhow::Result<&'a Value> {
+    let found = list(clients, "clients")?;
+    found
         .iter()
-        .find(|c| c["stableId"].as_str() == Some(identifier))
-        .with_context(|| format!("Hyprland has no window with stableId {identifier}"))?;
+        .find(|c| c["stableId"].as_str() == Some(target))
+        .or_else(|| found.iter().find(|c| c["class"].as_str() == Some(target)))
+        .with_context(|| format!("Hyprland has no window with stableId or class {target}"))
+}
+
+fn monitor_of(client: &Value) -> anyhow::Result<i64> {
     client["monitor"]
         .as_i64()
-        .with_context(|| format!("window {identifier} is on no monitor"))
+        .with_context(|| format!("window {} is on no monitor", client["stableId"]))
 }
 
-fn scale_of(monitors: &[u8], id: i64) -> anyhow::Result<f64> {
-    let monitors: serde_json::Value = serde_json::from_slice(monitors)?;
-    let monitor = monitors
-        .as_array()
-        .context("`monitors` reply is not a list")?
+fn scale_of(monitors: &Value, id: i64) -> anyhow::Result<f64> {
+    let monitor = list(monitors, "monitors")?
         .iter()
         .find(|m| m["id"].as_i64() == Some(id))
         .with_context(|| format!("Hyprland has no monitor {id}"))?;
@@ -40,6 +120,15 @@ fn scale_of(monitors: &[u8], id: i64) -> anyhow::Result<f64> {
         Some(scale) if scale > 0.0 => Ok(scale),
         _ => bail!("monitor {id} has no usable scale ({})", monitor["scale"]),
     }
+}
+
+fn list<'a>(v: &'a Value, what: &str) -> anyhow::Result<&'a Vec<Value>> {
+    v.as_array()
+        .with_context(|| format!("`{what}` reply is not a list"))
+}
+
+fn parse(reply: &[u8]) -> anyhow::Result<Value> {
+    serde_json::from_slice(reply).context("Hyprland IPC reply is not JSON")
 }
 
 fn request(command: &str) -> anyhow::Result<Vec<u8>> {
@@ -61,38 +150,85 @@ mod tests {
     // Trimmed `hyprctl clients -j` / `monitors -j` output, fields as Hyprland formats them.
     const CLIENTS: &str = r#"[{
     "address": "0x55d1c3f0a2b0",
+    "at": [3850, 40],
     "size": [1300, 900],
     "monitor": 1,
     "class": "zr-test",
     "stableId": "1f"
 },{
     "address": "0x55d1c3f0b9e0",
+    "at": [0, 0],
     "size": [1920, 1080],
     "monitor": 0,
     "class": "kitty",
     "stableId": "20"
 }]"#;
+    // eDP-1 at scale 1 left, zr-0 at 1.25 right of it, a portrait monitor (transform 1) below.
     const MONITORS: &str = r#"[{
     "id": 0,
     "name": "eDP-1",
-    "scale": 1.00
+    "width": 1920,
+    "height": 1080,
+    "x": 0,
+    "y": 0,
+    "scale": 1.00,
+    "transform": 0
 },{
     "id": 1,
     "name": "zr-0",
-    "scale": 1.25
+    "width": 3840,
+    "height": 2160,
+    "x": 1920,
+    "y": 0,
+    "scale": 1.25,
+    "transform": 0
+},{
+    "id": 2,
+    "name": "DP-1",
+    "width": 1920,
+    "height": 1080,
+    "x": 0,
+    "y": 1080,
+    "scale": 1.00,
+    "transform": 1
 }]"#;
+
+    fn json(s: &str) -> Value {
+        parse(s.as_bytes()).unwrap()
+    }
 
     #[test]
     fn finds_scale_by_stable_id() {
-        let monitor = monitor_of(CLIENTS.as_bytes(), "1f").unwrap();
-        assert_eq!(scale_of(MONITORS.as_bytes(), monitor).unwrap(), 1.25);
-        let monitor = monitor_of(CLIENTS.as_bytes(), "20").unwrap();
-        assert_eq!(scale_of(MONITORS.as_bytes(), monitor).unwrap(), 1.0);
+        let (clients, monitors) = (json(CLIENTS), json(MONITORS));
+        let monitor = monitor_of(client(&clients, "1f").unwrap()).unwrap();
+        assert_eq!(scale_of(&monitors, monitor).unwrap(), 1.25);
+        let monitor = monitor_of(client(&clients, "20").unwrap()).unwrap();
+        assert_eq!(scale_of(&monitors, monitor).unwrap(), 1.0);
     }
 
     #[test]
     fn unknown_window_or_monitor_is_an_error() {
-        assert!(monitor_of(CLIENTS.as_bytes(), "ff").is_err());
-        assert!(scale_of(MONITORS.as_bytes(), 7).is_err());
+        assert!(client(&json(CLIENTS), "ff").is_err());
+        assert!(scale_of(&json(MONITORS), 7).is_err());
+    }
+
+    #[test]
+    fn layout_spans_all_monitors_in_logical_px() {
+        let p = placement_of(&json(CLIENTS), &json(MONITORS), "zr-test").unwrap();
+        // zr-0 is 3072 logical px wide; DP-1 is 1080 wide and 1920 tall once rotated.
+        let layout = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0 + 3072.0,
+            h: 1080.0 + 1920.0,
+        };
+        assert_eq!(p.layout, layout);
+        let window = Rect {
+            x: 3850.0,
+            y: 40.0,
+            w: 1300.0,
+            h: 900.0,
+        };
+        assert_eq!(p.window, window);
     }
 }

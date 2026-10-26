@@ -149,6 +149,7 @@ case "${1:-help}" in
     all) host && apk && install && launch ;;
     probe) "$root/host/target/release/zr-host" probe ;;
     stream) shift && stream "$@" ;;
+    point) shift && "$root/host/target/release/zr-host" point "$@" ;;
     logs) adb logcat -s zr Unity ;;
     *)
         cat <<EOF
@@ -164,6 +165,8 @@ usage: ./dev.sh <command>
   all             host + apk + install + launch
   probe           list windows (zr-host probe)
   stream <win>    adb reverse, then zr-host stream <identifier|app_id>
+  point <win> <u> <v> [click]
+                  move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)
 EOF
         ;;

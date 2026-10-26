@@ -42,13 +42,14 @@ and windows on the headless output update continuously.
 ## P2 — Stream to headset
 Goal: a live window in the Quest.
 
-- [ ] `proto/` v0: control messages (hello, window list, geometry, clock sync) + video framing
-      (`proto/wire.md` v1: HELLO, clock sync, video framing and geometry done. HELLO is resent on resize and
-      carries buffer + logical size; position stays host-side by design. Window list not yet)
+- [x] `proto/` v0: control messages (hello, geometry, clock sync) + video framing
+      (`proto/wire.md` v1. HELLO is resent on resize and carries buffer + logical size; position stays
+      host-side by design. The window list moved to P4, where there is more than one window to list)
 - [x] Transport over USB: `adb reverse` TCP
 - [x] Android native plugin: socket reader, MediaCodec low-latency HEVC decode into a Surface
-- [ ] Unity: OVROverlay external-surface quad fed by the decoder; fallback in-scene texture path
-      (overlay quad done: follows window resizes, crops the decoder's alignment padding. Fallback not yet)
+- [x] Unity: OVROverlay external-surface quad fed by the decoder (follows window resizes, crops the
+      decoder's alignment padding. The in-scene texture fallback moved to P8, next to the underlay mode,
+      since nothing before the effects work needs it)
 - [ ] Clock sync + timestamp overlay test window → end-to-end latency measurement
       (clock sync done; `zr-host stream` prints presented→sent/received/decoded p50/p95. Not yet measured
       against the exit criteria, and resize renegotiation time during a drag not yet measured)
@@ -60,7 +61,12 @@ Window-content latency (capture → photon) p95 < 40 ms over USB. Text readable 
 Goal: interact with the window from VR.
 
 - [ ] Ray/panel intersection → UV → window px → global coords (using frame geometry)
+      (host side done: POINTER carries frame id + UV, mapped with that frame's run geometry and the window's
+      current position into the layout box. `zr-host point` checks the mapping without the headset.
+      Headset ray not yet)
 - [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
+      (absolute pointer + 3 buttons + hi-res wheel done, not yet run on the laptop. Keyboard not yet: the
+      laptop keyboard covers the P3 exit, and nothing on the headset produces keys yet)
 - [ ] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
 - [ ] Hyprland focus sync on panel click
 - [ ] Laptop keyboard types into the VR-focused window
@@ -71,7 +77,8 @@ Input-to-visible-response p95 < 60 ms. Recorded demo.
 ## P4 — Multi-window spatial window manager
 Goal: a usable desktop.
 
-- [ ] Window lifecycle sync (open/close/title/app icon) from Hyprland IPC events
+- [ ] Window lifecycle sync (open/close/title/app icon) from Hyprland IPC events, and the window list
+      message in `proto/`
 - [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
 - [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
 - [ ] Panel resize ⇒ host window resize on `zr-0`; scale > 1 for supersampled text
@@ -116,6 +123,8 @@ never leave the host (verified).
 - [ ] Quest 2 performance budget doc (draw calls, tris, baked lighting, texture memory)
 - [ ] Environment/theme system (swappable scenes, skyboxes, passthrough mode)
 - [ ] Underlay + hole-punch panel mode so 3D objects can appear in front of panels
+- [ ] In-scene texture panel path (SurfaceTexture → OES) for curvature/effects, also the fallback if
+      overlay layers misbehave
 
 **Exit:** 2+ themed environments at stable 90 Hz with 6 panels open.
 
@@ -137,7 +146,7 @@ A pet/avatar reacts to scene and desktop events.
 | Unity editor unstable on Hyprland/XWayland | P0 | Found in P0 before any pipeline code exists. Fallback: Godot 4 |
 | No Quest Link on Linux ⇒ slow iteration | P0+ | Desktop mock mode; keep headset-only code thin; incremental builds |
 | CUDA import of Hyprland-allocated dmabufs (modifiers) | P1 | Allocate buffers ourselves with modifiers CUDA accepts; Vulkan interop fallback |
-| OVROverlay external surface glitches (reconnect on shape change) | P2 | Done: overlay recreated on each HELLO (no reconnect) and cropped to the decoder's picture. Open: in-scene texture fallback |
+| OVROverlay external surface glitches (reconnect on shape change) | P2 | Done: overlay recreated on each HELLO (no reconnect) and cropped to the decoder's picture. In-scene texture fallback planned in P8 |
 | Hyprland updates break plugin ABI | P5 | `IgnorePkg` pin, nested testing, automatic fallback to protocol path |
 | NVENC session cap with many windows | P4 | Atlas stream for background windows |
 | Quest 2 GPU budget vs "high fidelity" goals | P8 | Mobile-first art budget; Unity project stays portable to Quest 3 |
