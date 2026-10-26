@@ -37,18 +37,37 @@ wait_ready() {
     return 1
 }
 
+# Run C# (a method body, read from stdin) inside the editor.
+eval_cs() {
+    local file out
+    file="$(mktemp --suffix=.cs)"
+    cat >"$file"
+    out="$(unity_cmd command eval_file "$file")" || { rm -f "$file"; return 1; }
+    rm -f "$file"
+    printf '%s\n' "$out"
+}
+
 apk() {
     wait_ready
+    # The editor only notices changed scripts when focused, so after a `git pull` it may still hold the old
+    # ones, and the player build then fails with "script class layout is incompatible".
+    echo "refreshing assets..."
+    eval_cs >/dev/null <<'EOF'
+UnityEditor.AssetDatabase.Refresh(UnityEditor.ImportAssetOptions.ForceSynchronousImport);
+return "refreshed";
+EOF
+    # Commands answer "busy" while compiling, so this loop ends once any recompile is done.
+    while eval_cs <<'EOF' | grep -q "True"; do sleep 2; done
+return (UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplication.isUpdating).ToString();
+EOF
+    wait_ready
+
     # Meta's build hooks read this, and build.target.switch doesn't set it; if it stays Standalone, the
     # duplicate libopenxr_loader.so isn't removed and Gradle fails.
-    local fix
-    fix="$(mktemp --suffix=.cs)"
-    cat >"$fix" <<'EOF'
+    eval_cs >/dev/null <<'EOF'
 UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup = UnityEditor.BuildTargetGroup.Android;
 return UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup.ToString();
 EOF
-    unity_cmd command eval_file "$fix" >/dev/null || { rm -f "$fix"; return 1; }
-    rm -f "$fix"
 
     local errors
     errors="$(unity_cmd command console.get | grep -E "error CS[0-9]+" || true)"
