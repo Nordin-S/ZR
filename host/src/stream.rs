@@ -335,8 +335,18 @@ fn spawn_input(identifier: String, runs: SharedRuns, input: Receiver<Input>) {
                     u,
                     v,
                     buttons,
-                } => aim(&identifier, &runs, frame_id, u, v)
-                    .and_then(|(x, y)| pointer.update(x, y, buttons)),
+                } => {
+                    // The first press of a click raises the window, so the click can't land in one covering
+                    // it on the desktop. A failure only costs that guarantee, so the click still goes ahead.
+                    if buttons != 0
+                        && pointer.buttons() == 0
+                        && let Err(e) = hyprland::focus(&identifier)
+                    {
+                        println!("focus before click: {e:#}");
+                    }
+                    aim(&identifier, &runs, frame_id, u, v)
+                        .and_then(|(x, y)| pointer.update(x, y, buttons))
+                }
                 Input::Scroll {
                     vertical,
                     horizontal,

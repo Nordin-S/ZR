@@ -41,6 +41,24 @@ pub fn placement(target: &str) -> anyhow::Result<Placement> {
     placement_of(&clients, &monitors, target)
 }
 
+/// Focus (and raise) the window with this stable ID. The P3 pointer clicks whatever is on top at the cursor, so a
+/// click meant for a panel's window must bring that window up first.
+pub fn focus(identifier: &str) -> anyhow::Result<()> {
+    // Hyprland 0.56 dispatchers are Lua; `dispatch X` evaluates `hl.dispatch(X)`.
+    dispatch(&format!(
+        "hl.dsp.focus({{ window = \"stableid:{identifier}\" }})"
+    ))
+}
+
+fn dispatch(lua: &str) -> anyhow::Result<()> {
+    let reply = request(&format!("dispatch {lua}"))?;
+    let reply = String::from_utf8_lossy(&reply);
+    if !reply.trim_start().starts_with("ok") {
+        bail!("Hyprland refused `{lua}`: {}", reply.trim());
+    }
+    Ok(())
+}
+
 pub fn cursor() -> anyhow::Result<(f64, f64)> {
     let pos = parse(&request("j/cursorpos")?)?;
     Ok((
