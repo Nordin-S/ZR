@@ -82,25 +82,38 @@ EOF
     rm -f "$apk"
     unity_cmd command build.run --target Android --outputPath Builds/zr.apk --confirm true >/dev/null
     echo "building APK..."
-    local status
-    while true; do
+    local status id deadline=$((SECONDS + 1200))
+    while ((SECONDS < deadline)); do
         sleep 5
         status="$(build_status)"
-        [[ "$(jq -r '.buildId // ""' <<<"$status")" != "$previous" ]] || continue
+        if ! id="$(jq -er '.buildId' <<<"$status" 2>/dev/null)"; then
+            # Never wait silently on output we can't read: show it, so the parsing can be fixed.
+            echo "can't read build.status; raw output:" >&2
+            unity_cmd command build.status | cat -A | head -40 >&2
+            return 1
+        fi
+        [[ "$id" != "$previous" ]] || continue
         [[ "$(jq -r '.status' <<<"$status")" == "completed" ]] || continue
         if [[ "$(jq -r '.result' <<<"$status")" == "Succeeded" && -f "$apk" ]]; then
             echo "built $apk ($(du -h "$apk" | cut -f1))"
             return 0
         fi
-        echo "APK build $(jq -r '.result' <<<"$status"):" >&2
+        echo "APK build $(jq -r '.result' <<<"$status") ($apk $([[ -f "$apk" ]] && echo exists || echo missing)):" >&2
         jq -r '.errors[]?.message' <<<"$status" >&2
         return 1
     done
+    echo "APK build still not finished after 20 min; last build.status:" >&2
+    printf '%s\n' "$status" >&2
+    return 1
 }
 
-# The JSON part of `unity command build.status` (the CLI prints status lines around it).
+# The JSON part of `unity command build.status`: the CLI wraps it in status lines, and may color it or put
+# it on one line when writing to a pipe.
 build_status() {
-    unity_cmd command build.status | sed -n '/^{/,/^}/p'
+    unity_cmd command build.status |
+        sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' |
+        awk '/^[[:space:]]*\{/ { json = 1 } json' |
+        tac | awk '/\}[[:space:]]*$/ { json = 1 } json' | tac
 }
 
 install() {
