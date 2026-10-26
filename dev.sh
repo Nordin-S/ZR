@@ -133,9 +133,9 @@ launch() {
 }
 
 stream() {
-    [[ $# -ge 1 ]] || { echo "usage: ./dev.sh stream <identifier|app_id> (see ./dev.sh probe)" >&2; return 1; }
+    [[ $# -ge 1 ]] || { echo "usage: ./dev.sh stream <identifier|app_id>... (see ./dev.sh probe)" >&2; return 1; }
     reverse
-    "$root/host/target/release/zr-host" stream "$1" "$port"
+    "$root/host/target/release/zr-host" stream "$@" --port "$port"
 }
 
 case "${1:-help}" in
@@ -164,7 +164,7 @@ usage: ./dev.sh <command>
   deploy          apk + install + launch
   all             host + apk + install + launch
   probe           list windows (zr-host probe)
-  stream <win>    adb reverse, then zr-host stream <identifier|app_id>
+  stream <win>... adb reverse, then zr-host stream <identifier|app_id>... (each becomes a panel)
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)

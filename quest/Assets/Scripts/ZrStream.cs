@@ -9,6 +9,7 @@ public class ZrStream : MonoBehaviour
 {
     public string host = "127.0.0.1"; // reached over USB through `adb reverse`
     public int port = 7600;
+    [HideInInspector] public int windowId; // set by ZrDesktop when it clones this panel for a window
     // Panel size per logical window pixel, so text keeps one physical size whatever the window's size or monitor
     // scale. A 1920-wide window comes out 1.2 m wide.
     public float metersPerPixel = 0.000625f;
@@ -37,7 +38,7 @@ public class ZrStream : MonoBehaviour
         overlay.enabled = false;
         rig = FindFirstObjectByType<OVRCameraRig>();
 #if UNITY_ANDROID && !UNITY_EDITOR
-        stream = new AndroidJavaObject("dev.zr.Stream", host, port);
+        stream = new AndroidJavaObject("dev.zr.Stream", host, port, windowId);
         stream.Call("start");
 #endif
     }

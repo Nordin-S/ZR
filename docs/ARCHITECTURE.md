@@ -13,7 +13,8 @@ headset-rendered 3D space.
 | Encode | NVENC **HEVC** low-latency, per window | Turing: no AV1 encode; Quest 2: no AV1 decode |
 | Input | **Start:** uinput (absolute tablet + keyboard). **Target:** plugin injects per-surface (no cursor/focus stealing) | |
 | Hidden-window throttling | Dedicated **headless output** hosts VR windows | Clients keep receiving frame callbacks; arbitrary resolution |
-| Transport | USB first (`adb reverse`, TCP), Wi-Fi/UDP later | |
+| Transport | USB first (`adb reverse`, TCP), Wi-Fi/UDP later | One TCP connection per window plus one for the window list (2026-10-26), instead of multiplexing windows on one: no head-of-line blocking between windows, and each window keeps the single-window flow |
+| Windows offered | Only those named on `zr-host stream` (identifier or app_id), followed as they open and close | Until the P6 policy file exists; keeps "privacy by default" without a policy system |
 | Frame geometry | Sent in HELLO per size change, not per frame; window position stays on the host | Changed 2026-10-25: was "each frame carries geometry". Size changes always come with a new buffer, hence a HELLO, and only the host uses position |
 | Shell | VR-native shell fed by a host **shell bridge**; Omarchy's Quickshell left untouched | Policy file controls what is exposed |
 | AI | Later phase; host owns a spatial scene graph exposed via MCP; per-window AI visibility toggle, default **off** | |
@@ -44,7 +45,7 @@ zr/
 ```
 client wl_buffer ──(compositor blit, P1 | direct import, P5)──▶ dmabuf (NVIDIA, GBM)
    ──▶ CUDA external-memory import ──▶ NVENC HEVC (low-latency, intra-refresh, no B-frames)
-   ──▶ framed NAL units + {window_id, frame_id, geometry, capture_ts}
+   ──▶ framed NAL units + {frame_id, capture_ts} on the window's own connection (geometry per HELLO)
    ──▶ adb-reverse TCP (USB) | UDP+FEC (Wi-Fi)
    ──▶ MediaCodec (low-latency mode) decoding straight into an Android Surface
    ──▶ OVROverlay external-surface compositor layer (sharpest text, zero-copy on headset)

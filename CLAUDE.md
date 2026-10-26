@@ -55,7 +55,7 @@ This is the user's daily-driver laptop (Omarchy + Hyprland + NVIDIA).
 ## Commands
 
 - Dev loop: `./dev.sh <command>` (`./dev.sh help`): `host`, `apk`, `install`, `launch`, `deploy`, `all`,
-  `stream <win>`, `point <win> <u> <v> [click]`, `logs`. Prefer it over retyping the commands below.
+  `stream <win>...`, `point <win> <u> <v> [click]`, `logs`. Prefer it over retyping the commands below.
 
 - Build plugin: `make -C hypr` → `hypr/build/zr-hypr.so` (headers come from hyprpm's cache and must
   match the running Hyprland. Run `hyprpm update` after a Hyprland upgrade.)

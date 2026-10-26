@@ -83,7 +83,11 @@ Goal: a usable desktop.
 
 - [ ] Window lifecycle sync (open/close/title/app icon) from Hyprland IPC events, and the window list
       message in `proto/`
+      (wire v3: LIST/WINDOW from ext-foreign-toplevel events, which already carry open/close/title. Windows
+      named on `zr-host stream` are offered, including ones opened later; the headset opens and closes a panel
+      per window. App icons not yet. Not yet run on the Quest)
 - [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
+      (one connection, capture and NVENC session per window. Budget/atlas not yet)
 - [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
 - [ ] Panel resize ⇒ host window resize on `zr-0`; scale > 1 for supersampled text
 - [ ] Layout persistence (per workspace / per app rules)

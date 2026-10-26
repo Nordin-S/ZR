@@ -1,10 +1,13 @@
-//! `zr-host stream <window> [port]`: serve one window to the headset over TCP (wire protocol, `proto/wire.md`).
+//! `zr-host stream <window>... [--port N]`: serve windows to the headset over TCP (wire protocol,
+//! `proto/wire.md`). One connection lists the windows; each window streams on a connection of its own.
 
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 
@@ -12,6 +15,7 @@ use crate::capture::{Capture, Captured};
 use crate::hyprland::{self, Rect};
 use crate::input::{self, Pointer, Run, Runs, SharedRuns};
 use crate::stats::Samples;
+use crate::windows::{self, Change};
 use crate::wire::{self, Fields, Message};
 use crate::wl::monotonic_ns;
 
@@ -44,22 +48,115 @@ enum Input {
     },
 }
 
-pub fn run(target: &str, port: u16) -> anyhow::Result<()> {
+pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
+    let windows = windows::watch(targets)?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
     loop {
         let (sock, peer) = listener.accept()?;
-        println!("headset connected from {peer}");
-        // A failed session (headset gone, window closed) never stops the server.
-        match serve(target, sock) {
-            Ok(()) => println!("session ended"),
-            Err(e) => println!("session ended: {e:#}"),
+        let windows = windows.clone();
+        // A failed session (headset gone, window closed) never stops the server or the other windows.
+        std::thread::spawn(move || {
+            let what = match open(&windows, sock) {
+                Ok(what) => what,
+                Err(e) => return println!("connection from {peer} refused: {e:#}"),
+            };
+            let name = what.to_string();
+            println!("{name}: started");
+            match what.serve(&windows) {
+                Ok(()) => println!("{name}: ended"),
+                Err(e) => println!("{name}: ended: {e:#}"),
+            }
+        });
+    }
+}
+
+/// What a connection is for, from the headset's first message.
+enum Session {
+    List(TcpStream),
+    Window(u32, String, TcpStream),
+}
+
+impl std::fmt::Display for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Session::List(_) => write!(f, "window list"),
+            Session::Window(id, _, _) => write!(f, "window {id}"),
         }
     }
 }
 
-fn serve(target: &str, sock: TcpStream) -> anyhow::Result<()> {
+impl Session {
+    fn serve(self, windows: &windows::Shared) -> anyhow::Result<()> {
+        match self {
+            Session::List(sock) => list(windows, sock),
+            Session::Window(_, identifier, sock) => serve(&identifier, sock),
+        }
+    }
+}
+
+fn open(windows: &windows::Shared, mut sock: TcpStream) -> anyhow::Result<Session> {
     sock.set_nodelay(true)?;
+    let (kind, payload) = wire::read(&mut sock)?;
+    let mut f = Fields::new(&payload);
+    let version = f.u16()?;
+    if version != wire::VERSION {
+        bail!(
+            "headset speaks wire v{version}, this host v{}; rebuild both",
+            wire::VERSION
+        );
+    }
+    match kind {
+        wire::LIST => Ok(Session::List(sock)),
+        wire::OPEN => {
+            let id = f.u32()?;
+            let identifier = windows
+                .lock()
+                .unwrap()
+                .identifier(id)
+                .with_context(|| format!("no window {id} (closed?)"))?;
+            Ok(Session::Window(id, identifier, sock))
+        }
+        other => bail!("expected LIST or OPEN first, got message type {other}"),
+    }
+}
+
+/// Send the window list, then every change, until the headset hangs up.
+fn list(windows: &windows::Shared, mut sock: TcpStream) -> anyhow::Result<()> {
+    let (current, changes) = windows.lock().unwrap().subscribe();
+    for w in current {
+        window_message(&Change::Open(w)).send(&mut sock)?;
+    }
+    // The headset sends nothing more here, so a read returning means it has gone.
+    let gone = Arc::new(AtomicBool::new(false));
+    let mut reader = sock.try_clone()?;
+    let flag = gone.clone();
+    std::thread::spawn(move || {
+        let _ = std::io::Read::read(&mut reader, &mut [0u8; 64]);
+        flag.store(true, Ordering::Relaxed);
+    });
+    while !gone.load(Ordering::Relaxed) {
+        match changes.recv_timeout(Duration::from_secs(1)) {
+            Ok(change) => window_message(&change).send(&mut sock)?,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => bail!("window registry gone"),
+        }
+    }
+    Ok(())
+}
+
+fn window_message(change: &Change) -> Message {
+    match change {
+        Change::Open(w) => Message::new(wire::WINDOW)
+            .u32(w.id)
+            .u8(1)
+            .str(&w.app_id)
+            .str(&w.title),
+        Change::Closed(id) => Message::new(wire::WINDOW).u32(*id).u8(0).str("").str(""),
+    }
+}
+
+fn serve(target: &str, sock: TcpStream) -> anyhow::Result<()> {
     let writer = Arc::new(Mutex::new(sock.try_clone()?));
     let (input_tx, input_rx) = mpsc::channel();
     let events = spawn_reader(sock, writer.clone(), input_tx);
@@ -352,6 +449,101 @@ impl Period {
     }
 }
 
-pub fn parse_port(arg: Option<&str>) -> anyhow::Result<u16> {
-    arg.map_or(Ok(DEFAULT_PORT), |p| p.parse().context("port"))
+/// `<window>... [--port N]`
+pub fn parse_args(args: &[&str]) -> anyhow::Result<(Vec<String>, u16)> {
+    let mut targets = Vec::new();
+    let mut port = DEFAULT_PORT;
+    let mut args = args.iter();
+    while let Some(&a) = args.next() {
+        if a == "--port" {
+            port = args
+                .next()
+                .context("--port needs a value")?
+                .parse()
+                .context("port")?;
+        } else {
+            targets.push(a.to_string());
+        }
+    }
+    if targets.is_empty() {
+        bail!("name at least one window (identifier or app_id; see `zr-host probe`)");
+    }
+    Ok((targets, port))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    #[test]
+    fn window_list_over_a_socket() {
+        let registry = Arc::new(Mutex::new(windows::Registry::new(vec!["zr-test".into()])));
+        registry.lock().unwrap().sync([("1f", "zr-test", "a")]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let shared = registry.clone();
+        std::thread::spawn(move || {
+            let (sock, _) = listener.accept().unwrap();
+            let _ = open(&shared, sock).unwrap().serve(&shared);
+        });
+
+        let mut headset = TcpStream::connect(addr).unwrap();
+        Message::new(wire::LIST)
+            .u16(wire::VERSION)
+            .send(&mut headset)
+            .unwrap();
+        let mut expect = |id: u32, open: u8, app: &str, title: &str| {
+            let mut len = [0u8; 4];
+            headset.read_exact(&mut len).unwrap();
+            let mut msg = vec![0u8; u32::from_le_bytes(len) as usize];
+            headset.read_exact(&mut msg).unwrap();
+            let mut want = vec![wire::WINDOW];
+            want.extend_from_slice(&id.to_le_bytes());
+            want.push(open);
+            for s in [app, title] {
+                want.extend_from_slice(&(s.len() as u16).to_le_bytes());
+                want.extend_from_slice(s.as_bytes());
+            }
+            assert_eq!(msg, want);
+        };
+        expect(1, 1, "zr-test", "a");
+        // Changes after the initial list follow on the same connection.
+        registry
+            .lock()
+            .unwrap()
+            .sync([("1f", "zr-test", "a"), ("2a", "zr-test", "ö")]);
+        expect(2, 1, "zr-test", "ö");
+        registry.lock().unwrap().sync([("2a", "zr-test", "ö")]);
+        expect(1, 0, "", "");
+    }
+
+    #[test]
+    fn open_refuses_unknown_windows_and_versions() {
+        let registry = Arc::new(Mutex::new(windows::Registry::new(vec![])));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        for msg in [
+            Message::new(wire::OPEN).u16(wire::VERSION).u32(7),
+            Message::new(wire::LIST).u16(wire::VERSION - 1),
+        ] {
+            let mut headset = TcpStream::connect(addr).unwrap();
+            msg.send(&mut headset).unwrap();
+            let (sock, _) = listener.accept().unwrap();
+            assert!(open(&registry, sock).is_err());
+        }
+    }
+
+    #[test]
+    fn titles_are_cut_on_a_character_boundary() {
+        let mut out = Vec::new();
+        Message::new(wire::WINDOW)
+            .str(&"é".repeat(300))
+            .send(&mut out)
+            .unwrap();
+        let n = u16::from_le_bytes([out[5], out[6]]) as usize;
+        assert_eq!(n, 512);
+        assert!(std::str::from_utf8(&out[7..7 + n]).is_ok());
+    }
 }

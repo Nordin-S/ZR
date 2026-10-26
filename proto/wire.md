@@ -1,7 +1,8 @@
-# zr wire protocol v2
+# zr wire protocol v3
 
-One TCP connection per headset. The host listens on `127.0.0.1:7600`; over USB the headset reaches it through
-`adb reverse tcp:7600 tcp:7600`.
+The host listens on `127.0.0.1:7600`; over USB the headset reaches it through `adb reverse tcp:7600 tcp:7600`.
+The headset opens one connection for the window list and one per window it shows. Separate connections keep
+one window's large frame from holding up another's, and each window keeps the single-window flow below.
 
 Every message is
 
@@ -16,7 +17,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | HELLO | host → headset | `u16 version` (2), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
+| 1 | HELLO | host → headset | `u16 version` (3), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
 | 3 | PING | headset → host | `u64 t0 hs_ns` |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
@@ -24,10 +25,22 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 6 | REPORT | headset → host | `u32 frame_id`, `u64 received host_ns`, `u64 decoded host_ns` |
 | 7 | POINTER | headset → host | `u32 frame_id` shown under the ray, `f32 u`, `f32 v` in that frame's picture (0..1, top-left origin), `u8 buttons` held (1 left, 2 right, 4 middle) |
 | 8 | SCROLL | headset → host | `i16 vertical`, `i16 horizontal` in 1/120 wheel notches; positive is up / right |
+| 9 | LIST | headset → host | `u16 version`: first message of the window-list connection |
+| 10 | OPEN | headset → host | `u16 version`, `u32 window`: first message of a window's connection |
+| 11 | WINDOW | host → headset | `u32 window`, `u8 open` (1 new or changed, 0 closed), `str app_id`, `str title` |
 
+`str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes).
 ## Flow
 
-1. Headset connects. Host opens the capture session and sends HELLO with the window size.
+Window list: the headset connects and sends LIST. The host answers with a WINDOW for each window it offers, then
+one for every window that opens, closes or changes title, until the headset hangs up. Window ids are the host's,
+start at 1 and are never reused while the host runs; after a reconnect the headset rebuilds its panels from the
+fresh list. The host offers only the windows named on its command line (by identifier or app_id); nothing else
+reaches the headset until the policy file (P6) exists.
+
+Per window:
+
+1. Headset connects and sends OPEN. Host opens the capture session and sends HELLO with the window size.
 2. Headset creates its panel surface at that size, configures the decoder, and sends READY.
 3. Host starts a fresh encoder (so the first frame is an IDR with VPS/SPS/PPS) and streams VIDEO.
 4. Headset sends PING about once a second (a burst at start) and a REPORT for every decoded frame,
@@ -67,7 +80,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 

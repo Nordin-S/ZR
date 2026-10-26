@@ -4,8 +4,8 @@ use std::io::{Read, Write};
 
 use anyhow::bail;
 
-/// Sent in HELLO; the headset refuses versions it doesn't know.
-pub const VERSION: u16 = 2;
+/// Sent in HELLO, LIST and OPEN; each side refuses versions it doesn't know.
+pub const VERSION: u16 = 3;
 
 pub const HELLO: u8 = 1;
 pub const VIDEO: u8 = 2;
@@ -15,9 +15,14 @@ pub const READY: u8 = 5;
 pub const REPORT: u8 = 6;
 pub const POINTER: u8 = 7;
 pub const SCROLL: u8 = 8;
+pub const LIST: u8 = 9;
+pub const OPEN: u8 = 10;
+pub const WINDOW: u8 = 11;
 
 /// Largest message we accept from the headset; everything it sends is a few bytes.
 const MAX_INCOMING: usize = 64;
+/// Longest string sent; window titles beyond this are of no use on a panel.
+const MAX_STR: usize = 512;
 
 /// Build a message in one buffer so it goes out in a single write.
 pub struct Message(Vec<u8>);
@@ -25,6 +30,22 @@ pub struct Message(Vec<u8>);
 impl Message {
     pub fn new(kind: u8) -> Self {
         Self(vec![0, 0, 0, 0, kind])
+    }
+
+    pub fn u8(mut self, v: u8) -> Self {
+        self.0.push(v);
+        self
+    }
+
+    /// u16 byte length, then UTF-8. Long titles are cut on a character boundary.
+    pub fn str(mut self, v: &str) -> Self {
+        let mut end = v.len().min(MAX_STR);
+        while !v.is_char_boundary(end) {
+            end -= 1;
+        }
+        self = self.u16(end as u16);
+        self.0.extend_from_slice(&v.as_bytes()[..end]);
+        self
     }
 
     pub fn u16(mut self, v: u16) -> Self {
@@ -87,6 +108,10 @@ impl<'a> Fields<'a> {
 
     pub fn u8(&mut self) -> anyhow::Result<u8> {
         Ok(u8::from_le_bytes(self.take()?))
+    }
+
+    pub fn u16(&mut self) -> anyhow::Result<u16> {
+        Ok(u16::from_le_bytes(self.take()?))
     }
 
     pub fn i16(&mut self) -> anyhow::Result<i16> {

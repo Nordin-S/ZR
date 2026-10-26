@@ -22,13 +22,16 @@ private const val READY = 5
 private const val REPORT = 6
 private const val POINTER = 7
 private const val SCROLL = 8
-private const val VERSION = 2
+private const val LIST = 9
+private const val OPEN = 10
+private const val WINDOW = 11
+private const val VERSION = 3
 
 /**
  * Wire client (proto/wire.md): receives one window's HEVC stream and decodes it straight into a Surface.
  * The video path never touches C#; Unity only reads the stream size and hands over the panel's surface.
  */
-class Stream(private val host: String, private val port: Int) {
+class Stream(private val host: String, private val port: Int, private val window: Int) {
     /**
      * Stream size from HELLO as `bufW shl 48 or bufH shl 32 or logicalW shl 16 or logicalH`, 0 before the first
      * one. Packed so Unity never reads half an update.
@@ -60,7 +63,7 @@ class Stream(private val host: String, private val port: Int) {
                 try {
                     session()
                 } catch (e: Exception) {
-                    if (running) Log.w(TAG, "session ended: $e")
+                    if (running) Log.w(TAG, "window $window: session ended: $e")
                 }
                 if (running) Thread.sleep(1000)
             }
@@ -121,6 +124,10 @@ class Stream(private val host: String, private val port: Int) {
         sock.connect(InetSocketAddress(host, port), 2000)
         val input = DataInputStream(BufferedInputStream(sock.getInputStream(), 1 shl 16))
         val out = sock.getOutputStream()
+        send(out, OPEN, 6) {
+            it.putShort(VERSION.toShort())
+            it.putInt(window)
+        }
         shownFrame = -1L
         this.out = out
         val alive = booleanArrayOf(true)
@@ -310,5 +317,68 @@ private class Clock {
         samples.addLast(rtt to ((t1 - t0) + (t2 - t3)) / 2)
         if (samples.size > 16) samples.removeFirst()
         offset = samples.minBy { it.first }.second
+    }
+}
+
+/**
+ * The host's window list (LIST / WINDOW in proto/wire.md), queued for Unity to [poll] once a frame. Events are
+ * tab-separated strings, simple to pass through JNI: `reset` when a new list starts (after a reconnect window ids
+ * may have been reused), `open\t<id>\t<app_id>\t<title>` for a new or retitled window, `close\t<id>`.
+ */
+class Windows(private val host: String, private val port: Int) {
+    private val events = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    @Volatile private var running = true
+    @Volatile private var socket: Socket? = null
+
+    fun start() {
+        thread(name = "zr-windows") {
+            while (running) {
+                try {
+                    session()
+                } catch (e: Exception) {
+                    if (running) Log.w(TAG, "window list ended: $e")
+                }
+                if (running) Thread.sleep(1000)
+            }
+        }
+    }
+
+    fun poll(): String? = events.poll()
+
+    fun stop() {
+        running = false
+        socket?.close()
+    }
+
+    private fun session() {
+        Socket().use { sock ->
+            socket = sock
+            sock.tcpNoDelay = true
+            sock.connect(InetSocketAddress(host, port), 2000)
+            val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
+            val hello = ByteBuffer.allocate(7).order(ByteOrder.LITTLE_ENDIAN)
+            hello.putInt(3).put(LIST.toByte()).putShort(VERSION.toShort())
+            sock.getOutputStream().write(hello.array())
+            events.add("reset")
+            while (running) {
+                val len = Integer.reverseBytes(input.readInt())
+                val payload = ByteArray(len)
+                input.readFully(payload)
+                if (payload[0].toInt() != WINDOW) continue
+                val b = ByteBuffer.wrap(payload, 1, len - 1).order(ByteOrder.LITTLE_ENDIAN)
+                val id = b.int
+                val open = b.get().toInt() != 0
+                val appId = string(b)
+                val title = string(b)
+                events.add(if (open) "open\t$id\t$appId\t$title" else "close\t$id")
+            }
+        }
+    }
+
+    private fun string(b: ByteBuffer): String {
+        val n = b.short.toInt() and 0xffff
+        val s = String(b.array(), b.position(), n, Charsets.UTF_8)
+        b.position(b.position() + n)
+        return s
     }
 }

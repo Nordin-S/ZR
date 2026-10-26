@@ -1,0 +1,117 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// One panel per window the host offers. The host's window list arrives through the native plugin
+/// (dev.zr.Windows); each window gets a clone of the template panel, which then streams it on its own connection.
+public class ZrDesktop : MonoBehaviour
+{
+    public string host = "127.0.0.1"; // reached over USB through `adb reverse`
+    public int port = 7600;
+    // Disabled at start and cloned per window; its pose is where the first window appears.
+    public ZrStream template;
+    // Further windows go left and right of the first, around the user, this far apart.
+    public float spacingDegrees = 40f;
+
+    AndroidJavaObject windows;
+    OVRCameraRig rig;
+    readonly Dictionary<int, ZrStream> panels = new Dictionary<int, ZrStream>();
+    readonly Dictionary<int, int> slots = new Dictionary<int, int>(); // window id → slot
+
+    void Awake()
+    {
+        template.gameObject.SetActive(false);
+    }
+
+    void Start()
+    {
+        rig = FindFirstObjectByType<OVRCameraRig>();
+#if UNITY_ANDROID && !UNITY_EDITOR
+        windows = new AndroidJavaObject("dev.zr.Windows", host, port);
+        windows.Call("start");
+#endif
+    }
+
+    void Update()
+    {
+        if (windows == null)
+            return;
+        string e;
+        while ((e = windows.Call<string>("poll")) != null)
+            Apply(e);
+    }
+
+    void Apply(string e)
+    {
+        string[] f = e.Split('\t', 4);
+        switch (f[0])
+        {
+            case "reset":
+                foreach (var id in new List<int>(panels.Keys))
+                    Close(id);
+                break;
+            case "open":
+                Open(int.Parse(f[1]), f[2], f[3]);
+                break;
+            case "close":
+                Close(int.Parse(f[1]));
+                break;
+        }
+    }
+
+    void Open(int id, string app, string title)
+    {
+        if (!panels.TryGetValue(id, out var panel))
+        {
+            int slot = Slots.Free(slots.Values);
+            slots[id] = slot;
+            panel = Instantiate(template, template.transform.parent);
+            panel.windowId = id;
+            // Swing the template's pose around a vertical axis through the user.
+            var swing = Quaternion.Euler(0, Slots.Yaw(slot, spacingDegrees), 0);
+            Vector3 pivot = rig != null ? rig.trackingSpace.position : Vector3.zero;
+            Transform t = template.transform;
+            panel.transform.SetPositionAndRotation(pivot + swing * (t.position - pivot), swing * t.rotation);
+            panels[id] = panel;
+            panel.gameObject.SetActive(true);
+            Debug.Log($"zr: window {id} opened in slot {slot}");
+        }
+        panel.name = $"{id} {app}: {title}";
+    }
+
+    void Close(int id)
+    {
+        if (!panels.TryGetValue(id, out var panel))
+            return;
+        Destroy(panel.gameObject);
+        panels.Remove(id);
+        slots.Remove(id);
+        Debug.Log($"zr: window {id} closed");
+    }
+
+    void OnDestroy()
+    {
+        windows?.Call("stop");
+        windows?.Dispose();
+    }
+}
+
+/// Where new panels go: slot 0 in front, then alternating right and left. A closed window's slot is reused, and
+/// the others keep theirs, so panels never jump when something closes.
+public static class Slots
+{
+    public static int Free(IEnumerable<int> taken)
+    {
+        var used = new HashSet<int>(taken);
+        int slot = 0;
+        while (used.Contains(slot))
+            slot++;
+        return slot;
+    }
+
+    /// Positive yaw turns right (Unity's y axis points up, so rotation is clockwise seen from above).
+    public static float Yaw(int slot, float spacing)
+    {
+        int step = (slot + 1) / 2;
+        return (slot % 2 == 1 ? step : -step) * spacing;
+    }
+}
