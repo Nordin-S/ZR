@@ -69,9 +69,9 @@ Goal: interact with the window from VR.
 - [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
       (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet. Keyboard not yet: the
       laptop keyboard covers the P3 exit, and nothing on the headset produces keys yet)
-- [ ] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
+- [x] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
       (`InputModes.cs`: ray onto the panel → Pointer, B → Scene until the ray leaves the panel, grip on the
-      panel grabs and moves it. Logic checked off-device; not yet run on the Quest)
+      panel grabs and moves it. Works on the Quest 2)
 - [x] Hyprland focus sync on panel click (the injected click focuses the window; no dispatch needed)
 - [ ] Laptop keyboard types into the VR-focused window
 
@@ -140,6 +140,15 @@ never leave the host (verified).
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 A pet/avatar reacts to scene and desktop events.
+
+## Polish pass (after the roadmap)
+Once the phases are through, go back over every part and refine it. Collected as they come up:
+
+- Grab: the panel follows wrist roll; consider keeping it upright / facing the user
+- No drawn ray or hit dot on the headset; the streamed cursor is the only aiming feedback
+- Ray uses the controller's grip pose, not a dedicated pointer pose
+- Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
+- Input-mode logic is checked with an ad-hoc harness, not committed tests
 
 ---
 
