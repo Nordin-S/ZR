@@ -94,8 +94,8 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 
 | Mode | Ray / hands | Keyboard (VR + laptop) | Enter / leave |
 |---|---|---|---|
-| **Scene** | Move/scale/arrange panels, shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode |
-| **Pointer** | Hover = cursor motion on the hit window; click focuses + clicks | To Hyprland-focused window | Ray enters a panel |
+| **Scene** | Move/scale/arrange panels (P3: grip on a panel grabs it), shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode (P3: B) |
+| **Pointer** | Hover = cursor motion on the hit window; click focuses + clicks | To Hyprland-focused window | Ray enters a panel (not again after a release until the ray has left it) |
 | **Captured** | All controller input to the window (games, drawing, fullscreen apps) | To the window | Explicit action (e.g. double-click title / button); leave with release chord |
 
 - Release chord is handled on the headset (and mirrored by a Hyprland keybind → `zr-ctl release`), so it

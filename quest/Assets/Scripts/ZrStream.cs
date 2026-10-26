@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-/// Shows one streamed window on an OVROverlay quad and points at it with the right controller. The native plugin
+/// Shows one streamed window on an OVROverlay quad, points at it and moves it with the right controller. The native plugin
 /// (dev.zr.Stream) owns the socket and the decoder; this sizes the panel from the stream, hands the overlay's
 /// Android surface to the plugin, and passes on where the ray hits the panel.
 [RequireComponent(typeof(OVROverlay))]
@@ -24,7 +24,10 @@ public class ZrStream : MonoBehaviour
     OVRCameraRig rig;
     Vector2 sentUV = new Vector2(-1, -1);
     int sentButtons;
-    int lastRaw;
+    readonly InputModes modes = new InputModes();
+    // The panel's pose relative to the controller while grabbed.
+    Vector3 grabPosition;
+    Quaternion grabRotation;
     Vector2 scrollCarry; // hi-res wheel units not sent yet
 
     void Start()
@@ -119,22 +122,30 @@ public class ZrStream : MonoBehaviour
             onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
         }
 
-        int raw = (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, hand) ? 1 : 0)
-                | (OVRInput.Get(OVRInput.Button.One, hand) ? 2 : 0)
-                | (OVRInput.Get(OVRInput.Button.PrimaryThumbstick, hand) ? 4 : 0);
-        // A press counts only if it starts on the panel; once held it follows the ray off the edge, so a drag
-        // can end outside (the host clamps it to the window).
-        int buttons = raw & (sentButtons | (onPanel ? ~lastRaw : 0));
-        lastRaw = raw;
+        int raw = (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, hand) ? InputModes.Left : 0)
+                | (OVRInput.Get(OVRInput.Button.One, hand) ? InputModes.Right : 0)
+                | (OVRInput.Get(OVRInput.Button.PrimaryThumbstick, hand) ? InputModes.Middle : 0);
+        var step = modes.Update(onPanel, raw,
+            grip: OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, hand),
+            release: OVRInput.Get(OVRInput.Button.Two, hand));
 
-        if ((onPanel || sentButtons != 0) && (uv != sentUV || buttons != sentButtons))
+        if (step.Buttons >= 0 && (uv != sentUV || step.Buttons != sentButtons))
         {
-            stream.Call("pointer", uv.x, uv.y, buttons);
+            stream.Call("pointer", uv.x, uv.y, step.Buttons);
             sentUV = uv;
-            sentButtons = buttons;
+            sentButtons = step.Buttons;
         }
 
-        if (!onPanel)
+        if (step.GrabStarted)
+        {
+            Quaternion inverse = Quaternion.Inverse(aim.rotation);
+            grabPosition = inverse * (transform.position - aim.position);
+            grabRotation = inverse * transform.rotation;
+        }
+        if (modes.Current == InputModes.Mode.Grab)
+            transform.SetPositionAndRotation(aim.position + aim.rotation * grabPosition, aim.rotation * grabRotation);
+
+        if (modes.Current != InputModes.Mode.Pointer || !onPanel)
         {
             scrollCarry = Vector2.zero;
             return;

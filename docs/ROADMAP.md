@@ -70,6 +70,8 @@ Goal: interact with the window from VR.
       (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet. Keyboard not yet: the
       laptop keyboard covers the P3 exit, and nothing on the headset produces keys yet)
 - [ ] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
+      (`InputModes.cs`: ray onto the panel → Pointer, B → Scene until the ray leaves the panel, grip on the
+      panel grabs and moves it. Logic checked off-device; not yet run on the Quest)
 - [x] Hyprland focus sync on panel click (the injected click focuses the window; no dispatch needed)
 - [ ] Laptop keyboard types into the VR-focused window
 
