@@ -60,17 +60,17 @@ Window-content latency (capture → photon) p95 < 40 ms over USB. Text readable 
 ## P3 — Input back (spec prototype ✔)
 Goal: interact with the window from VR.
 
-- [ ] Ray/panel intersection → UV → window px → global coords (using frame geometry)
+- [x] Ray/panel intersection → UV → window px → global coords (using frame geometry)
       (host side done: POINTER carries frame id + UV, mapped with that frame's run geometry and the window's
       current position into the layout box. `zr-host point` checks the mapping without the headset:
       cursor within 0.5 px of the target on a 4920x1920 layout, which is the rounding of `cursorpos` itself.
       Scaled monitors not yet checked. Headset: right-controller ray → UV → POINTER (trigger left, A right,
-      stick click middle), stick → SCROLL; not yet run on the Quest)
+      stick click middle), stick → SCROLL; works on the Quest 2. The streamed cursor is the aiming feedback)
 - [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
       (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet. Keyboard not yet: the
       laptop keyboard covers the P3 exit, and nothing on the headset produces keys yet)
 - [ ] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
-- [ ] Hyprland focus sync on panel click
+- [x] Hyprland focus sync on panel click (the injected click focuses the window; no dispatch needed)
 - [ ] Laptop keyboard types into the VR-focused window
 
 **Exit:** click, drag, scroll and type in a browser and a terminal from VR. Pointer error < 2 px.
