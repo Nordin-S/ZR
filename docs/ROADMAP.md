@@ -62,10 +62,11 @@ Goal: interact with the window from VR.
 
 - [ ] Ray/panel intersection → UV → window px → global coords (using frame geometry)
       (host side done: POINTER carries frame id + UV, mapped with that frame's run geometry and the window's
-      current position into the layout box. `zr-host point` checks the mapping without the headset.
-      Headset ray not yet)
+      current position into the layout box. `zr-host point` checks the mapping without the headset:
+      cursor within 0.5 px of the target on a 4920x1920 layout, which is the rounding of `cursorpos` itself.
+      Scaled monitors not yet checked. Headset ray not yet)
 - [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
-      (absolute pointer + 3 buttons + hi-res wheel done, not yet run on the laptop. Keyboard not yet: the
+      (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet. Keyboard not yet: the
       laptop keyboard covers the P3 exit, and nothing on the headset produces keys yet)
 - [ ] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
 - [ ] Hyprland focus sync on panel click
