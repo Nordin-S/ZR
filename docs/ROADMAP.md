@@ -95,7 +95,9 @@ Goal: a usable desktop.
 - [ ] Panel resize ⇒ host window resize on `zr-0`; scale > 1 for supersampled text
       (wire v4 RESIZE: grip on a panel + right stick sizes the window, the panel follows the next HELLO. Host
       tests pass; written without the laptop or headset, so not yet run on either. Renegotiation time per step
-      not yet measured. Scale > 1 not yet)
+      not yet measured. Scale > 1 not yet. First try on the Quest: nothing happened, and no hop logged
+      anything, so each hop now logs (headset grab/RESIZE sent, host request/refusal) and the headset has a
+      debug console on the left menu button that shows them)
 - [ ] Layout persistence (per workspace / per app rules)
 - [ ] Captured mode (input mode v2) for games/drawing apps
 - [ ] Send a window back to a physical monitor and pull it in again

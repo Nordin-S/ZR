@@ -37,6 +37,8 @@ public class ZrStream : MonoBehaviour
     void Start()
     {
         overlay = GetComponent<OVROverlay>();
+        // Behind the debug console's layer.
+        overlay.compositionDepth = ZrConsole.CompositionDepth + 1;
         // The external surface's size is fixed when the layer is created, so the overlay waits for HELLO.
         overlay.enabled = false;
         rig = FindFirstObjectByType<OVRCameraRig>();
@@ -146,6 +148,7 @@ public class ZrStream : MonoBehaviour
             grabPosition = inverse * (transform.position - aim.position);
             grabRotation = inverse * transform.rotation;
             resize.Begin((int)((shownSize >> 16) & 0xffff), (int)(shownSize & 0xffff));
+            Debug.Log($"zr: window {windowId} grabbed; stick resizes it");
         }
         if (modes.Current == InputModes.Mode.Grab)
         {
@@ -154,10 +157,19 @@ public class ZrStream : MonoBehaviour
             // always shows what the app actually drew.
             Vector2 s = Stick(hand) * (resizePixelsPerSecond * Time.deltaTime);
             if (resize.Update(s.x, s.y, Time.deltaTime) is (int w, int h))
-                stream.Call("resize", w, h);
+                SendResize(w, h);
+            ZrConsole.Status($"window {windowId}", $"window {windowId}: grabbed, logical {LogicalSize()}, asked {resize}");
         }
-        if (step.GrabEnded && resize.Flush() is (int fw, int fh))
-            stream.Call("resize", fw, fh);
+        else
+        {
+            ZrConsole.Status($"window {windowId}", onPanel ? $"window {windowId}: {modes.Current} at ({uv.x:F2}, {uv.y:F2}), logical {LogicalSize()}" : null);
+        }
+        if (step.GrabEnded)
+        {
+            if (resize.Flush() is (int fw, int fh))
+                SendResize(fw, fh);
+            Debug.Log($"zr: window {windowId} released");
+        }
 
         if (modes.Current != InputModes.Mode.Pointer || !onPanel)
         {
@@ -171,6 +183,19 @@ public class ZrStream : MonoBehaviour
             stream.Call("scroll", vertical, horizontal);
             scrollCarry -= new Vector2(horizontal, vertical);
         }
+    }
+
+    void SendResize(int w, int h)
+    {
+        bool sent = stream.Call<bool>("resize", w, h);
+        Debug.Log(sent ? $"zr: window {windowId}: RESIZE {w}x{h} sent" : $"zr: window {windowId}: RESIZE {w}x{h} not sent, no connection");
+    }
+
+    string LogicalSize() => $"{(shownSize >> 16) & 0xffff}x{shownSize & 0xffff}";
+
+    void OnDisable()
+    {
+        ZrConsole.Status($"window {windowId}", null);
     }
 
     /// With a dead zone, so resting a thumb on the stick or clicking it doesn't scroll or resize.
@@ -219,6 +244,8 @@ public class PanelResize
     }
 
     /// The size not sent yet, if any.
+    public override string ToString() => $"{sentW}x{sentH}";
+
     public (int, int)? Flush()
     {
         int rw = (int)Math.Round(w), rh = (int)Math.Round(h);

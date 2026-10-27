@@ -70,6 +70,10 @@ client wl_buffer ──(compositor blit, P1 | direct import, P5)──▶ dmabuf
   - **Overlay layer** (default): crispest text; always drawn above scene geometry.
   - **Underlay + hole-punch**: lets 3D objects (pets, avatar) pass in front of panels.
   - **In-scene texture** (SurfaceTexture → OES): for effects/curvature; lowest clarity.
+- **Debug console** (headset, left menu button): the right controller's live input, a status line per
+  pointed-at or grabbed panel, and the latest Unity log lines. It is an overlay layer too (a canvas rendered
+  into a texture, `compositionDepth` 0, panels 1), because anything drawn in the scene is hidden behind the
+  panels it's meant to debug.
 - More windows than NVENC sessions: pack inactive windows into a shared atlas stream at low rate;
   dedicated sessions for the focused / gazed-at windows.
 

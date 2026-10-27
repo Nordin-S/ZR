@@ -504,14 +504,17 @@ fn spawn_input(
 fn resize(identifier: &str, headless: Option<&Headless>, w: u16, h: u16) -> anyhow::Result<()> {
     if !headless.is_some_and(|z| z.holds(identifier)) {
         bail!(
-            "[{identifier}] is not on {}, so it keeps its size",
+            "resize to {w}x{h} refused: [{identifier}] is not on {}, so it keeps its size",
             zr0::OUTPUT
         );
     }
     if w == 0 || h == 0 {
-        bail!("headset asked for a {w}x{h} window");
+        bail!("resize refused: headset asked for a {w}x{h} window");
     }
-    hyprland::resize(identifier, w, h)
+    hyprland::resize(identifier, w, h)?;
+    // At most ten a second while the user drags; the new size shows up as the next HELLO's line.
+    println!("[{identifier}] resize to {w}x{h} requested");
+    Ok(())
 }
 
 /// The window's position is asked fresh each time, since it can move without a new HELLO; its size comes from

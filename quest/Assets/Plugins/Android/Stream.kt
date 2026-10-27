@@ -112,15 +112,20 @@ class Stream(private val host: String, private val port: Int, private val window
         }
     }
 
-    /** The window size the user dragged the panel to, in layout px; the host answers with a new HELLO. */
-    fun resize(logicalW: Int, logicalH: Int) {
-        val o = out ?: return
-        try {
+    /**
+     * The window size the user dragged the panel to, in layout px; the host answers with a new HELLO. False if it
+     * couldn't be sent, so Unity can show that.
+     */
+    fun resize(logicalW: Int, logicalH: Int): Boolean {
+        val o = out ?: return false
+        return try {
             send(o, RESIZE, 4) {
                 it.putShort(logicalW.coerceIn(1, 65535).toShort())
                 it.putShort(logicalH.coerceIn(1, 65535).toShort())
             }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
