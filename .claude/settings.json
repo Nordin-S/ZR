@@ -1,5 +1,6 @@
 {
   "enabledPlugins": {
-    "unity@anthropic-plugin-directory": true
+    "unity@anthropic-plugin-directory": true,
+    "rust-analyzer-lsp@claude-plugins-official": true
   }
 }
