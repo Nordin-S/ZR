@@ -116,7 +116,9 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
   Apps such as Chromium never grow past their monitor's usable area: asked for more, they draw at that size and
   Hyprland's capture of the larger box is black beyond it, while the pointer can't leave the real window. So
   resize requests are cut to zr-0's usable area (less what bars reserve). Found on the first resize test, where
-  zr-0 was 1536x864 layout px.
+  zr-0 was 1536x864 layout px. The host also keeps each window inside that area (on adopt and after every
+  resize), because Hyprland keeps the cursor on a monitor: a strip of window above zr-0's top edge was shown on
+  the panel but the pointer stopped at the edge.
 - Keeps windows rendering while invisible on physical monitors; lets panel size in VR drive real window
   size; scale factor > 1 for supersampled text.
 - **Panel resize:** with grip held on a panel, the right stick grows or shrinks the window (right/up = wider/taller,

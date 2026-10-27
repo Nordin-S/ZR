@@ -50,14 +50,6 @@ pub fn focus(identifier: &str) -> anyhow::Result<()> {
     ))
 }
 
-/// Resize the window with this stable ID to `w`x`h` layout px. Its new buffer then brings a new HELLO, so the panel
-/// takes the size the app actually drew.
-pub fn resize(identifier: &str, w: u16, h: u16) -> anyhow::Result<()> {
-    dispatch(&format!(
-        "hl.dsp.window.resize({{ x = {w}, y = {h}, window = \"stableid:{identifier}\" }})"
-    ))
-}
-
 /// Where a window lives on the desktop, to put it back after it has been on zr-0.
 #[derive(Debug, PartialEq)]
 pub struct Origin {
@@ -118,13 +110,13 @@ pub fn eval(lua: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The area windows can use on a monitor, in layout px: its logical size less what bars reserve. Apps such as
+/// The area windows can use on a monitor, in layout px: the monitor less what bars reserve. Apps such as
 /// Chromium never grow past it, whatever size they are asked for.
-pub fn usable(monitor: &str) -> anyhow::Result<(f64, f64)> {
+pub fn usable(monitor: &str) -> anyhow::Result<Rect> {
     usable_of(&parse(&request("j/monitors")?)?, monitor)
 }
 
-fn usable_of(monitors: &Value, name: &str) -> anyhow::Result<(f64, f64)> {
+fn usable_of(monitors: &Value, name: &str) -> anyhow::Result<Rect> {
     let m = list(monitors, "monitors")?
         .iter()
         .find(|m| m["name"].as_str() == Some(name))
@@ -141,7 +133,12 @@ fn usable_of(monitors: &Value, name: &str) -> anyhow::Result<(f64, f64)> {
     }
     // Left, top, right, bottom.
     let reserved = |i: usize| m["reserved"][i].as_f64().unwrap_or(0.0);
-    Ok((w - reserved(0) - reserved(2), h - reserved(1) - reserved(3)))
+    Ok(Rect {
+        x: field("x")? + reserved(0),
+        y: field("y")? + reserved(1),
+        w: w - reserved(0) - reserved(2),
+        h: h - reserved(1) - reserved(3),
+    })
 }
 
 pub fn dispatch(lua: &str) -> anyhow::Result<()> {
@@ -347,15 +344,24 @@ mod tests {
     #[test]
     fn usable_area_is_logical_size_less_reserved() {
         let monitors = json(
-            r#"[{"name": "zr-0", "width": 3840, "height": 2160, "scale": 1.25, "transform": 0,
-                 "reserved": [0, 30, 0, 10]}]"#,
+            r#"[{"name": "zr-0", "width": 3840, "height": 2160, "x": 4828, "y": -1178, "scale": 1.25,
+                 "transform": 0, "reserved": [0, 30, 0, 10]}]"#,
         );
-        assert_eq!(usable_of(&monitors, "zr-0").unwrap(), (3072.0, 1688.0));
+        let want = Rect {
+            x: 4828.0,
+            y: -1148.0,
+            w: 3072.0,
+            h: 1688.0,
+        };
+        assert_eq!(usable_of(&monitors, "zr-0").unwrap(), want);
         // No `reserved`: nothing taken.
-        assert_eq!(
-            usable_of(&json(MONITORS), "eDP-1").unwrap(),
-            (1920.0, 1080.0)
-        );
+        let want = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        };
+        assert_eq!(usable_of(&json(MONITORS), "eDP-1").unwrap(), want);
         assert!(usable_of(&json(MONITORS), "zr-9").is_err());
     }
 

@@ -511,12 +511,12 @@ fn resize(identifier: &str, headless: Option<&Headless>, w: u16, h: u16) -> anyh
     if w == 0 || h == 0 {
         bail!("resize refused: headset asked for a {w}x{h} window");
     }
-    // A size past what zr-0 offers isn't refused by the app, it's ignored, leaving a black margin in the capture.
-    let (max_w, max_h) = hyprland::usable(zr0::OUTPUT)?;
-    let (w, h) = (w.min(max_w as u16), h.min(max_h as u16));
-    hyprland::resize(identifier, w, h)?;
+    let at = zr0::place(identifier, Some((w.into(), h.into())))?;
     // At most ten a second while the user drags; the new size shows up as the next HELLO's line.
-    println!("[{identifier}] resize to {w}x{h} requested (zr-0 has {max_w}x{max_h})");
+    println!(
+        "[{identifier}] resize to {w}x{h} requested, placed at {:.0},{:.0} {:.0}x{:.0}",
+        at.x, at.y, at.w, at.h
+    );
     Ok(())
 }
 
