@@ -136,6 +136,14 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
   the setting zr needs; it's the user's to change. zr-host doesn't fight the daemon: re-enabling zr-0 would
   itself be a monitor change and could loop. If zr-0 doesn't stay up for 3 s, zr-host says why and streams
   the windows where they are.
+- **zr-0's size doesn't survive a config reload.** zr-host's monitor rule is applied at runtime (`hyprctl eval`),
+  and any config reload drops it. hyprmoncfgd reloads the config whenever the layout differs from its profile:
+  it polls every 5 s, waits 1.2 s, rewrites `~/.config/hypr/hyprmoncfg-monitors.lua` and reloads. A profile saved
+  while zr-0 existed lists zr-0, so the daemon puts it back to whatever was saved (on the laptop: 1920x1080 at
+  4828,-1178, scale 1.25 from the catch-all in `monitors.lua`), 1.2–6.2 s after zr-host sized it. The fix is
+  the user's: give zr-0's entry in the profile zr's mode (3840x2160@60, scale 1.25) so the daemon and zr-host
+  agree. Without a zr-0 entry, a reload falls back to `monitors.lua`'s catch-all (`preferred`, 1920x1080).
+  Found 2026-10-27 by polling `hyprctl monitors` against the daemon's journal.
 - **Why windows must be on zr-0:** Hyprland copies a window capture only when the window's monitor commits a
   frame with the window on it. A window covered by a fullscreen one, or on a hidden workspace, of a physical
   monitor gets no frames until that changes.

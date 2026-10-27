@@ -18,7 +18,8 @@ pub const OUTPUT: &str = "zr-0";
 /// A headless output starts at the backend's default size (1920x1080), and apps such as Chromium never grow past
 /// their monitor: a window sized past it is drawn at the monitor's size and the rest of its capture is black.
 /// 4K at the scale zr-0 had in testing gives 3072x1728 layout px, the most the headset asks for; resize requests
-/// are cut to what's usable on it.
+/// are cut to what's usable on it. A config reload drops this rule (ARCHITECTURE.md, zr-0 size), so a monitor
+/// profile that lists zr-0 must give it the same mode.
 const RULE: &str = "hl.monitor({ output = \"zr-0\", mode = \"3840x2160@60\", position = \"auto-right\", scale = \"1.25\" })";
 
 /// A monitor-profile daemon may disable an output it doesn't know shortly after it appears (hyprmoncfgd waits
