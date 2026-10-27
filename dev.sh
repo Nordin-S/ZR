@@ -134,7 +134,8 @@ launch() {
 
 stream() {
     [[ $# -ge 1 ]] || { echo "usage: ./dev.sh stream <identifier|app_id>... (see ./dev.sh probe)" >&2; return 1; }
-    reverse
+    # The host is useful without the headset (zr-0, window handling), and the tunnel can follow later.
+    reverse || echo "no headset over USB yet; plug it in and run ./dev.sh reverse" >&2
     "$root/host/target/release/zr-host" stream "$@" --port "$port"
 }
 
