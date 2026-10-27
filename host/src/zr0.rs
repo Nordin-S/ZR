@@ -15,6 +15,11 @@ use anyhow::bail;
 use crate::hyprland::{self, Origin};
 
 pub const OUTPUT: &str = "zr-0";
+/// A headless output starts at the backend's default size (1920x1080), and apps such as Chromium never grow past
+/// their monitor: a window sized past it is drawn at the monitor's size and the rest of its capture is black.
+/// 4K at the scale zr-0 had in testing gives 3072x1728 layout px, the most the headset asks for; resize requests
+/// are cut to what's usable on it.
+const RULE: &str = "hl.monitor({ output = \"zr-0\", mode = \"3840x2160@60\", position = \"auto-right\", scale = \"1.25\" })";
 
 /// A monitor-profile daemon may disable an output it doesn't know shortly after it appears (hyprmoncfgd waits
 /// 1.2 s by default), so the output only counts once it has stayed up this long.
@@ -32,6 +37,12 @@ impl Headless {
         if created {
             hyprland::output(&format!("create headless {OUTPUT}"))?;
             println!("created headless output {OUTPUT}");
+        }
+        // Also for an existing zr-0: whoever made it may have left it at the default size.
+        if let Err(e) = hyprland::eval(RULE) {
+            println!(
+                "couldn't size {OUTPUT} ({e:#}); windows taller or wider than it get a black margin"
+            );
         }
         let start = Instant::now();
         while start.elapsed() < SETTLE {

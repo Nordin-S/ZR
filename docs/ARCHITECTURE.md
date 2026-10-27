@@ -111,7 +111,12 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 
 ## Headless VR output
 
-- `hyprctl output create headless zr-0`, sized large; VR-managed windows are moved there as floating.
+- `hyprctl output create headless zr-0`, then a monitor rule (`eval hl.monitor(...)`: 3840x2160, scale 1.25,
+  3072x1728 layout px) because a headless output starts at 1920x1080; VR-managed windows are moved there as floating.
+  Apps such as Chromium never grow past their monitor's usable area: asked for more, they draw at that size and
+  Hyprland's capture of the larger box is black beyond it, while the pointer can't leave the real window. So
+  resize requests are cut to zr-0's usable area (less what bars reserve). Found on the first resize test, where
+  zr-0 was 1536x864 layout px.
 - Keeps windows rendering while invisible on physical monitors; lets panel size in VR drive real window
   size; scale factor > 1 for supersampled text.
 - **Panel resize:** with grip held on a panel, the right stick grows or shrinks the window (right/up = wider/taller,

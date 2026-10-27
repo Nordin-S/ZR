@@ -161,7 +161,7 @@ Once the phases are through, go back over every part and refine it. Collected as
 - Ray uses the controller's grip pose, not a dedicated pointer pose
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
 - Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
-- Resize speed (600 px/s), send interval (0.1 s) and the 3840x2160 cap are guesses
+- Resize speed (600 px/s) and send interval (0.1 s) are guesses; the headset's resize cap copies zr-0's size by hand
 
 ---
 

@@ -217,9 +217,9 @@ public class ZrStream : MonoBehaviour
 /// at most every `Interval` seconds, and the last one when the grab ends.
 public class PanelResize
 {
-    // The minimum keeps a panel big enough to grab again. The maximum is a guess at what the Quest 2's decoder
-    // takes; the stream is this times zr-0's scale.
-    public const int MinWidth = 320, MinHeight = 200, MaxWidth = 3840, MaxHeight = 2160;
+    // The minimum keeps a panel big enough to grab again. The maximum is zr-0's size in layout px (zr0.rs on the
+    // host), so the stick doesn't build up size the host would cut off anyway.
+    public const int MinWidth = 320, MinHeight = 200, MaxWidth = 3072, MaxHeight = 1728;
     public const float Interval = 0.1f;
 
     float w, h;

@@ -2,8 +2,9 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// Head-locked debug console: the right controller's live input, status lines scripts post with [Status], and
-/// the latest Unity log lines. The left controller's menu button shows and hides it; it starts hidden.
+/// Debug console on the left controller: the right controller's live input, status lines scripts post with
+/// [Status], and the latest Unity log lines. A tap on the left menu button shows and hides it (it starts hidden);
+/// holding the button and moving the left stick up or down changes the text size.
 ///
 /// The panels are OVROverlay compositor layers, which cover all scene geometry, so a console drawn in the scene
 /// would vanish behind whichever panel is being debugged. It is an overlay layer itself instead: a canvas
@@ -14,21 +15,30 @@ public class ZrConsole : MonoBehaviour
     public const int CompositionDepth = 0;
     const int Lines = 18;
     const int TextureWidth = 1024, TextureHeight = 640;
+    const int MinFont = 12, MaxFont = 48;
+    // Text size change at full stick deflection while the menu button is held.
+    const float FontPerSecond = 24f;
     // Unnamed layer for the canvas, which sits far below the scene (beyond the eye cameras' far plane) so only
     // the console camera ever renders it.
     const int Layer = 31;
     static readonly Vector3 Hidden = new Vector3(0, -10000, 0);
 
+    struct Entry
+    {
+        public string Line;
+        public int Count;
+    }
+
     static readonly object logLock = new object();
-    static readonly List<string> log = new List<string>();
-    static string lastLine;
-    static int repeats;
+    static readonly List<Entry> log = new List<Entry>();
     static readonly SortedDictionary<string, string> status = new SortedDictionary<string, string>();
 
     Camera view;
     OVROverlay overlay;
     Text text;
     OVRCameraRig rig;
+    float fontSize = 22;
+    bool sizedWhileHeld; // the stick changed the size during this press, so releasing doesn't toggle
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Create()
@@ -57,16 +67,16 @@ public class ZrConsole : MonoBehaviour
             line = $"<color={(type == LogType.Warning ? "yellow" : "red")}>{line}</color>";
         lock (logLock)
         {
-            // Per-frame repeats would push everything else off; count them instead.
-            if (line == lastLine && log.Count > 0)
+            // Errors repeated every frame, often several in turn, would push everything else off: a line already
+            // shown moves to the bottom with a count instead.
+            int i = log.FindIndex(e => e.Line == line);
+            var entry = new Entry { Line = line, Count = 1 };
+            if (i >= 0)
             {
-                repeats++;
-                log[log.Count - 1] = $"{line} (x{repeats})";
-                return;
+                entry.Count = log[i].Count + 1;
+                log.RemoveAt(i);
             }
-            lastLine = line;
-            repeats = 1;
-            log.Add(line);
+            log.Add(entry);
             if (log.Count > Lines)
                 log.RemoveAt(0);
         }
@@ -82,7 +92,10 @@ public class ZrConsole : MonoBehaviour
             return;
         }
 
-        var texture = new RenderTexture(TextureWidth, TextureHeight, 0, RenderTextureFormat.ARGB32);
+        // URP renders a camera only into a target with a depth buffer, and the texture must exist before the
+        // first render pass uses it; otherwise nothing clears it and every frame's text piles up.
+        var texture = new RenderTexture(TextureWidth, TextureHeight, 24, RenderTextureFormat.ARGB32);
+        texture.Create();
         var camera = new GameObject("zr console camera");
         camera.transform.position = Hidden;
         view = camera.AddComponent<Camera>();
@@ -105,7 +118,7 @@ public class ZrConsole : MonoBehaviour
         textObject.transform.SetParent(canvasObject.transform, false);
         text = textObject.AddComponent<Text>();
         text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        text.fontSize = 22;
+        text.fontSize = (int)fontSize;
         text.color = Color.white;
         text.supportRichText = true;
         text.horizontalOverflow = HorizontalWrapMode.Wrap;
@@ -119,9 +132,11 @@ public class ZrConsole : MonoBehaviour
         // Built inactive so OVROverlay creates its layer only once the texture is set.
         var quad = new GameObject("zr console layer");
         quad.SetActive(false);
-        quad.transform.SetParent(rig.centerEyeAnchor, false);
-        quad.transform.localPosition = new Vector3(0, -0.12f, 0.9f);
-        quad.transform.localScale = new Vector3(0.6f, 0.6f * TextureHeight / TextureWidth, 1);
+        // Above the controller and tilted back toward the eyes, like a wrist display.
+        quad.transform.SetParent(rig.leftControllerAnchor, false);
+        quad.transform.localPosition = new Vector3(0, 0.09f, 0.06f);
+        quad.transform.localRotation = Quaternion.Euler(45, 0, 0);
+        quad.transform.localScale = new Vector3(0.3f, 0.3f * TextureHeight / TextureWidth, 1);
         overlay = quad.AddComponent<OVROverlay>();
         overlay.currentOverlayType = OVROverlay.OverlayType.Overlay;
         overlay.currentOverlayShape = OVROverlay.OverlayShape.Quad;
@@ -130,15 +145,30 @@ public class ZrConsole : MonoBehaviour
         overlay.textures = new Texture[] { texture, null }; // one texture for both eyes
         overlay.enabled = false;
         quad.SetActive(true);
-        Debug.Log($"zr: console ready (left menu button), composition depth {CompositionDepth}");
+        Debug.Log($"zr: console ready (tap left menu button; hold it + left stick for text size)");
     }
 
     void Update()
     {
-        if (OVRInput.GetDown(OVRInput.Button.Start, OVRInput.Controller.LTouch))
+        const OVRInput.Controller left = OVRInput.Controller.LTouch;
+        if (OVRInput.Get(OVRInput.Button.Start, left))
         {
-            overlay.enabled = !overlay.enabled;
-            view.enabled = overlay.enabled;
+            float y = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, left).y;
+            if (overlay.enabled && Mathf.Abs(y) > 0.2f)
+            {
+                fontSize = Mathf.Clamp(fontSize + y * FontPerSecond * Time.deltaTime, MinFont, MaxFont);
+                text.fontSize = (int)fontSize;
+                sizedWhileHeld = true;
+            }
+        }
+        if (OVRInput.GetUp(OVRInput.Button.Start, left))
+        {
+            if (!sizedWhileHeld)
+            {
+                overlay.enabled = !overlay.enabled;
+                view.enabled = overlay.enabled;
+            }
+            sizedWhileHeld = false;
         }
         if (!overlay.enabled)
             return;
@@ -158,8 +188,8 @@ public class ZrConsole : MonoBehaviour
             foreach (var line in status.Values)
                 s.Append(line).Append('\n');
             s.Append("<color=grey>--------</color>\n");
-            foreach (var line in log)
-                s.Append(line).Append('\n');
+            foreach (var e in log)
+                s.Append(e.Count > 1 ? $"{e.Line} (x{e.Count})" : e.Line).Append('\n');
         }
         text.text = s.ToString();
     }

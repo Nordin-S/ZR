@@ -108,6 +108,42 @@ pub fn output(args: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Run Lua in Hyprland's config, e.g. a monitor rule for an output zr-host made.
+pub fn eval(lua: &str) -> anyhow::Result<()> {
+    let reply = request(&format!("eval {lua}"))?;
+    let reply = String::from_utf8_lossy(&reply);
+    if reply.trim() != "ok" {
+        bail!("Hyprland refused `{lua}`: {}", reply.trim());
+    }
+    Ok(())
+}
+
+/// The area windows can use on a monitor, in layout px: its logical size less what bars reserve. Apps such as
+/// Chromium never grow past it, whatever size they are asked for.
+pub fn usable(monitor: &str) -> anyhow::Result<(f64, f64)> {
+    usable_of(&parse(&request("j/monitors")?)?, monitor)
+}
+
+fn usable_of(monitors: &Value, name: &str) -> anyhow::Result<(f64, f64)> {
+    let m = list(monitors, "monitors")?
+        .iter()
+        .find(|m| m["name"].as_str() == Some(name))
+        .with_context(|| format!("Hyprland has no monitor {name}"))?;
+    let field = |key: &str| {
+        m[key]
+            .as_f64()
+            .with_context(|| format!("monitor {name} has no `{key}`"))
+    };
+    let scale = field("scale")?;
+    let (mut w, mut h) = (field("width")? / scale, field("height")? / scale);
+    if m["transform"].as_i64().unwrap_or(0) % 2 == 1 {
+        std::mem::swap(&mut w, &mut h);
+    }
+    // Left, top, right, bottom.
+    let reserved = |i: usize| m["reserved"][i].as_f64().unwrap_or(0.0);
+    Ok((w - reserved(0) - reserved(2), h - reserved(1) - reserved(3)))
+}
+
 pub fn dispatch(lua: &str) -> anyhow::Result<()> {
     let reply = request(&format!("dispatch {lua}"))?;
     let reply = String::from_utf8_lossy(&reply);
@@ -306,6 +342,21 @@ mod tests {
         let c: Value =
             parse(br#"{"at": [0, 0], "floating": false, "workspace": {"id": -98, "name": "special:magic"}}"#).unwrap();
         assert_eq!(origin_of(&c).unwrap().workspace, "special:magic");
+    }
+
+    #[test]
+    fn usable_area_is_logical_size_less_reserved() {
+        let monitors = json(
+            r#"[{"name": "zr-0", "width": 3840, "height": 2160, "scale": 1.25, "transform": 0,
+                 "reserved": [0, 30, 0, 10]}]"#,
+        );
+        assert_eq!(usable_of(&monitors, "zr-0").unwrap(), (3072.0, 1688.0));
+        // No `reserved`: nothing taken.
+        assert_eq!(
+            usable_of(&json(MONITORS), "eDP-1").unwrap(),
+            (1920.0, 1080.0)
+        );
+        assert!(usable_of(&json(MONITORS), "zr-9").is_err());
     }
 
     #[test]
