@@ -131,6 +131,9 @@ Goal: replace Quickshell's role inside VR, under user control.
 - [ ] Shell bridge in `zr-host` (Hyprland IPC, .desktop, notifications, tray, MPRIS, PipeWire,
       UPower, NetworkManager, Omarchy theme)
 - [ ] VR UI: launcher, workspace/window switcher, notifications, media, volume, tray, status
+- [ ] Hand menu on the left controller, operated with the right ray (later hands), replacing the console's own
+      toggle: View (debug console on/off), Theme (switch and edit panel themes, from `ZrPanelTheme` assets). Theme
+      switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
 - [ ] `~/.config/zr/policy.toml`: exposed apps/windows, shell modules, never-stream rules
 - [ ] Omarchy theme → VR UI theme sync
 

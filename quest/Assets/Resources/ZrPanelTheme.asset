@@ -14,3 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   borderShader: {fileID: 4800000, guid: fce179f232104b679c42c7a939dcf45e, type: 3}
   glassShader: {fileID: 4800000, guid: ed4b8b280cf94bb9b6b1c64cdd7932e7, type: 3}
+  gap: 0.035
+  chamfer: 0.07
+  cornerFlareLength: 0.08
+  edgeBreak: 0.3

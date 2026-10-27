@@ -31,14 +31,16 @@ public class ZrPanelTheme : ScriptableObject
 
     [Header("Shape, in metres")]
     // Space between the window's edge and the border line.
-    public float gap = 0.008f;
+    public float gap = 0.035f;
     // Width of the bright line inside the strip, and of the whole strip with its glow.
     public float borderThickness = 0.003f;
     public float glowWidth = 0.02f;
-    // 45° corner cut. Kept under twice the line's distance from the window, or it cuts into the window's corner.
-    public float chamfer = 0.02f;
+    // 45° corner cut. Kept under about twice the gap, or it cuts into the window's corner.
+    public float chamfer = 0.07f;
     // How far the corner flare reaches along each straight edge.
-    public float cornerFlareLength = 0.05f;
+    public float cornerFlareLength = 0.08f;
+    // Share of the top and bottom edges left open in their middle; 0 closes them.
+    [Range(0, 0.9f)] public float edgeBreak = 0.3f;
 
     [Header("Glass behind the frame")]
     public Color glassTint = new Color(0.02f, 0.04f, 0.06f);

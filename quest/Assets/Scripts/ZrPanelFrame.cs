@@ -84,7 +84,8 @@ public class ZrPanelFrame : MonoBehaviour
         var t = ZrPanelTheme.Current;
         if (size == Vector2.zero)
             return;
-        float shape = t.gap + 3 * t.borderThickness + 7 * t.glowWidth + 11 * t.chamfer + 13 * t.cornerFlareLength;
+        float shape = t.gap + 3 * t.borderThickness + 7 * t.glowWidth + 11 * t.chamfer + 13 * t.cornerFlareLength
+            + 17 * t.edgeBreak;
         if (shape != builtFrom)
         {
             Build(t);
@@ -130,31 +131,50 @@ public class ZrPanelFrame : MonoBehaviour
             new Vector2(-w + c, h), new Vector2(w - c, h), new Vector2(w, h - c), new Vector2(w, -h + c),
             new Vector2(w - c, -h), new Vector2(-w + c, -h), new Vector2(-w, -h + c), new Vector2(-w, h - c),
         };
-        BuildBorder(corners, t.glowWidth / 2, t.cornerFlareLength);
+        BuildBorder(corners, t.glowWidth / 2, t.cornerFlareLength, Mathf.Clamp01(t.edgeBreak));
         BuildGlass(corners, h);
     }
 
     /// A strip along the closed outline: uv.x is metres along it (for dashes), uv.y 0..1 across it (for the glow's
-    /// profile), and vertex alpha 1 on the chamfers fading to 0 along the straight edges (for the corner flare).
-    void BuildBorder(Vector2[] corners, float halfWidth, float flareLength)
+    /// profile), and vertex alpha 1 on the chamfers and at the ends of the edge breaks, fading to 0 along the
+    /// straight edges (for the flare). `edgeBreak` is the share of the top and bottom edges left open.
+    void BuildBorder(Vector2[] corners, float halfWidth, float flareLength, float edgeBreak)
     {
         var points = new List<Vector2>();
         var flare = new List<float>();
+        var open = new List<bool>(); // no strip from this point to the next
+        void Run(Vector2 a, Vector2 b, bool fade, bool gap)
+        {
+            points.Add(a);
+            flare.Add(1);
+            open.Add(gap);
+            if (!fade || gap)
+                return;
+            Vector2 dir = (b - a).normalized;
+            float reach = Mathf.Min(flareLength, Vector2.Distance(a, b) / 2);
+            points.Add(a + dir * reach);
+            flare.Add(0);
+            open.Add(false);
+            points.Add(b - dir * reach);
+            flare.Add(0);
+            open.Add(false);
+        }
         for (int i = 0; i < corners.Length; i++)
         {
             Vector2 a = corners[i], b = corners[(i + 1) % corners.Length];
-            points.Add(a);
-            flare.Add(1);
             // Even corners start the straight edges; odd ones start the chamfers, which flare along their length.
-            if (i % 2 == 0)
+            // Corners 0 and 4 start the top and bottom edges, which open in the middle.
+            if (i % 2 == 1)
+                Run(a, b, fade: false, gap: false);
+            else if ((i == 0 || i == 4) && edgeBreak > 0)
             {
-                Vector2 dir = (b - a).normalized;
-                float reach = Mathf.Min(flareLength, Vector2.Distance(a, b) / 2);
-                points.Add(a + dir * reach);
-                flare.Add(0);
-                points.Add(b - dir * reach);
-                flare.Add(0);
+                Vector2 middle = (a + b) / 2, half = (b - a) * (edgeBreak / 2);
+                Run(a, middle - half, fade: true, gap: false);
+                Run(middle - half, middle + half, fade: false, gap: true);
+                Run(middle + half, b, fade: true, gap: false);
             }
+            else
+                Run(a, b, fade: true, gap: false);
         }
 
         int n = points.Count;
@@ -179,7 +199,7 @@ public class ZrPanelFrame : MonoBehaviour
             var tint = new Color(1, 1, 1, flare[i % n]);
             colors.Add(tint);
             colors.Add(tint);
-            if (i > 0)
+            if (i > 0 && !open[i - 1])
             {
                 int v = 2 * i;
                 triangles.AddRange(new[] { v - 2, v - 1, v, v - 1, v + 1, v });
