@@ -17,6 +17,10 @@ public class ZrStream : MonoBehaviour
     public float notchesPerSecond = 12f;
     // While the panel is grabbed, full thumbstick deflection grows or shrinks the window this fast.
     public float resizePixelsPerSecond = 600f;
+    // While the panel is grabbed, full left-stick deflection pushes it away or pulls it in this fast, within these
+    // distances from the controller.
+    public float depthMetersPerSecond = 1.5f;
+    public float minDepth = 0.25f, maxDepth = 8f;
 
     OVROverlay overlay;
     AndroidJavaObject stream;
@@ -28,9 +32,9 @@ public class ZrStream : MonoBehaviour
     Vector2 sentUV = new Vector2(-1, -1);
     int sentButtons;
     readonly InputModes modes = new InputModes();
-    // The panel's pose relative to the controller while grabbed.
+    // The panel's centre relative to the controller while grabbed; its rotation isn't kept, see Carry.
     Vector3 grabPosition;
-    Quaternion grabRotation;
+    ZrPanelFrame frame;
     Vector2 scrollCarry; // hi-res wheel units not sent yet
     readonly PanelResize resize = new PanelResize();
 
@@ -39,6 +43,7 @@ public class ZrStream : MonoBehaviour
         overlay = GetComponent<OVROverlay>();
         // Behind the debug console's layer.
         overlay.compositionDepth = ZrConsole.CompositionDepth + 1;
+        frame = gameObject.AddComponent<ZrPanelFrame>();
         // The external surface's size is fixed when the layer is created, so the overlay waits for HELLO.
         overlay.enabled = false;
         rig = FindFirstObjectByType<OVRCameraRig>();
@@ -75,6 +80,7 @@ public class ZrStream : MonoBehaviour
             // Height from the buffer's aspect, so pixels stay square even where logical size was rounded.
             float widthMeters = logicalW * metersPerPixel;
             transform.localScale = new Vector3(widthMeters, widthMeters * h / w, 1);
+            frame.SetSize(widthMeters, widthMeters * h / w);
             overlay.enabled = true;
             shownSize = size;
             Debug.Log($"zr: panel {w}x{h} px, logical {logicalW}x{logicalH}, {widthMeters:F2} m wide");
@@ -146,13 +152,18 @@ public class ZrStream : MonoBehaviour
         {
             Quaternion inverse = Quaternion.Inverse(aim.rotation);
             grabPosition = inverse * (transform.position - aim.position);
-            grabRotation = inverse * transform.rotation;
             resize.Begin((int)((shownSize >> 16) & 0xffff), (int)(shownSize & 0xffff));
-            Debug.Log($"zr: window {windowId} grabbed; stick resizes it");
+            Debug.Log($"zr: window {windowId} grabbed; right stick resizes, left stick pushes and pulls");
         }
+        frame.Current = modes.Current switch
+        {
+            InputModes.Mode.Grab => ZrPanelFrame.State.Edit,
+            InputModes.Mode.Pointer => ZrPanelFrame.State.Active,
+            _ => ZrPanelFrame.State.Inactive,
+        };
         if (modes.Current == InputModes.Mode.Grab)
         {
-            transform.SetPositionAndRotation(aim.position + aim.rotation * grabPosition, aim.rotation * grabRotation);
+            Carry(aim);
             // The panel itself changes size only when the host's HELLO for the new window size arrives, so it
             // always shows what the app actually drew.
             Vector2 s = Stick(hand) * (resizePixelsPerSecond * Time.deltaTime);
@@ -183,6 +194,23 @@ public class ZrStream : MonoBehaviour
             stream.Call("scroll", vertical, horizontal);
             scrollCarry -= new Vector2(horizontal, vertical);
         }
+    }
+
+    /// The panel follows the controller, at a distance the left stick changes, and stays upright facing the user's
+    /// head: following the controller's rotation would tilt and roll it with every turn of the wrist.
+    void Carry(Transform aim)
+    {
+        const OVRInput.Controller left = OVRInput.Controller.LTouch;
+        // Held menu button + left stick sizes the debug console's text instead.
+        if (!OVRInput.Get(OVRInput.Button.Start, left))
+        {
+            float d = grabPosition.magnitude + Stick(left).y * depthMetersPerSecond * Time.deltaTime;
+            grabPosition = grabPosition.normalized * Mathf.Clamp(d, minDepth, maxDepth);
+        }
+        Vector3 position = aim.position + aim.rotation * grabPosition;
+        Vector3 away = position - rig.centerEyeAnchor.position;
+        // The quad shows its face to a viewer looking along its forward axis, so forward points away from the head.
+        transform.SetPositionAndRotation(position, away.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(away, Vector3.up) : transform.rotation);
     }
 
     void SendResize(int w, int h)

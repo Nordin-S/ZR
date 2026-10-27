@@ -90,6 +90,13 @@ Goal: a usable desktop.
 - [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
       (one connection, capture and NVENC session per window. Budget/atlas not yet)
 - [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
+      (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
+      chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner
+      flares, Edit (grabbed) marching dashes. Values in `Resources/ZrPanelTheme`. Not yet run on the Quest.
+      Next: Edit mode as a state of its own, entered without holding grip, with diamond handles on corners and
+      edges that light up under the ray; dragging a corner or edge resizes with the opposite side fixed,
+      dragging the body moves. Physical panel scale stays out: resizing the window plus depth covers it with
+      text at one physical size)
 - [x] Streamed windows live on `zr-0`, so hidden ones keep updating
       (`zr-host stream` creates zr-0, moves offered windows there floating, restores them on exit. Needs
       hyprmoncfg's "disable displays outside the profile" off and a profile that gives zr-0 its mode. Checked on
@@ -158,7 +165,6 @@ A pet/avatar reacts to scene and desktop events.
 ## Polish pass (after the roadmap)
 Once the phases are through, go back over every part and refine it. Collected as they come up:
 
-- Grab: the panel follows wrist roll; consider keeping it upright / facing the user
 - No drawn ray or hit dot on the headset; the streamed cursor is the only aiming feedback
 - Ray uses the controller's grip pose, not a dedicated pointer pose
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
