@@ -168,6 +168,10 @@ impl Pointer {
     /// Move to `(x, y)` in 0..1 over the layout box, then apply button changes. Motion goes in its own report:
     /// libinput emits buttons as it reads them but motion only at the report's end, so a click in the same
     /// report would land at the old position.
+    pub fn buttons(&self) -> u8 {
+        self.buttons
+    }
+
     pub fn update(&mut self, x: f64, y: f64, buttons: u8) -> anyhow::Result<()> {
         let abs = |n: f64| ((n * (ABS_MAX + 1) as f64) as i32).clamp(0, ABS_MAX);
         let mut events = vec![

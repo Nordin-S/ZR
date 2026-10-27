@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +18,7 @@ use crate::stats::Samples;
 use crate::windows::{self, Change};
 use crate::wire::{self, Fields, Message};
 use crate::wl::monotonic_ns;
+use crate::zr0::{self, Headless};
 
 pub const DEFAULT_PORT: u16 = 7600;
 const FPS: u32 = 90;
@@ -49,9 +50,33 @@ enum Input {
 }
 
 pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
-    let windows = windows::watch(targets)?;
+    // First, so an exit at any point after zr-0 appears still puts the windows back.
+    let exits = catch_exit_signals()?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let windows = windows::watch(targets)?;
+    let headless = match Headless::ensure() {
+        Ok(h) => Some(Arc::new(h)),
+        Err(e) => {
+            println!(
+                "no {}: {e:#}\nwindows stay where they are, and stall while hidden on the desktop",
+                zr0::OUTPUT
+            );
+            None
+        }
+    };
+    if let Some(h) = &headless {
+        spawn_adopter(windows.clone(), h.clone());
+    }
+    spawn_exit(exits, headless.clone());
     println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
+    let result = accept(listener, windows);
+    if let Some(h) = headless {
+        h.release();
+    }
+    result
+}
+
+fn accept(listener: TcpListener, windows: windows::Shared) -> anyhow::Result<()> {
     loop {
         let (sock, peer) = listener.accept()?;
         let windows = windows.clone();
@@ -69,6 +94,84 @@ pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
             }
         });
     }
+}
+
+/// Move each offered window to zr-0 as it appears.
+fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>) {
+    let (current, changes) = windows.lock().unwrap().subscribe();
+    std::thread::spawn(move || {
+        let mut identifiers = HashMap::new();
+        let adopt = |identifiers: &mut HashMap<u32, String>, w: windows::Window| {
+            if let Err(e) = headless.adopt(&w.identifier) {
+                println!("couldn't move [{}] to {}: {e:#}", w.identifier, zr0::OUTPUT);
+            }
+            identifiers.insert(w.id, w.identifier);
+        };
+        for w in current {
+            adopt(&mut identifiers, w);
+        }
+        for change in changes {
+            match change {
+                Change::Open(w) => adopt(&mut identifiers, w),
+                Change::Closed(id) => {
+                    if let Some(identifier) = identifiers.remove(&id) {
+                        headless.forget(&identifier);
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Write end of the pipe the signal handler pokes; -1 until it exists.
+static EXIT_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_exit_signal(_: libc::c_int) {
+    // Only async-signal-safe work here: wake the exit thread, which does the rest.
+    let fd = EXIT_PIPE.load(Ordering::Relaxed);
+    if fd >= 0 {
+        unsafe { libc::write(fd, [1u8].as_ptr().cast(), 1) };
+    }
+}
+
+/// A real handler rather than blocking the signals and waiting for them on one thread: libraries (the NVIDIA
+/// driver's among them) start threads that may unblock signals, and a signal landing on one of those would
+/// kill the process with the windows still on zr-0. A handler runs on whichever thread receives it.
+fn catch_exit_signals() -> anyhow::Result<i32> {
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
+        bail!("pipe for signals: {}", std::io::Error::last_os_error());
+    }
+    EXIT_PIPE.store(fds[1], Ordering::Relaxed);
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        unsafe {
+            let mut action = std::mem::zeroed::<libc::sigaction>();
+            action.sa_sigaction = on_exit_signal as *const () as usize;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            if libc::sigaction(sig, &action, std::ptr::null_mut()) < 0 {
+                bail!(
+                    "handler for signal {sig}: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
+    }
+    Ok(fds[0])
+}
+
+/// Ctrl+C, a closed terminal or a kill put the windows back before exiting, so none stay stranded on an output
+/// nobody can see.
+fn spawn_exit(exits: i32, headless: Option<Arc<Headless>>) {
+    std::thread::spawn(move || {
+        let mut byte = 0u8;
+        while unsafe { libc::read(exits, (&mut byte as *mut u8).cast(), 1) } < 0 {}
+        println!("exiting");
+        if let Some(h) = headless {
+            h.release();
+        }
+        std::process::exit(0);
+    });
 }
 
 /// What a connection is for, from the headset's first message.
@@ -335,8 +438,18 @@ fn spawn_input(identifier: String, runs: SharedRuns, input: Receiver<Input>) {
                     u,
                     v,
                     buttons,
-                } => aim(&identifier, &runs, frame_id, u, v)
-                    .and_then(|(x, y)| pointer.update(x, y, buttons)),
+                } => {
+                    // The first press of a click raises the window, so the click can't land in one covering
+                    // it on the desktop. A failure only costs that guarantee, so the click still goes ahead.
+                    if buttons != 0
+                        && pointer.buttons() == 0
+                        && let Err(e) = hyprland::focus(&identifier)
+                    {
+                        println!("focus before click: {e:#}");
+                    }
+                    aim(&identifier, &runs, frame_id, u, v)
+                        .and_then(|(x, y)| pointer.update(x, y, buttons))
+                }
                 Input::Scroll {
                     vertical,
                     horizontal,
@@ -533,6 +646,18 @@ mod tests {
             let (sock, _) = listener.accept().unwrap();
             assert!(open(&registry, sock).is_err());
         }
+    }
+
+    #[test]
+    fn exit_signals_reach_the_pipe() {
+        let fd = catch_exit_signals().unwrap();
+        // Raised from this test's thread among the harness's others, as a terminal's Ctrl+C would land anywhere.
+        unsafe { libc::raise(libc::SIGTERM) };
+        let mut byte = 0u8;
+        assert_eq!(
+            unsafe { libc::read(fd, (&mut byte as *mut u8).cast(), 1) },
+            1
+        );
     }
 
     #[test]

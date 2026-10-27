@@ -89,6 +89,9 @@ Goal: a usable desktop.
 - [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
       (one connection, capture and NVENC session per window. Budget/atlas not yet)
 - [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
+- [ ] Streamed windows live on `zr-0`, so hidden ones keep updating
+      (`zr-host stream` creates zr-0, moves offered windows there floating, restores them on exit. Needs
+      hyprmoncfg's "disable displays outside the profile" off. Not yet run on the laptop)
 - [ ] Panel resize ⇒ host window resize on `zr-0`; scale > 1 for supersampled text
 - [ ] Layout persistence (per workspace / per app rules)
 - [ ] Captured mode (input mode v2) for games/drawing apps

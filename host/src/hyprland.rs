@@ -41,6 +41,74 @@ pub fn placement(target: &str) -> anyhow::Result<Placement> {
     placement_of(&clients, &monitors, target)
 }
 
+/// Focus (and raise) the window with this stable ID. The P3 pointer clicks whatever is on top at the cursor, so a
+/// click meant for a panel's window must bring that window up first.
+pub fn focus(identifier: &str) -> anyhow::Result<()> {
+    // Hyprland 0.56 dispatchers are Lua; `dispatch X` evaluates `hl.dispatch(X)`.
+    dispatch(&format!(
+        "hl.dsp.focus({{ window = \"stableid:{identifier}\" }})"
+    ))
+}
+
+/// Where a window lives on the desktop, to put it back after it has been on zr-0.
+#[derive(Debug, PartialEq)]
+pub struct Origin {
+    /// As a workspace selector: an id, `name:<name>` or `special:<name>`.
+    pub workspace: String,
+    pub floating: bool,
+    pub at: (f64, f64),
+}
+
+pub fn origin(identifier: &str) -> anyhow::Result<Origin> {
+    origin_of(client(&parse(&request("j/clients")?)?, identifier)?)
+}
+
+fn origin_of(c: &Value) -> anyhow::Result<Origin> {
+    let name = c["workspace"]["name"]
+        .as_str()
+        .context("window has no workspace")?;
+    let workspace = if name.parse::<i64>().is_ok() || name.starts_with("special:") {
+        name.to_string()
+    } else {
+        format!("name:{name}")
+    };
+    Ok(Origin {
+        workspace,
+        floating: c["floating"].as_bool().unwrap_or(false),
+        at: (
+            c["at"][0].as_f64().unwrap_or(0.0),
+            c["at"][1].as_f64().unwrap_or(0.0),
+        ),
+    })
+}
+
+/// Names of the enabled monitors.
+pub fn monitor_names() -> anyhow::Result<Vec<String>> {
+    Ok(list(&parse(&request("j/monitors")?)?, "monitors")?
+        .iter()
+        .filter_map(|m| m["name"].as_str().map(String::from))
+        .collect())
+}
+
+/// `hyprctl output ...`: create or remove a headless output.
+pub fn output(args: &str) -> anyhow::Result<()> {
+    let reply = request(&format!("output {args}"))?;
+    let reply = String::from_utf8_lossy(&reply);
+    if reply.trim() != "ok" {
+        bail!("`output {args}`: {}", reply.trim());
+    }
+    Ok(())
+}
+
+pub fn dispatch(lua: &str) -> anyhow::Result<()> {
+    let reply = request(&format!("dispatch {lua}"))?;
+    let reply = String::from_utf8_lossy(&reply);
+    if !reply.trim_start().starts_with("ok") {
+        bail!("Hyprland refused `{lua}`: {}", reply.trim());
+    }
+    Ok(())
+}
+
 pub fn cursor() -> anyhow::Result<(f64, f64)> {
     let pos = parse(&request("j/cursorpos")?)?;
     Ok((
@@ -210,6 +278,26 @@ mod tests {
     fn unknown_window_or_monitor_is_an_error() {
         assert!(client(&json(CLIENTS), "ff").is_err());
         assert!(scale_of(&json(MONITORS), 7).is_err());
+    }
+
+    #[test]
+    fn origin_keeps_workspace_selector_and_floating() {
+        let c: Value =
+            parse(br#"{"at": [10, 20], "floating": true, "workspace": {"id": 3, "name": "3"}}"#)
+                .unwrap();
+        let want = Origin {
+            workspace: "3".into(),
+            floating: true,
+            at: (10.0, 20.0),
+        };
+        assert_eq!(origin_of(&c).unwrap(), want);
+        let c: Value =
+            parse(br#"{"at": [0, 0], "floating": false, "workspace": {"id": 9, "name": "web"}}"#)
+                .unwrap();
+        assert_eq!(origin_of(&c).unwrap().workspace, "name:web");
+        let c: Value =
+            parse(br#"{"at": [0, 0], "floating": false, "workspace": {"id": -98, "name": "special:magic"}}"#).unwrap();
+        assert_eq!(origin_of(&c).unwrap().workspace, "special:magic");
     }
 
     #[test]
