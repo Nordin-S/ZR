@@ -107,13 +107,15 @@ EOF
     return 1
 }
 
-# The JSON part of `unity command build.status`: the CLI wraps it in status lines, and may color it or put
-# it on one line when writing to a pipe.
+# The JSON part of `unity command build.status`: from the first `{` to the last `}`. Into a pipe the CLI prints
+# a tab-separated table (`Command Success Result Parameters`) with the JSON in the Result column; on a terminal
+# it may color it or spread it over lines instead.
 build_status() {
-    unity_cmd command build.status |
-        sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' |
-        awk '/^[[:space:]]*\{/ { json = 1 } json' |
-        tac | awk '/\}[[:space:]]*$/ { json = 1 } json' | tac
+    local out
+    out="$(unity_cmd command build.status | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')" || return 1
+    [[ "$out" == *"{"*"}"* ]] || return 1
+    out="{${out#*\{}"
+    printf '%s}\n' "${out%\}*}"
 }
 
 install() {
