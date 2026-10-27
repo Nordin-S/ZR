@@ -50,6 +50,14 @@ pub fn focus(identifier: &str) -> anyhow::Result<()> {
     ))
 }
 
+/// Resize the window with this stable ID to `w`x`h` layout px. Its new buffer then brings a new HELLO, so the panel
+/// takes the size the app actually drew.
+pub fn resize(identifier: &str, w: u16, h: u16) -> anyhow::Result<()> {
+    dispatch(&format!(
+        "hl.dsp.window.resize({{ x = {w}, y = {h}, window = \"stableid:{identifier}\" }})"
+    ))
+}
+
 /// Where a window lives on the desktop, to put it back after it has been on zr-0.
 #[derive(Debug, PartialEq)]
 pub struct Origin {

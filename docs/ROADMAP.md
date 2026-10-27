@@ -93,6 +93,9 @@ Goal: a usable desktop.
       (`zr-host stream` creates zr-0, moves offered windows there floating, restores them on exit. Needs
       hyprmoncfg's "disable displays outside the profile" off. Not yet run on the laptop)
 - [ ] Panel resize ⇒ host window resize on `zr-0`; scale > 1 for supersampled text
+      (wire v4 RESIZE: grip on a panel + right stick sizes the window, the panel follows the next HELLO. Host
+      tests pass; written without the laptop or headset, so not yet run on either. Renegotiation time per step
+      not yet measured. Scale > 1 not yet)
 - [ ] Layout persistence (per workspace / per app rules)
 - [ ] Captured mode (input mode v2) for games/drawing apps
 - [ ] Send a window back to a physical monitor and pull it in again
@@ -155,7 +158,8 @@ Once the phases are through, go back over every part and refine it. Collected as
 - No drawn ray or hit dot on the headset; the streamed cursor is the only aiming feedback
 - Ray uses the controller's grip pose, not a dedicated pointer pose
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
-- Input-mode logic is checked with an ad-hoc harness, not committed tests
+- Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
+- Resize speed (600 px/s), send interval (0.1 s) and the 3840x2160 cap are guesses
 
 ---
 

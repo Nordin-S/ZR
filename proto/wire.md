@@ -1,4 +1,4 @@
-# zr wire protocol v3
+# zr wire protocol v4
 
 The host listens on `127.0.0.1:7600`; over USB the headset reaches it through `adb reverse tcp:7600 tcp:7600`.
 The headset opens one connection for the window list and one per window it shows. Separate connections keep
@@ -17,7 +17,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | HELLO | host → headset | `u16 version` (3), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
+| 1 | HELLO | host → headset | `u16 version` (4), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
 | 3 | PING | headset → host | `u64 t0 hs_ns` |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
@@ -28,6 +28,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 9 | LIST | headset → host | `u16 version`: first message of the window-list connection |
 | 10 | OPEN | headset → host | `u16 version`, `u32 window`: first message of a window's connection |
 | 11 | WINDOW | host → headset | `u32 window`, `u8 open` (1 new or changed, 0 closed), `str app_id`, `str title` |
+| 12 | RESIZE | headset → host | `u16 logical_width`, `u16 logical_height`: the window size the user dragged the panel to |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes).
 ## Flow
@@ -50,6 +51,11 @@ Per window:
    once it sees it), rebuilds the panel surface and decoder, and replies READY; the host then starts a fresh
    encoder at the new size. `frame_id` keeps counting across sizes. REPORTs for old frames may still arrive
    in between.
+6. When the user resizes the panel, the headset sends RESIZE (at most every 0.1 s while the size changes, and
+   once more when the gesture ends). The host resizes the window in Hyprland, the app draws at the new size,
+   and step 5 follows. The panel keeps its old size until that HELLO, so it always shows what the app drew,
+   including when the app refuses or rounds the size. The host resizes only windows it moved to zr-0; others
+   stay as the user's layout has them.
 
 ## Input
 
@@ -80,7 +86,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 

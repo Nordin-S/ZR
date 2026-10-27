@@ -76,6 +76,11 @@ impl Headless {
         Ok(())
     }
 
+    /// Whether the window is on zr-0, where resizing it can't disturb the user's layout on a physical monitor.
+    pub fn holds(&self, identifier: &str) -> bool {
+        self.moved.lock().unwrap().contains_key(identifier)
+    }
+
     /// A closed window has nothing to go back to.
     pub fn forget(&self, identifier: &str) {
         self.moved.lock().unwrap().remove(identifier);

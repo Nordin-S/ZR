@@ -96,7 +96,7 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 
 | Mode | Ray / hands | Keyboard (VR + laptop) | Enter / leave |
 |---|---|---|---|
-| **Scene** | Move/scale/arrange panels (P3: grip on a panel grabs it), shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode (P3: B) |
+| **Scene** | Move/scale/arrange panels (P3: grip on a panel grabs it; P4: stick while grabbing resizes its window), shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode (P3: B) |
 | **Pointer** | Hover = cursor motion on the hit window; click focuses + clicks | To Hyprland-focused window | Ray enters a panel (not again after a release until the ray has left it) |
 | **Captured** | All controller input to the window (games, drawing, fullscreen apps) | To the window | Explicit action (e.g. double-click title / button); leave with release chord |
 
@@ -109,7 +109,14 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 
 - `hyprctl output create headless zr-0`, sized large; VR-managed windows are moved there as floating.
 - Keeps windows rendering while invisible on physical monitors; lets panel size in VR drive real window
-  size (`resizewindowpixel`); scale factor > 1 for supersampled text.
+  size; scale factor > 1 for supersampled text.
+- **Panel resize:** with grip held on a panel, the right stick grows or shrinks the window (right/up = wider/taller,
+  in logical px, so text keeps its physical size and the window shows more or less of its content). The headset
+  sends RESIZE; the host dispatches `hl.dsp.window.resize` with exact layout px; the app's new buffer brings a
+  HELLO, and only then does the panel change size. So the headset never shows a size the app hasn't drawn, and
+  min-size limits or rounding in the app are reflected without the headset knowing about them. Sizes are sent at
+  most every 0.1 s because each one costs a renegotiation (HELLO, READY, fresh encoder). Only windows on zr-0
+  are resized: resizing a tiled window on a physical monitor would rearrange the user's layout.
 - Physical monitors remain usable; user can pull a window back to a physical monitor at any time.
 - **hyprmoncfgd conflict:** the monitor-profile daemon (hyprmoncfg) re-applies the matching profile on every
   monitor change. A profile with `disable_unknown_outputs: true` ("disable displays outside the profile", U in

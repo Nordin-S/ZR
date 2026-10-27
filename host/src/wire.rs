@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use anyhow::bail;
 
 /// Sent in HELLO, LIST and OPEN; each side refuses versions it doesn't know.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 
 pub const HELLO: u8 = 1;
 pub const VIDEO: u8 = 2;
@@ -18,6 +18,7 @@ pub const SCROLL: u8 = 8;
 pub const LIST: u8 = 9;
 pub const OPEN: u8 = 10;
 pub const WINDOW: u8 = 11;
+pub const RESIZE: u8 = 12;
 
 /// Largest message we accept from the headset; everything it sends is a few bytes.
 const MAX_INCOMING: usize = 64;
