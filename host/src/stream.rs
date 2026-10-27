@@ -47,6 +47,11 @@ enum Input {
         vertical: i16,
         horizontal: i16,
     },
+    /// Layout px the user sized the panel to.
+    Resize {
+        w: u16,
+        h: u16,
+    },
 }
 
 pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
@@ -69,17 +74,22 @@ pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
     }
     spawn_exit(exits, headless.clone());
     println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
-    let result = accept(listener, windows);
+    let result = accept(listener, windows, headless.clone());
     if let Some(h) = headless {
         h.release();
     }
     result
 }
 
-fn accept(listener: TcpListener, windows: windows::Shared) -> anyhow::Result<()> {
+fn accept(
+    listener: TcpListener,
+    windows: windows::Shared,
+    headless: Option<Arc<Headless>>,
+) -> anyhow::Result<()> {
     loop {
         let (sock, peer) = listener.accept()?;
         let windows = windows.clone();
+        let headless = headless.clone();
         // A failed session (headset gone, window closed) never stops the server or the other windows.
         std::thread::spawn(move || {
             let what = match open(&windows, sock) {
@@ -88,7 +98,7 @@ fn accept(listener: TcpListener, windows: windows::Shared) -> anyhow::Result<()>
             };
             let name = what.to_string();
             println!("{name}: started");
-            match what.serve(&windows) {
+            match what.serve(&windows, headless) {
                 Ok(()) => println!("{name}: ended"),
                 Err(e) => println!("{name}: ended: {e:#}"),
             }
@@ -190,10 +200,14 @@ impl std::fmt::Display for Session {
 }
 
 impl Session {
-    fn serve(self, windows: &windows::Shared) -> anyhow::Result<()> {
+    fn serve(
+        self,
+        windows: &windows::Shared,
+        headless: Option<Arc<Headless>>,
+    ) -> anyhow::Result<()> {
         match self {
             Session::List(sock) => list(windows, sock),
-            Session::Window(_, identifier, sock) => serve(&identifier, sock),
+            Session::Window(_, identifier, sock) => serve(&identifier, sock, headless),
         }
     }
 }
@@ -259,11 +273,11 @@ fn window_message(change: &Change) -> Message {
     }
 }
 
-fn serve(target: &str, sock: TcpStream) -> anyhow::Result<()> {
+fn serve(target: &str, sock: TcpStream, headless: Option<Arc<Headless>>) -> anyhow::Result<()> {
     let writer = Arc::new(Mutex::new(sock.try_clone()?));
     let (input_tx, input_rx) = mpsc::channel();
     let events = spawn_reader(sock, writer.clone(), input_tx);
-    let result = stream(target, &writer, &events, input_rx);
+    let result = stream(target, &writer, &events, input_rx, headless);
     // Unblocks the reader thread if we are the side giving up.
     let _ = writer.lock().unwrap().shutdown(Shutdown::Both);
     result
@@ -274,10 +288,11 @@ fn stream(
     writer: &Mutex<TcpStream>,
     events: &Receiver<Event>,
     input: Receiver<Input>,
+    headless: Option<Arc<Headless>>,
 ) -> anyhow::Result<()> {
     let mut capture = Capture::open(target)?;
     let runs = SharedRuns::default();
-    spawn_input(capture.identifier.clone(), runs.clone(), input);
+    spawn_input(capture.identifier.clone(), runs.clone(), input, headless);
     let mut stats = Stats::new();
     let mut frame_id = 0u32;
     // One pass per window size: a resize keeps the connection and renegotiates with a new HELLO.
@@ -407,6 +422,12 @@ fn spawn_reader(
                             horizontal: f.i16()?,
                         });
                     }
+                    wire::RESIZE => {
+                        let _ = input.send(Input::Resize {
+                            w: f.u16()?,
+                            h: f.u16()?,
+                        });
+                    }
                     other => bail!("unexpected message type {other}"),
                 }
             }
@@ -419,26 +440,30 @@ fn spawn_reader(
 
 /// Inject headset input until the connection closes. Input is optional: without uinput or Hyprland the stream
 /// goes on and input is dropped.
-fn spawn_input(identifier: String, runs: SharedRuns, input: Receiver<Input>) {
+fn spawn_input(
+    identifier: String,
+    runs: SharedRuns,
+    input: Receiver<Input>,
+    headless: Option<Arc<Headless>>,
+) {
     std::thread::spawn(move || {
-        let mut pointer = match Pointer::open() {
-            Ok(p) => p,
-            Err(e) => {
-                println!("no input: {e:#}");
-                for _ in input {}
-                return;
-            }
-        };
+        // Resizing goes through Hyprland alone, so it still works without uinput.
+        let mut pointer = Pointer::open()
+            .map_err(|e| println!("no pointer input: {e:#}"))
+            .ok();
         // Pointer moves come at the headset's frame rate; report each distinct failure once.
         let mut last_error = String::new();
         for event in input {
-            let result = match event {
-                Input::Pointer {
-                    frame_id,
-                    u,
-                    v,
-                    buttons,
-                } => {
+            let result = match (event, pointer.as_mut()) {
+                (
+                    Input::Pointer {
+                        frame_id,
+                        u,
+                        v,
+                        buttons,
+                    },
+                    Some(pointer),
+                ) => {
                     // The first press of a click raises the window, so the click can't land in one covering
                     // it on the desktop. A failure only costs that guarantee, so the click still goes ahead.
                     if buttons != 0
@@ -450,10 +475,15 @@ fn spawn_input(identifier: String, runs: SharedRuns, input: Receiver<Input>) {
                     aim(&identifier, &runs, frame_id, u, v)
                         .and_then(|(x, y)| pointer.update(x, y, buttons))
                 }
-                Input::Scroll {
-                    vertical,
-                    horizontal,
-                } => pointer.scroll(vertical.into(), horizontal.into()),
+                (
+                    Input::Scroll {
+                        vertical,
+                        horizontal,
+                    },
+                    Some(pointer),
+                ) => pointer.scroll(vertical.into(), horizontal.into()),
+                (Input::Resize { w, h }, _) => resize(&identifier, headless.as_deref(), w, h),
+                (_, None) => continue,
             };
             match result {
                 Ok(()) => last_error.clear(),
@@ -467,6 +497,27 @@ fn spawn_input(identifier: String, runs: SharedRuns, input: Receiver<Input>) {
             }
         }
     });
+}
+
+/// Only windows zr-host moved to zr-0 follow their panel's size: on a physical monitor, resizing one would
+/// rearrange the user's own layout.
+fn resize(identifier: &str, headless: Option<&Headless>, w: u16, h: u16) -> anyhow::Result<()> {
+    if !headless.is_some_and(|z| z.holds(identifier)) {
+        bail!(
+            "resize to {w}x{h} refused: [{identifier}] is not on {}, so it keeps its size",
+            zr0::OUTPUT
+        );
+    }
+    if w == 0 || h == 0 {
+        bail!("resize refused: headset asked for a {w}x{h} window");
+    }
+    let at = zr0::place(identifier, Some((w.into(), h.into())))?;
+    // At most ten a second while the user drags; the new size shows up as the next HELLO's line.
+    println!(
+        "[{identifier}] resize to {w}x{h} requested, placed at {:.0},{:.0} {:.0}x{:.0}",
+        at.x, at.y, at.w, at.h
+    );
+    Ok(())
 }
 
 /// The window's position is asked fresh each time, since it can move without a new HELLO; its size comes from
@@ -599,7 +650,7 @@ mod tests {
         let shared = registry.clone();
         std::thread::spawn(move || {
             let (sock, _) = listener.accept().unwrap();
-            let _ = open(&shared, sock).unwrap().serve(&shared);
+            let _ = open(&shared, sock).unwrap().serve(&shared, None);
         });
 
         let mut headset = TcpStream::connect(addr).unwrap();
@@ -646,6 +697,26 @@ mod tests {
             let (sock, _) = listener.accept().unwrap();
             assert!(open(&registry, sock).is_err());
         }
+    }
+
+    #[test]
+    fn resize_reaches_the_input_thread() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut headset = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (sock, _) = listener.accept().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let _events = spawn_reader(sock.try_clone().unwrap(), Arc::new(Mutex::new(sock)), tx);
+        Message::new(wire::RESIZE)
+            .u16(1600)
+            .u16(900)
+            .send(&mut headset)
+            .unwrap();
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Input::Resize { w, h } => assert_eq!((w, h), (1600, 900)),
+            _ => panic!("expected a resize"),
+        }
+        // Without zr-0 the window stays as the user's layout has it, and Hyprland is never asked.
+        assert!(resize("1f", None, 1600, 900).is_err());
     }
 
     #[test]

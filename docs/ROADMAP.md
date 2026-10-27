@@ -85,14 +85,21 @@ Goal: a usable desktop.
       message in `proto/`
       (wire v3: LIST/WINDOW from ext-foreign-toplevel events, which already carry open/close/title. Windows
       named on `zr-host stream` are offered, including ones opened later; the headset opens and closes a panel
-      per window. App icons not yet. Not yet run on the Quest)
+      per window. Works on the Quest 2: panels open and close with their windows, two side by side. App icons
+      not yet)
 - [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
       (one connection, capture and NVENC session per window. Budget/atlas not yet)
 - [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
-- [ ] Streamed windows live on `zr-0`, so hidden ones keep updating
+- [x] Streamed windows live on `zr-0`, so hidden ones keep updating
       (`zr-host stream` creates zr-0, moves offered windows there floating, restores them on exit. Needs
-      hyprmoncfg's "disable displays outside the profile" off. Not yet run on the laptop)
-- [ ] Panel resize ⇒ host window resize on `zr-0`; scale > 1 for supersampled text
+      hyprmoncfg's "disable displays outside the profile" off and a profile that gives zr-0 its mode. Checked on
+      the laptop: a hidden Brave keeps updating, and on exit both windows return and zr-0 is removed)
+- [x] Panel resize ⇒ host window resize on `zr-0`; scale > 1 for supersampled text
+      (wire v4 RESIZE: grip on a panel + right stick sizes the window, the panel follows the next HELLO. Works on
+      the Quest 2 with Brave. zr-0 runs 3840x2160 at scale 1.25 (3072x1698 usable), and windows are kept inside
+      its usable area so the pointer reaches every edge. Needs the monitor profile to give zr-0 that mode
+      (ARCHITECTURE.md). Renegotiation time per resize step not yet measured; whether a higher scale reads
+      better on the headset not yet compared)
 - [ ] Layout persistence (per workspace / per app rules)
 - [ ] Captured mode (input mode v2) for games/drawing apps
 - [ ] Send a window back to a physical monitor and pull it in again
@@ -155,7 +162,8 @@ Once the phases are through, go back over every part and refine it. Collected as
 - No drawn ray or hit dot on the headset; the streamed cursor is the only aiming feedback
 - Ray uses the controller's grip pose, not a dedicated pointer pose
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
-- Input-mode logic is checked with an ad-hoc harness, not committed tests
+- Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
+- Resize speed (600 px/s) and send interval (0.1 s) are guesses; the headset's resize cap copies zr-0's size by hand
 
 ---
 

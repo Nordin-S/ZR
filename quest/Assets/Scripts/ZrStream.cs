@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-/// Shows one streamed window on an OVROverlay quad, points at it and moves it with the right controller. The native plugin
+/// Shows one streamed window on an OVROverlay quad, points at it, and moves and resizes it with the right controller. The native plugin
 /// (dev.zr.Stream) owns the socket and the decoder; this sizes the panel from the stream, hands the overlay's
 /// Android surface to the plugin, and passes on where the ray hits the panel.
 [RequireComponent(typeof(OVROverlay))]
@@ -15,6 +15,8 @@ public class ZrStream : MonoBehaviour
     public float metersPerPixel = 0.000625f;
     // Full thumbstick deflection scrolls this many wheel notches per second.
     public float notchesPerSecond = 12f;
+    // While the panel is grabbed, full thumbstick deflection grows or shrinks the window this fast.
+    public float resizePixelsPerSecond = 600f;
 
     OVROverlay overlay;
     AndroidJavaObject stream;
@@ -30,10 +32,13 @@ public class ZrStream : MonoBehaviour
     Vector3 grabPosition;
     Quaternion grabRotation;
     Vector2 scrollCarry; // hi-res wheel units not sent yet
+    readonly PanelResize resize = new PanelResize();
 
     void Start()
     {
         overlay = GetComponent<OVROverlay>();
+        // Behind the debug console's layer.
+        overlay.compositionDepth = ZrConsole.CompositionDepth + 1;
         // The external surface's size is fixed when the layer is created, so the overlay waits for HELLO.
         overlay.enabled = false;
         rig = FindFirstObjectByType<OVRCameraRig>();
@@ -142,20 +147,36 @@ public class ZrStream : MonoBehaviour
             Quaternion inverse = Quaternion.Inverse(aim.rotation);
             grabPosition = inverse * (transform.position - aim.position);
             grabRotation = inverse * transform.rotation;
+            resize.Begin((int)((shownSize >> 16) & 0xffff), (int)(shownSize & 0xffff));
+            Debug.Log($"zr: window {windowId} grabbed; stick resizes it");
         }
         if (modes.Current == InputModes.Mode.Grab)
+        {
             transform.SetPositionAndRotation(aim.position + aim.rotation * grabPosition, aim.rotation * grabRotation);
+            // The panel itself changes size only when the host's HELLO for the new window size arrives, so it
+            // always shows what the app actually drew.
+            Vector2 s = Stick(hand) * (resizePixelsPerSecond * Time.deltaTime);
+            if (resize.Update(s.x, s.y, Time.deltaTime) is (int w, int h))
+                SendResize(w, h);
+            ZrConsole.Status($"window {windowId}", $"window {windowId}: grabbed, logical {LogicalSize()}, asked {resize}");
+        }
+        else
+        {
+            ZrConsole.Status($"window {windowId}", onPanel ? $"window {windowId}: {modes.Current} at ({uv.x:F2}, {uv.y:F2}), logical {LogicalSize()}" : null);
+        }
+        if (step.GrabEnded)
+        {
+            if (resize.Flush() is (int fw, int fh))
+                SendResize(fw, fh);
+            Debug.Log($"zr: window {windowId} released");
+        }
 
         if (modes.Current != InputModes.Mode.Pointer || !onPanel)
         {
             scrollCarry = Vector2.zero;
             return;
         }
-        Vector2 stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, hand);
-        // A dead zone, so resting a thumb on the stick or clicking it doesn't scroll.
-        if (stick.magnitude < 0.2f)
-            stick = Vector2.zero;
-        scrollCarry += stick * (notchesPerSecond * 120f * Time.deltaTime);
+        scrollCarry += Stick(hand) * (notchesPerSecond * 120f * Time.deltaTime);
         int vertical = (int)scrollCarry.y, horizontal = (int)scrollCarry.x;
         if (vertical != 0 || horizontal != 0)
         {
@@ -164,9 +185,75 @@ public class ZrStream : MonoBehaviour
         }
     }
 
+    void SendResize(int w, int h)
+    {
+        bool sent = stream.Call<bool>("resize", w, h);
+        Debug.Log(sent ? $"zr: window {windowId}: RESIZE {w}x{h} sent" : $"zr: window {windowId}: RESIZE {w}x{h} not sent, no connection");
+    }
+
+    string LogicalSize() => $"{(shownSize >> 16) & 0xffff}x{shownSize & 0xffff}";
+
+    void OnDisable()
+    {
+        ZrConsole.Status($"window {windowId}", null);
+    }
+
+    /// With a dead zone, so resting a thumb on the stick or clicking it doesn't scroll or resize.
+    static Vector2 Stick(OVRInput.Controller hand)
+    {
+        Vector2 stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, hand);
+        return stick.magnitude < 0.2f ? Vector2.zero : stick;
+    }
+
     void OnDestroy()
     {
         stream?.Call("stop");
         stream?.Dispose();
+    }
+}
+
+/// The window size the stick asks for while a panel is grabbed, in layout px. Plain C# so it runs without Unity
+/// or the headset. Each new size costs the host a renegotiation (HELLO, READY, a fresh encoder), so sizes go out
+/// at most every `Interval` seconds, and the last one when the grab ends.
+public class PanelResize
+{
+    // The minimum keeps a panel big enough to grab again. The maximum is zr-0's size in layout px (zr0.rs on the
+    // host), so the stick doesn't build up size the host would cut off anyway.
+    public const int MinWidth = 320, MinHeight = 200, MaxWidth = 3072, MaxHeight = 1728;
+    public const float Interval = 0.1f;
+
+    float w, h;
+    int sentW, sentH;
+    float sinceSent;
+
+    public void Begin(int logicalW, int logicalH)
+    {
+        w = sentW = logicalW;
+        h = sentH = logicalH;
+        sinceSent = Interval;
+    }
+
+    /// `dw`, `dh`: px to grow by this frame (right and up on the stick grow the window). Returns a size to send.
+    public (int, int)? Update(float dw, float dh, float dt)
+    {
+        // A window already outside the limits isn't pulled inside them just by grabbing it.
+        w = Math.Clamp(w + dw, Math.Min(MinWidth, w), Math.Max(MaxWidth, w));
+        h = Math.Clamp(h + dh, Math.Min(MinHeight, h), Math.Max(MaxHeight, h));
+        sinceSent += dt;
+        return sinceSent >= Interval ? Flush() : null;
+    }
+
+    /// The size not sent yet, if any.
+    public override string ToString() => $"{sentW}x{sentH}";
+
+    public (int, int)? Flush()
+    {
+        int rw = (int)Math.Round(w), rh = (int)Math.Round(h);
+        if (rw == sentW && rh == sentH)
+            return null;
+        sentW = rw;
+        sentH = rh;
+        sinceSent = 0;
+        return (rw, rh);
     }
 }

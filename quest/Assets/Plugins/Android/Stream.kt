@@ -25,7 +25,8 @@ private const val SCROLL = 8
 private const val LIST = 9
 private const val OPEN = 10
 private const val WINDOW = 11
-private const val VERSION = 3
+private const val RESIZE = 12
+private const val VERSION = 4
 
 /**
  * Wire client (proto/wire.md): receives one window's HEVC stream and decodes it straight into a Surface.
@@ -108,6 +109,23 @@ class Stream(private val host: String, private val port: Int, private val window
                 it.putShort(horizontal.coerceIn(-32768, 32767).toShort())
             }
         } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * The window size the user dragged the panel to, in layout px; the host answers with a new HELLO. False if it
+     * couldn't be sent, so Unity can show that.
+     */
+    fun resize(logicalW: Int, logicalH: Int): Boolean {
+        val o = out ?: return false
+        return try {
+            send(o, RESIZE, 4) {
+                it.putShort(logicalW.coerceIn(1, 65535).toShort())
+                it.putShort(logicalH.coerceIn(1, 65535).toShort())
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

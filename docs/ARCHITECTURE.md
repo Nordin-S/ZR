@@ -70,6 +70,10 @@ client wl_buffer ──(compositor blit, P1 | direct import, P5)──▶ dmabuf
   - **Overlay layer** (default): crispest text; always drawn above scene geometry.
   - **Underlay + hole-punch**: lets 3D objects (pets, avatar) pass in front of panels.
   - **In-scene texture** (SurfaceTexture → OES): for effects/curvature; lowest clarity.
+- **Debug console** (headset, left menu button): the right controller's live input, a status line per
+  pointed-at or grabbed panel, and the latest Unity log lines. It is an overlay layer too (a canvas rendered
+  into a texture, `compositionDepth` 0, panels 1), because anything drawn in the scene is hidden behind the
+  panels it's meant to debug.
 - More windows than NVENC sessions: pack inactive windows into a shared atlas stream at low rate;
   dedicated sessions for the focused / gazed-at windows.
 
@@ -96,7 +100,7 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 
 | Mode | Ray / hands | Keyboard (VR + laptop) | Enter / leave |
 |---|---|---|---|
-| **Scene** | Move/scale/arrange panels (P3: grip on a panel grabs it), shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode (P3: B) |
+| **Scene** | Move/scale/arrange panels (P3: grip on a panel grabs it; P4: stick while grabbing resizes its window), shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode (P3: B) |
 | **Pointer** | Hover = cursor motion on the hit window; click focuses + clicks | To Hyprland-focused window | Ray enters a panel (not again after a release until the ray has left it) |
 | **Captured** | All controller input to the window (games, drawing, fullscreen apps) | To the window | Explicit action (e.g. double-click title / button); leave with release chord |
 
@@ -107,9 +111,23 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 
 ## Headless VR output
 
-- `hyprctl output create headless zr-0`, sized large; VR-managed windows are moved there as floating.
+- `hyprctl output create headless zr-0`, then a monitor rule (`eval hl.monitor(...)`: 3840x2160, scale 1.25,
+  3072x1728 layout px) because a headless output starts at 1920x1080; VR-managed windows are moved there as floating.
+  Apps such as Chromium never grow past their monitor's usable area: asked for more, they draw at that size and
+  Hyprland's capture of the larger box is black beyond it, while the pointer can't leave the real window. So
+  resize requests are cut to zr-0's usable area (less what bars reserve). Found on the first resize test, where
+  zr-0 was 1536x864 layout px. The host also keeps each window inside that area (on adopt and after every
+  resize), because Hyprland keeps the cursor on a monitor: a strip of window above zr-0's top edge was shown on
+  the panel but the pointer stopped at the edge.
 - Keeps windows rendering while invisible on physical monitors; lets panel size in VR drive real window
-  size (`resizewindowpixel`); scale factor > 1 for supersampled text.
+  size; scale factor > 1 for supersampled text.
+- **Panel resize:** with grip held on a panel, the right stick grows or shrinks the window (right/up = wider/taller,
+  in logical px, so text keeps its physical size and the window shows more or less of its content). The headset
+  sends RESIZE; the host dispatches `hl.dsp.window.resize` with exact layout px; the app's new buffer brings a
+  HELLO, and only then does the panel change size. So the headset never shows a size the app hasn't drawn, and
+  min-size limits or rounding in the app are reflected without the headset knowing about them. Sizes are sent at
+  most every 0.1 s because each one costs a renegotiation (HELLO, READY, fresh encoder). Only windows on zr-0
+  are resized: resizing a tiled window on a physical monitor would rearrange the user's layout.
 - Physical monitors remain usable; user can pull a window back to a physical monitor at any time.
 - **hyprmoncfgd conflict:** the monitor-profile daemon (hyprmoncfg) re-applies the matching profile on every
   monitor change. A profile with `disable_unknown_outputs: true` ("disable displays outside the profile", U in
@@ -118,6 +136,14 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
   the setting zr needs; it's the user's to change. zr-host doesn't fight the daemon: re-enabling zr-0 would
   itself be a monitor change and could loop. If zr-0 doesn't stay up for 3 s, zr-host says why and streams
   the windows where they are.
+- **zr-0's size doesn't survive a config reload.** zr-host's monitor rule is applied at runtime (`hyprctl eval`),
+  and any config reload drops it. hyprmoncfgd reloads the config whenever the layout differs from its profile:
+  it polls every 5 s, waits 1.2 s, rewrites `~/.config/hypr/hyprmoncfg-monitors.lua` and reloads. A profile saved
+  while zr-0 existed lists zr-0, so the daemon puts it back to whatever was saved (on the laptop: 1920x1080 at
+  4828,-1178, scale 1.25 from the catch-all in `monitors.lua`), 1.2–6.2 s after zr-host sized it. The fix is
+  the user's: give zr-0's entry in the profile zr's mode (3840x2160@60, scale 1.25) so the daemon and zr-host
+  agree. Without a zr-0 entry, a reload falls back to `monitors.lua`'s catch-all (`preferred`, 1920x1080).
+  Found 2026-10-27 by polling `hyprctl monitors` against the daemon's journal.
 - **Why windows must be on zr-0:** Hyprland copies a window capture only when the window's monitor commits a
   frame with the window on it. A window covered by a fullscreen one, or on a hidden workspace, of a physical
   monitor gets no frames until that changes.
