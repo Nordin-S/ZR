@@ -50,6 +50,7 @@ public class ZrStream : MonoBehaviour
     // A smaller window size to ask for, because the decoder couldn't start at the current one; sent once a
     // connection is up (between failed sessions there is none).
     Vector2Int shrinkTo;
+    float previewUntil;
 
     void Start()
     {
@@ -195,6 +196,9 @@ public class ZrStream : MonoBehaviour
             _ => ZrPanelFrame.State.Inactive,
         };
         frame.ShowHandles(modes.Current == InputModes.Mode.Edit, modes.Dragging ? modes.DragHandle : handle);
+        bool resizing = modes.Current == InputModes.Mode.Grab || (modes.Dragging && modes.DragHandle >= 0);
+        if (!resizing && Time.time > previewUntil)
+            frame.EndPreview();
         if (step.DragStarted)
             StartDrag(aim, ray);
         if (modes.Current == InputModes.Mode.Grab)
@@ -203,8 +207,8 @@ public class ZrStream : MonoBehaviour
             // The panel itself changes size only when the host's HELLO for the new window size arrives, so it
             // always shows what the app actually drew.
             Vector2 s = Stick(hand) * (resizePixelsPerSecond * Time.deltaTime);
-            if (resize.Update(s.x, s.y, Time.deltaTime) is (int w, int h))
-                SendResize(w, h);
+            resize.Update(s.x, s.y);
+            Preview();
             ZrConsole.Status($"window {windowId}", $"window {windowId}: grabbed, logical {LogicalSize()}, asked {resize}");
         }
         else if (modes.Current == InputModes.Mode.Edit)
@@ -221,7 +225,12 @@ public class ZrStream : MonoBehaviour
         if (step.GrabEnded || step.DragEnded)
         {
             if (resize.Flush() is (int fw, int fh))
+            {
                 SendResize(fw, fh);
+                // The preview stays until the host's new size arrives, or for this long if it never does
+                // (the window refused the size, or isn't on zr-0).
+                previewUntil = Time.time + 3f;
+            }
             Placed?.Invoke(this);
             Debug.Log($"zr: window {windowId} released, now {modes.Current}");
         }
@@ -262,6 +271,26 @@ public class ZrStream : MonoBehaviour
         Debug.Log($"zr: window {windowId} resizing from handle {modes.DragHandle}");
     }
 
+    /// The frame at the size being dragged to, anchored like the panel will be when that size arrives.
+    void Preview()
+    {
+        var (lw, lh) = resize.Wanted;
+        if (lw == LogicalW && lh == LogicalH)
+        {
+            frame.EndPreview();
+            return;
+        }
+        float w = lw * metersPerPixel, h = lh * metersPerPixel;
+        Vector2 offset = Vector2.zero;
+        if (anchored)
+        {
+            Vector3 centre = anchor + transform.right * (anchorSide.x * w / 2) + transform.up * (anchorSide.y * h / 2);
+            Vector3 d = centre - transform.position;
+            offset = new Vector2(Vector3.Dot(d, transform.right), Vector3.Dot(d, transform.up));
+        }
+        frame.Preview(w, h, offset);
+    }
+
     /// A handle drag: the window's sides on the handle's side follow the ray across the panel's plane. The panel
     /// takes the new size when the host's HELLO for it arrives, placed from the anchor (Update).
     void Drag(Transform aim, Ray ray)
@@ -276,8 +305,8 @@ public class ZrStream : MonoBehaviour
         Vector3 moved = ray.GetPoint(d) - dragFrom;
         float w = dragSize.x + anchorSide.x * Vector3.Dot(moved, transform.right) / metersPerPixel;
         float h = dragSize.y + anchorSide.y * Vector3.Dot(moved, transform.up) / metersPerPixel;
-        if (resize.Target(w, h, Time.deltaTime) is (int sw, int sh))
-            SendResize(sw, sh);
+        resize.Target(w, h);
+        Preview();
     }
 
     /// The panel follows the controller, at a distance the left stick changes, and stays upright facing the user's
@@ -347,51 +376,49 @@ public class ZrStream : MonoBehaviour
     }
 }
 
-/// The window size the stick asks for while a panel is grabbed, in layout px. Plain C# so it runs without Unity
-/// or the headset. Each new size costs the host a renegotiation (HELLO, READY, a fresh encoder), so sizes go out
-/// at most every `Interval` seconds, and the last one when the grab ends.
+/// The window size the user is dragging a panel to, in layout px: by the stick while grabbed, or by an Edit-mode
+/// handle. Plain C# so it runs without Unity or the headset. The size goes out once, when the gesture ends, and the
+/// frame previews it meanwhile: each new size costs a window resize on the host and a decoder rebuild here, and at
+/// ten a second during a drag the Quest's decoder started refusing new instances.
 public class PanelResize
 {
     // The minimum keeps a panel big enough to grab again. The maximum is zr-0's size in layout px (zr0.rs on the
     // host), so the stick doesn't build up size the host would cut off anyway.
     public const int MinWidth = 320, MinHeight = 200, MaxWidth = 3072, MaxHeight = 1728;
-    public const float Interval = 0.1f;
 
     float w, h;
     int sentW, sentH;
-    float sinceSent;
 
     public void Begin(int logicalW, int logicalH)
     {
         w = sentW = logicalW;
         h = sentH = logicalH;
-        sinceSent = Interval;
     }
 
-    /// `dw`, `dh`: px to grow by this frame (right and up on the stick grow the window). Returns a size to send.
-    public (int, int)? Update(float dw, float dh, float dt) => Target(w + dw, h + dh, dt);
+    /// `dw`, `dh`: px to grow by this frame (right and up on the stick grow the window).
+    public void Update(float dw, float dh) => Target(w + dw, h + dh);
 
-    /// The size wanted now, e.g. from a dragged handle. Returns a size to send.
-    public (int, int)? Target(float targetW, float targetH, float dt)
+    /// The size wanted now, e.g. from a dragged handle.
+    public void Target(float targetW, float targetH)
     {
         // A window already outside the limits isn't pulled inside them just by grabbing it.
         w = Math.Clamp(targetW, Math.Min(MinWidth, w), Math.Max(MaxWidth, w));
         h = Math.Clamp(targetH, Math.Min(MinHeight, h), Math.Max(MaxHeight, h));
-        sinceSent += dt;
-        return sinceSent >= Interval ? Flush() : null;
     }
 
-    /// The size not sent yet, if any.
-    public override string ToString() => $"{sentW}x{sentH}";
+    /// The size wanted now, rounded: what the frame previews and Flush sends.
+    public (int, int) Wanted => ((int)Math.Round(w), (int)Math.Round(h));
 
+    public override string ToString() => $"{Wanted.Item1}x{Wanted.Item2}";
+
+    /// The size to send at the end of the gesture, if it differs from the last one sent.
     public (int, int)? Flush()
     {
-        int rw = (int)Math.Round(w), rh = (int)Math.Round(h);
+        var (rw, rh) = Wanted;
         if (rw == sentW && rh == sentH)
             return null;
         sentW = rw;
         sentH = rh;
-        sinceSent = 0;
         return (rw, rh);
     }
 }

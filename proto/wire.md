@@ -59,8 +59,8 @@ Per window:
    once it sees it), rebuilds the panel surface and decoder, and replies READY; the host then starts a fresh
    encoder at the new size. `frame_id` keeps counting across sizes. REPORTs for old frames may still arrive
    in between.
-6. When the user resizes the panel, the headset sends RESIZE (at most every 0.1 s while the size changes, and
-   once more when the gesture ends). The host resizes the window in Hyprland, the app draws at the new size,
+6. When the user resizes the panel, the headset sends RESIZE once, when the gesture ends (its frame previews the
+   size meanwhile). The host resizes the window in Hyprland, the app draws at the new size,
    and step 5 follows. The panel keeps its old size until that HELLO, so it always shows what the app drew,
    including when the app refuses or rounds the size. The host resizes only windows it moved to zr-0; others
    stay as the user's layout has them.

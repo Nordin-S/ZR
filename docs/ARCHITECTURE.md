@@ -68,6 +68,14 @@ client wl_buffer ──(compositor blit, P1 | direct import, P5)──▶ dmabuf
   The OVROverlay external surface shows the whole buffer and ignores the crop, so the headset sets the
   overlay's source rect from the decoder's output format. Without that, black strips appear right and
   bottom, sized by how far the window size is from the alignment.
+- The headset's decoder timestamps are frame id × 1/90 s (the host's encode rate), not the frame id itself.
+  The Quest's video driver admits a new decoder only if every decoder's macroblocks times its frame rate,
+  which it estimates from those timestamps, fit the hardware (3840x2160@240). With ids 1 µs apart each decoder
+  counted as ~1M fps (capped at the hardware maximum), so while one panel was large a second decoder failed to
+  start at any size (OMX_ErrorInsufficientResources) and its panel stayed empty. Found 2026-10-28: the same
+  resize sequence gave 31 refusals with 1 µs spacing and none at real frame spacing. The cost is ~1.1 ms more
+  decode time per frame (received→decoded p50 2.6 → 3.8 ms, three 1250x750 panels at 60 fps), presumably lower
+  decoder clocks now that the driver sees the real load.
 - Panel rendering modes:
   - **Overlay layer** (default): crispest text; always drawn above scene geometry.
   - **Underlay + hole-punch**: lets 3D objects (pets, avatar) pass in front of panels.
@@ -128,9 +136,13 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
   in logical px, so text keeps its physical size and the window shows more or less of its content). The headset
   sends RESIZE; the host dispatches `hl.dsp.window.resize` with exact layout px; the app's new buffer brings a
   HELLO, and only then does the panel change size. So the headset never shows a size the app hasn't drawn, and
-  min-size limits or rounding in the app are reflected without the headset knowing about them. Sizes are sent at
-  most every 0.1 s because each one costs a renegotiation (HELLO, READY, fresh encoder). Only windows on zr-0
-  are resized: resizing a tiled window on a physical monitor would rearrange the user's layout.
+  min-size limits or rounding in the app are reflected without the headset knowing about them. The size goes out
+  once, when the gesture ends, and the panel's frame previews it meanwhile (anchored like the panel will be).
+  Changed 2026-10-28 from a send every 0.1 s: each size costs a window resize, a renegotiation (HELLO, READY, fresh
+  encoder) and a new headset decoder. The decoder refusals (OMX_ErrorInsufficientResources) first blamed on fast
+  drags came from the decoder timestamps (see the outbound pipeline); a panel whose decoder still can't start
+  shrinks its window 10% and retries. Only windows on zr-0 are
+  resized: resizing a tiled window on a physical monitor would rearrange the user's layout.
 - Physical monitors remain usable; user can pull a window back to a physical monitor at any time.
 - **hyprmoncfgd conflict:** the monitor-profile daemon (hyprmoncfg) re-applies the matching profile on every
   monitor change. A profile with `disable_unknown_outputs: true` ("disable displays outside the profile", U in
