@@ -17,6 +17,7 @@ headset-rendered 3D space.
 | Windows offered | Only those named on `zr-host stream` (identifier or app_id), followed as they open and close | Until the P6 policy file exists; keeps "privacy by default" without a policy system |
 | Frame geometry | Sent in HELLO per size change, not per frame; window position stays on the host | Changed 2026-10-25: was "each frame carries geometry". Size changes always come with a new buffer, hence a HELLO, and only the host uses position |
 | Shell | VR-native shell fed by a host **shell bridge**; Omarchy's Quickshell left untouched | Policy file controls what is exposed |
+| Panel frame | Chamfered frame + smoked glass drawn in the scene **around** each overlay panel; hand-written URP unlit shaders; glow is geometry (additive strip with a soft falloff, whitening core), no bloom | 2026-10-28. The Quest pipeline has no HDR and full-screen bloom costs VR fill rate. The overlay covers anything drawn behind or over the window, so the frame can't shape the window itself. Values in one ScriptableObject (`ZrPanelTheme`) that frames read every frame; a runtime theme system waits for P6/P8 |
 | AI | Later phase; host owns a spatial scene graph exposed via MCP; per-window AI visibility toggle, default **off** | |
 
 ## Hardware facts this design relies on
@@ -100,8 +101,9 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 
 | Mode | Ray / hands | Keyboard (VR + laptop) | Enter / leave |
 |---|---|---|---|
-| **Scene** | Move/scale/arrange panels (P3: grip on a panel grabs it; P4: stick while grabbing resizes its window), shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode (P3: B) |
+| **Scene** | Move/scale/arrange panels (P3: grip on a panel grabs it; P4: while grabbed the panel stays upright facing the user, the right stick resizes its window and the left stick pushes and pulls it), shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode (P3: B) |
 | **Pointer** | Hover = cursor motion on the hit window; click focuses + clicks | To Hyprland-focused window | Ray enters a panel (not again after a release until the ray has left it) |
+| **Edit** | Handles out on the panel's frame: trigger drags a corner/edge handle (resizes the window, opposite side fixed) or the window (moves the panel) | To Hyprland-focused window | Tap grip on a panel; tap again, B, or trigger away from the panel to leave (P4). Holding grip still carries the panel |
 | **Captured** | All controller input to the window (games, drawing, fullscreen apps) | To the window | Explicit action (e.g. double-click title / button); leave with release chord |
 
 - Release chord is handled on the headset (and mirrored by a Hyprland keybind → `zr-ctl release`), so it

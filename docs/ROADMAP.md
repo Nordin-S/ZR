@@ -89,7 +89,16 @@ Goal: a usable desktop.
       not yet)
 - [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
       (one connection, capture and NVENC session per window. Budget/atlas not yet)
-- [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
+- [x] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
+      (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
+      chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner
+      flares, Edit (grabbed) marching dashes. Values in `Resources/ZrPanelTheme`. Checked on the Quest; the frame
+      then got a wider gap, deeper chamfers and open top/bottom edges.
+      Slice 2: Edit mode of its own (tap grip): diamond handles on corners and edge middles grow and burn white
+      under the ray; trigger-dragging one resizes the window with the opposite side fixed, dragging the window
+      moves the panel. Works on the Quest 2. Physical panel scale stays out: resizing the window plus depth
+      covers it with text at one physical size. Rotation is facing the user; free rotation and curved panels
+      (optional) not done)
 - [x] Streamed windows live on `zr-0`, so hidden ones keep updating
       (`zr-host stream` creates zr-0, moves offered windows there floating, restores them on exit. Needs
       hyprmoncfg's "disable displays outside the profile" off and a profile that gives zr-0 its mode. Checked on
@@ -124,6 +133,9 @@ Goal: replace Quickshell's role inside VR, under user control.
 - [ ] Shell bridge in `zr-host` (Hyprland IPC, .desktop, notifications, tray, MPRIS, PipeWire,
       UPower, NetworkManager, Omarchy theme)
 - [ ] VR UI: launcher, workspace/window switcher, notifications, media, volume, tray, status
+- [ ] Hand menu on the left controller, operated with the right ray (later hands), replacing the console's own
+      toggle: View (debug console on/off), Theme (switch and edit panel themes, from `ZrPanelTheme` assets). Theme
+      switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
 - [ ] `~/.config/zr/policy.toml`: exposed apps/windows, shell modules, never-stream rules
 - [ ] Omarchy theme → VR UI theme sync
 
@@ -158,7 +170,6 @@ A pet/avatar reacts to scene and desktop events.
 ## Polish pass (after the roadmap)
 Once the phases are through, go back over every part and refine it. Collected as they come up:
 
-- Grab: the panel follows wrist roll; consider keeping it upright / facing the user
 - No drawn ray or hit dot on the headset; the streamed cursor is the only aiming feedback
 - Ray uses the controller's grip pose, not a dedicated pointer pose
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
