@@ -190,7 +190,12 @@ fn spawn_exit(exits: i32, headless: Option<Arc<Headless>>) {
         if let Some(h) = headless {
             h.release();
         }
-        std::process::exit(0);
+        println!("exited");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        // Not process::exit: that runs the libraries' exit handlers, the NVIDIA driver's among them, while capture
+        // and encode threads may be inside driver calls, and in testing the process then hung on every
+        // SIGINT/SIGTERM. Everything zr-host must undo is done above.
+        unsafe { libc::_exit(0) };
     });
 }
 

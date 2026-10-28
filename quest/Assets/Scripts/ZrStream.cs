@@ -47,6 +47,9 @@ public class ZrStream : MonoBehaviour
     ZrPanelFrame frame;
     Vector2 scrollCarry; // hi-res wheel units not sent yet
     readonly PanelResize resize = new PanelResize();
+    // A smaller window size to ask for, because the decoder couldn't start at the current one; sent once a
+    // connection is up (between failed sessions there is none).
+    Vector2Int shrinkTo;
 
     void Start()
     {
@@ -67,6 +70,10 @@ public class ZrStream : MonoBehaviour
     {
         if (stream == null)
             return;
+        string error;
+        while ((error = stream.Call<string>("takeError")) != null)
+            Debug.LogWarning($"zr: window {windowId}: {error}");
+        ShrinkIfDecoderFull();
         long size = stream.Call<long>("getSize");
         if (size == 0)
             return;
@@ -101,6 +108,12 @@ public class ZrStream : MonoBehaviour
             overlay.enabled = true;
             shownSize = size;
             Debug.Log($"zr: panel {w}x{h} px, logical {logicalW}x{logicalH}, {widthMeters:F2} m wide");
+        }
+        else if (surfaceGiven && stream.Call<bool>("needsSurface"))
+        {
+            // The plugin dropped the surface after a failed session; rebuild the layer as for a new size.
+            shownSize = 0;
+            return;
         }
         else if (!surfaceGiven && overlay.externalSurfaceObject != IntPtr.Zero)
         {
@@ -282,6 +295,27 @@ public class ZrStream : MonoBehaviour
         Vector3 away = position - rig.centerEyeAnchor.position;
         // The quad shows its face to a viewer looking along its forward axis, so forward points away from the head.
         transform.SetPositionAndRotation(position, away.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(away, Vector3.up) : transform.rotation);
+    }
+
+    /// A decoder that dies before its first frame is, on the Quest 2, the hardware decoder out of capacity with
+    /// other panels decoding: retrying at the same size fails forever, so the window shrinks until it fits.
+    void ShrinkIfDecoderFull()
+    {
+        long failed = stream.Call<long>("takeStartFailure");
+        if (failed != 0)
+        {
+            int w = (int)((failed >> 16) & 0xffff), h = (int)(failed & 0xffff);
+            var smaller = new Vector2Int(Mathf.Max(PanelResize.MinWidth, w * 9 / 10), Mathf.Max(PanelResize.MinHeight, h * 9 / 10));
+            if (smaller.x == w && smaller.y == h)
+                Debug.LogWarning($"zr: window {windowId}: decoder couldn't start at {w}x{h}, already the smallest size");
+            else
+            {
+                shrinkTo = smaller;
+                Debug.LogWarning($"zr: window {windowId}: decoder couldn't start at {w}x{h} (decoder full?); shrinking to {smaller.x}x{smaller.y}");
+            }
+        }
+        if (shrinkTo != Vector2Int.zero && stream.Call<bool>("resize", shrinkTo.x, shrinkTo.y))
+            shrinkTo = Vector2Int.zero;
     }
 
     void SendResize(int w, int h)

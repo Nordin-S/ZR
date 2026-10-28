@@ -130,7 +130,8 @@ reverse() {
 }
 
 launch() {
-    adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null
+    # monkey echoes its arguments on stderr.
+    adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
     echo "started $package"
 }
 
@@ -213,12 +214,27 @@ multi() {
     multi_summary "$out" "$n test windows${extra[*]:+ + ${extra[*]}}, ${secs}s"
 }
 
+# Running, not just unreaped: an exited child answers kill -0 until it's waited for.
+running() {
+    [[ -r "/proc/$1/status" ]] && ! grep -q '^State:[[:space:]]*Z' "/proc/$1/status"
+}
+
 multi_stop() {
     trap - INT TERM
-    # zr-host first, so it puts the windows back before they close.
-    if [[ -n "$MULTI_HOST" ]] && kill -0 "$MULTI_HOST" 2>/dev/null; then
-        kill -INT "$MULTI_HOST"
-        for _ in $(seq 1 40); do kill -0 "$MULTI_HOST" 2>/dev/null || break; sleep 0.25; done
+    # zr-host first, so it puts the windows back before they close. A host that doesn't exit keeps port 7600 and
+    # fails every later start, so it's escalated rather than left behind.
+    if [[ -n "$MULTI_HOST" ]] && running "$MULTI_HOST"; then
+        local sig
+        for sig in INT TERM KILL; do
+            kill -"$sig" "$MULTI_HOST" 2>/dev/null || true
+            for _ in $(seq 1 40); do running "$MULTI_HOST" || break; sleep 0.25; done
+            running "$MULTI_HOST" || break
+            echo "zr-host ($MULTI_HOST) still running 10 s after SIG$sig" >&2
+        done
+        if [[ "$sig" == KILL ]]; then
+            echo "zr-host was killed: if windows are left on zr-0, run: hyprctl output remove zr-0" >&2
+        fi
+        wait "$MULTI_HOST" 2>/dev/null || true
     fi
     MULTI_HOST=""
     # Only what this test started: never kill by program name, the user's own windows share it.

@@ -93,7 +93,15 @@ Goal: a usable desktop.
       p95 presented→sent median 8.5 ms (worst 12.6), presented→decoded median 15 ms (worst 21.8), against
       3.3 / 6.6 ms for one window; NVENC 23% avg (28% max), GPU 42%, zr-host 35% of a core avg (70% max).
       NVENC isn't the limit, so the extra host time is contention elsewhere, not yet located. Budget/atlas
-      deferred until more than the ~8 NVENC sessions this GPU allows are needed)
+      deferred until more than the ~8 NVENC sessions this GPU allows are needed.
+      The Quest's decoder has a shared limit too: with other panels decoding, one resized to 2278x1603 or
+      2660x1774 failed at start with OMX_ErrorInsufficientResources, while alone it decoded fine. A panel whose
+      decoder can't start now shrinks its window by 10% per side until it fits; the plugin logs the decoder's
+      claimed capabilities and the load each decoder starts into. The decoder claims 3840x2160 at 240 fps, and a
+      2875x1875 plus a 1600x900 panel decode side by side under every setting tried (default, 60 fps declared,
+      non-realtime; p95 decode 15-19 ms, no setting clearly better), so steady load isn't the limit. Every
+      failure followed fast handle resizes, which create a decoder per size step (max 16 instances): suspected
+      churn, not yet confirmed)
 - [x] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
       (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
       chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner
