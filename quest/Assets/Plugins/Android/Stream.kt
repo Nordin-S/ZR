@@ -35,7 +35,9 @@ private const val PLACED = 14
 private const val SHOW = 15
 private const val APPS = 16
 private const val LAUNCH = 17
-private const val VERSION = 8
+private const val STATUS = 18
+private const val ACTION = 19
+private const val VERSION = 9
 /**
  * Presentation time per frame id, in µs: the host's encode rate (90 fps). The decoder carries the frame id through as
  * the timestamp, and the Quest's driver admits a new decoder only if every decoder's macroblocks times its frame rate,
@@ -496,7 +498,8 @@ private class Clock {
  * ids may have been reused), `open\t<id>\t<app_id>\t<title>` for a new or retitled window shown on a panel,
  * `list\t<id>\t<app_id>\t<title>` for one only listed (no panel, nothing streamed), `close\t<id>`, and
  * `place\t<id>\t<px>\t<py>\t<pz>\t<qx>\t<qy>\t<qz>\t<qw>` for where a new window's panel was left last time,
- * and for the launcher `apps` (a new app list starts) followed by `app\t<id>\t<name>` per app.
+ * for the launcher `apps` (a new app list starts) followed by `app\t<id>\t<name>` per app, and
+ * `status\t<module>\t<state>` for a status module (the state keeps its own tabs and newlines).
  */
 class Windows(private val host: String, private val port: Int) {
     private val events = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -533,6 +536,20 @@ class Windows(private val host: String, private val port: Int) {
         val id = app.toByteArray(Charsets.UTF_8)
         val b = ByteBuffer.allocate(5 + 2 + id.size).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 2 + id.size).put(LAUNCH.toByte()).putShort(id.size.toShort()).put(id)
+        try {
+            synchronized(o) { o.write(b.array()) }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** The user acted on a status module: a toggle, the volume, a media key (proto/wire.md, ACTION). */
+    fun action(module: String, action: String, arg: String) {
+        val o = out ?: return
+        val fields = listOf(module, action, arg).map { it.toByteArray(Charsets.UTF_8) }
+        val len = 1 + fields.sumOf { 2 + it.size }
+        val b = ByteBuffer.allocate(4 + len).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(len).put(ACTION.toByte())
+        for (f in fields) b.putShort(f.size.toShort()).put(f)
         try {
             synchronized(o) { o.write(b.array()) }
         } catch (_: Exception) {
@@ -598,6 +615,10 @@ class Windows(private val host: String, private val port: Int) {
                                 val id = string(b)
                                 events.add("app\t$id\t${string(b)}")
                             }
+                        }
+                        STATUS -> {
+                            val module = string(b)
+                            events.add("status\t$module\t${string(b)}")
                         }
                         PLACE -> {
                             val id = b.int

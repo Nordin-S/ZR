@@ -25,6 +25,7 @@ pub struct Policy {
     /// Where the rules came from, to say so.
     pub source: String,
     deny: Vec<Rule>,
+    hide_modules: Vec<String>,
 }
 
 /// Matches a window when every field it has matches (a regex searched anywhere in the value; `^...$` anchors it).
@@ -39,6 +40,8 @@ struct Rule {
 struct File {
     #[serde(default)]
     deny: Vec<RuleFile>,
+    #[serde(default)]
+    hide_modules: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -85,7 +88,18 @@ impl Policy {
                 })
             })
             .collect::<anyhow::Result<_>>()?;
-        Ok(Self { source, deny })
+        for m in &file.hide_modules {
+            anyhow::ensure!(
+                crate::status::MODULES.contains(&m.as_str()),
+                "{source}: hide_modules: no module `{m}` (there are {})",
+                crate::status::MODULES.join(", ")
+            );
+        }
+        Ok(Self {
+            source,
+            deny,
+            hide_modules: file.hide_modules,
+        })
     }
 
     #[cfg(test)]
@@ -100,6 +114,11 @@ impl Policy {
             .deny
             .iter()
             .any(|r| r.title.is_none() && r.app_id.as_ref().is_some_and(|re| re.is_match(app_id)))
+    }
+
+    /// Whether a status module (battery, media, ...) goes to the headset at all.
+    pub fn shows_module(&self, module: &str) -> bool {
+        !self.hide_modules.iter().any(|m| m == module)
     }
 
     pub fn allows(&self, app_id: &str, title: &str) -> bool {
@@ -179,5 +198,8 @@ mod tests {
                 .unwrap()
                 .allows("anything", "at all")
         );
+        assert!(Policy::parse("hide_modules = [\"musik\"]\n", "t".into()).is_err());
+        let p = Policy::parse("hide_modules = [\"media\"]\n", "t".into()).unwrap();
+        assert!(!p.shows_module("media") && p.shows_module("battery"));
     }
 }

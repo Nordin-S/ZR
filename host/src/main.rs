@@ -8,6 +8,7 @@ mod nvenc;
 mod policy;
 mod probe;
 mod stats;
+mod status;
 mod stream;
 mod windows;
 mod wire;

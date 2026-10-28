@@ -275,12 +275,20 @@ window whose app_id the entry names (StartupWMClass, id, Exec program), or else 
 because Omarchy web apps and terminal apps get app_ids no entry names. A window from something else opening in
 that time could be taken instead; it is still one the policy allows.
 
+Status modules (P6): battery (UPower), Wi-Fi (NetworkManager), Bluetooth (BlueZ), media (MPRIS) over D-Bus with
+zbus, volume through `wpctl` (PipeWire has no D-Bus API). zr-host polls them once a second and right after an
+action, and sends a module only when its state changes; signals would cut the polling but aren't needed at this
+cost. Actions are limited to what the headset was offered (a paired device, a saved network). Native rather than
+mirrored, because these are used constantly and should feel built for VR; the bar mirror (roadmap) is for the long
+tail of bar plugins.
+
 `~/.config/zr/policy.toml` controls exposure. Done (P6): `[[deny]]` rules with `app_id` and/or `title`
 regexes (all present fields must match). A denied window is never listed, never captured, and its title is never
 kept or sent; `zr-host probe` marks denied windows. Without a file, built-in rules deny password managers
 (1Password, Bitwarden, KeePass, Proton Pass) and auth prompts (pinentry, polkit, gcr); a file replaces them
 entirely. A file that doesn't parse is an error, never a fallback to fewer rules. Still to come as the shell
-modules land: which modules appear in VR, and per-window AI visibility defaults (P9).
+modules land: `hide_modules = ["media", ...]` keeps status modules off the headset; per-window AI visibility
+defaults come with P9.
 
 Limits of title rules: a window denied by a title change (a browser tab switching to a bank) stops streaming at
 the next captured frame after zr-host sees the new title, and its panel closes. Whatever the window showed before
