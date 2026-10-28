@@ -232,7 +232,7 @@ fn scale_of(monitors: &Value, id: i64) -> anyhow::Result<f64> {
 }
 
 /// The protocol zr-host speaks with the zr-hypr plugin (`PROTOCOL` in hypr/main.cpp).
-pub const PLUGIN_PROTOCOL: u64 = 1;
+pub const PLUGIN_PROTOCOL: u64 = 2;
 
 /// Whether the zr-hypr plugin is loaded and speaks [`PLUGIN_PROTOCOL`]. Anything else, including no answer, means
 /// the capture/uinput paths, so a missing or stale plugin never takes zr down. Says which on stdout.
@@ -256,6 +256,43 @@ pub fn plugin() -> bool {
             println!("zr-hypr plugin check failed ({e:#}): capture and uinput paths");
             false
         }
+    }
+}
+
+/// A pointer event for the window with this stable ID, straight to its surface through the plugin; `x`, `y` in
+/// the window's logical px. The real cursor doesn't move, and a covered window gets the event all the same.
+///
+/// The outer error means the plugin can't be reached (unloaded, IPC gone), so the caller falls back to uinput;
+/// the inner one that the plugin refused this event (no surface there, window closed), which drops only it.
+pub fn plugin_pointer(
+    identifier: &str,
+    x: f64,
+    y: f64,
+    buttons: u8,
+) -> anyhow::Result<Result<(), String>> {
+    plugin_reply(&request(&format!(
+        "zr pointer {identifier} {x:.2} {y:.2} {buttons}"
+    ))?)
+}
+
+/// Scroll where the last [`plugin_pointer`] for this window pointed, in 1/120 notches, positive up / right.
+/// Errors as for [`plugin_pointer`].
+pub fn plugin_scroll(
+    identifier: &str,
+    vertical: i32,
+    horizontal: i32,
+) -> anyhow::Result<Result<(), String>> {
+    plugin_reply(&request(&format!(
+        "zr scroll {identifier} {vertical} {horizontal}"
+    ))?)
+}
+
+fn plugin_reply(reply: &[u8]) -> anyhow::Result<Result<(), String>> {
+    let reply = String::from_utf8_lossy(reply);
+    match reply.trim() {
+        "ok" => Ok(Ok(())),
+        "unknown request" => bail!("zr-hypr plugin is not loaded any more"),
+        refused => Ok(Err(refused.to_owned())),
     }
 }
 
@@ -309,6 +346,16 @@ mod tests {
         );
         assert!(plugin_protocol(br#"{"plugin": "other", "protocol": 1}"#).is_err());
         assert!(plugin_protocol(b"zr: unknown request (try: zr version)").is_err());
+    }
+
+    #[test]
+    fn plugin_replies_to_input() {
+        assert_eq!(plugin_reply(b"ok").unwrap(), Ok(()));
+        assert!(plugin_reply(b"unknown request").is_err());
+        assert_eq!(
+            plugin_reply(b"zr: no mapped window 1f").unwrap(),
+            Err("zr: no mapped window 1f".to_owned())
+        );
     }
 
     // Trimmed `hyprctl clients -j` / `monitors -j` output, fields as Hyprland formats them.

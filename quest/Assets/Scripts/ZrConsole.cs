@@ -11,7 +11,7 @@ using UnityEngine.UI;
 /// rendered into a texture by its own camera, shown on a quad in front of the panels.
 public class ZrConsole : MonoBehaviour
 {
-    // In front of the panels' layers (ZrStream sets theirs to 1): smaller depths are composited in front.
+    // In front of the panels' layers and the pointer (ZrPointer, ZrStream): smaller depths are composited in front.
     public const int CompositionDepth = 0;
     const int Lines = 18;
     const int TextureWidth = 1024, TextureHeight = 640;
