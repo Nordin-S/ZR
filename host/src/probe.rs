@@ -1,6 +1,8 @@
-//! `zr-host probe`: check the compositor offers what the capture path needs, and list windows.
+//! `zr-host probe`: check the compositor offers what the capture path needs, and list windows with what the policy
+//! makes of them.
 
 use crate::hyprland;
+use crate::policy::Policy;
 use crate::wl::Client;
 
 /// Globals the P1 capture path depends on, with the minimum version we use.
@@ -31,11 +33,22 @@ pub fn run() -> anyhow::Result<()> {
 
     hyprland::plugin();
 
+    let policy = Policy::load()?;
     if client.list_toplevels().is_ok() {
-        println!("\n{} windows:", client.state.toplevels.len());
+        println!(
+            "\n{} windows (policy: {}):",
+            client.state.toplevels.len(),
+            policy.source
+        );
         for t in &client.state.toplevels {
-            println!("  [{}] {} — {}", t.identifier, t.app_id, t.title);
+            let mark = if policy.allows(&t.app_id, &t.title) {
+                "  "
+            } else {
+                "✗ "
+            };
+            println!("{mark}[{}] {} — {}", t.identifier, t.app_id, t.title);
         }
+        println!("✗ = denied: never listed or captured for the headset");
     }
 
     anyhow::ensure!(missing == 0, "{missing} required protocol(s) unavailable");

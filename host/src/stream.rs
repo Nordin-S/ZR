@@ -1,5 +1,6 @@
-//! `zr-host stream <window>... [--port N]`: serve windows to the headset over TCP (wire protocol,
-//! `proto/wire.md`). One connection lists the windows; each window streams on a connection of its own.
+//! `zr-host stream [<window>...] [--port N]`: serve windows to the headset over TCP (wire protocol,
+//! `proto/wire.md`). One connection lists the windows the policy allows; each shown window (one named here)
+//! streams on a connection of its own.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -15,6 +16,7 @@ use crate::capture::{Capture, Captured};
 use crate::hyprland::{self, Rect};
 use crate::input::{self, Pointer, Run, Runs, SharedRuns};
 use crate::layout::{self, Layout, Pose};
+use crate::policy::Policy;
 use crate::stats::Samples;
 use crate::windows::{self, Change};
 use crate::wire::{self, Fields, Message};
@@ -55,11 +57,12 @@ enum Input {
     },
 }
 
-pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
+pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()> {
     // First, so an exit at any point after zr-0 appears still puts the windows back.
     let exits = catch_exit_signals()?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
-    let windows = windows::watch(targets)?;
+    println!("policy: {}", policy.source);
+    let windows = windows::watch(policy, targets)?;
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),
@@ -110,7 +113,8 @@ fn accept(
     }
 }
 
-/// Move each offered window to zr-0 as it appears, at the size its panel had last time.
+/// Move each shown window to zr-0 as it appears, at the size its panel had last time, and put it back once it
+/// isn't shown any more but still exists (denied after a title change).
 fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>, layout: layout::Shared) {
     let (current, changes) = windows.lock().unwrap().subscribe();
     std::thread::spawn(move || {
@@ -126,16 +130,21 @@ fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>, layout: layo
             }
             identifiers.insert(w.id, w.identifier);
         };
-        for w in current {
+        for w in current.into_iter().filter(|w| w.shown) {
             adopt(&mut identifiers, w);
         }
         for change in changes {
             match change {
-                Change::Open(w) => adopt(&mut identifiers, w),
+                Change::Open(w) if w.shown => adopt(&mut identifiers, w),
+                Change::Open(w) => {
+                    if identifiers.remove(&w.id).is_some() {
+                        headless.restore(&w.identifier);
+                    }
+                }
                 Change::Closed(id) => {
                     layout.lock().unwrap().release(id);
                     if let Some(identifier) = identifiers.remove(&id) {
-                        headless.forget(&identifier);
+                        headless.restore(&identifier);
                     }
                 }
             }
@@ -223,7 +232,9 @@ impl Session {
     ) -> anyhow::Result<()> {
         match self {
             Session::List(sock) => list(windows, layout, sock),
-            Session::Window(_, identifier, sock) => serve(&identifier, sock, headless),
+            Session::Window(id, identifier, sock) => {
+                serve(windows, id, &identifier, sock, headless)
+            }
         }
     }
 }
@@ -243,11 +254,9 @@ fn open(windows: &windows::Shared, mut sock: TcpStream) -> anyhow::Result<Sessio
         wire::LIST => Ok(Session::List(sock)),
         wire::OPEN => {
             let id = f.u32()?;
-            let identifier = windows
-                .lock()
-                .unwrap()
-                .identifier(id)
-                .with_context(|| format!("no window {id} (closed?)"))?;
+            let identifier = windows.lock().unwrap().shown(id).with_context(|| {
+                format!("no shown window {id} (closed, denied or only listed?)")
+            })?;
             Ok(Session::Window(id, identifier, sock))
         }
         other => bail!("expected LIST or OPEN first, got message type {other}"),
@@ -262,12 +271,13 @@ fn list(
     mut sock: TcpStream,
 ) -> anyhow::Result<()> {
     let (current, changes) = windows.lock().unwrap().subscribe();
-    // Only a new window is placed: WINDOW also announces a title change, which mustn't pull its panel back.
+    // Only a newly shown window is placed: WINDOW also announces a title change, which mustn't pull its panel back.
+    // A listed window has no panel to place until it's shown.
     let mut placed = HashSet::new();
     let mut send = |sock: &mut TcpStream, change: Change| -> anyhow::Result<()> {
         window_message(&change).send(sock)?;
         match change {
-            Change::Open(w) if placed.insert(w.id) => {
+            Change::Open(w) if w.shown && placed.insert(w.id) => {
                 if let Some(saved) = layout.lock().unwrap().saved(w.id, &w.app_id) {
                     place_message(w.id, saved.pose).send(sock)?;
                 }
@@ -361,18 +371,29 @@ fn window_message(change: &Change) -> Message {
     match change {
         Change::Open(w) => Message::new(wire::WINDOW)
             .u32(w.id)
-            .u8(1)
+            .u8(if w.shown { wire::SHOWN } else { wire::LISTED })
             .str(&w.app_id)
             .str(&w.title),
-        Change::Closed(id) => Message::new(wire::WINDOW).u32(*id).u8(0).str("").str(""),
+        Change::Closed(id) => Message::new(wire::WINDOW)
+            .u32(*id)
+            .u8(wire::CLOSED)
+            .str("")
+            .str(""),
     }
 }
 
-fn serve(target: &str, sock: TcpStream, headless: Option<Arc<Headless>>) -> anyhow::Result<()> {
+fn serve(
+    windows: &windows::Shared,
+    id: u32,
+    target: &str,
+    sock: TcpStream,
+    headless: Option<Arc<Headless>>,
+) -> anyhow::Result<()> {
     let writer = Arc::new(Mutex::new(sock.try_clone()?));
     let (input_tx, input_rx) = mpsc::channel();
     let events = spawn_reader(sock, writer.clone(), input_tx);
-    let result = stream(target, &writer, &events, input_rx, headless);
+    let still_shown = || windows.lock().unwrap().shown(id).is_some();
+    let result = stream(target, still_shown, &writer, &events, input_rx, headless);
     // Unblocks the reader thread if we are the side giving up.
     let _ = writer.lock().unwrap().shutdown(Shutdown::Both);
     result
@@ -380,6 +401,7 @@ fn serve(target: &str, sock: TcpStream, headless: Option<Arc<Headless>>) -> anyh
 
 fn stream(
     target: &str,
+    still_shown: impl Fn() -> bool,
     writer: &Mutex<TcpStream>,
     events: &Receiver<Event>,
     input: Receiver<Input>,
@@ -435,6 +457,12 @@ fn stream(
                 Captured::Frame(frame) => frame,
                 Captured::Resized => break,
             };
+            // Checked per frame, after the capture: a window the policy denies since its title changed, or that
+            // went back to only listed, sends nothing more. The frame that was on screen when the title changed
+            // may already have gone out; a title rule can't cover what the window showed before it.
+            if !still_shown() {
+                bail!("no longer shown (denied by the policy, or closed)");
+            }
             let presented_ns = frame.presented_ns.unwrap_or(frame.ready_ns);
             let mut size = 0;
             encoding.encode(frame.ready_ns, |au| {
@@ -774,9 +802,6 @@ pub fn parse_args(args: &[&str]) -> anyhow::Result<(Vec<String>, u16)> {
             targets.push(a.to_string());
         }
     }
-    if targets.is_empty() {
-        bail!("name at least one window (identifier or app_id; see `zr-host probe`)");
-    }
     Ok((targets, port))
 }
 
@@ -788,7 +813,10 @@ mod tests {
 
     #[test]
     fn window_list_over_a_socket() {
-        let registry = Arc::new(Mutex::new(windows::Registry::new(vec!["zr-test".into()])));
+        let registry = Arc::new(Mutex::new(windows::Registry::new(
+            Policy::allow_all(),
+            vec!["zr-test".into()],
+        )));
         registry.lock().unwrap().sync([("1f", "zr-test", "a")]);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -821,15 +849,15 @@ mod tests {
             }
             assert_eq!(msg, want);
         };
-        expect(1, 1, "zr-test", "a");
-        // Changes after the initial list follow on the same connection.
+        expect(1, wire::SHOWN, "zr-test", "a");
+        // Changes after the initial list follow on the same connection; an unnamed window is only listed.
         registry
             .lock()
             .unwrap()
-            .sync([("1f", "zr-test", "a"), ("2a", "zr-test", "ö")]);
-        expect(2, 1, "zr-test", "ö");
-        registry.lock().unwrap().sync([("2a", "zr-test", "ö")]);
-        expect(1, 0, "", "");
+            .sync([("1f", "zr-test", "a"), ("2a", "kitty", "ö")]);
+        expect(2, wire::LISTED, "kitty", "ö");
+        registry.lock().unwrap().sync([("2a", "kitty", "ö")]);
+        expect(1, wire::CLOSED, "", "");
     }
 
     fn read_message(sock: &mut TcpStream) -> Vec<u8> {
@@ -842,7 +870,10 @@ mod tests {
 
     #[test]
     fn saved_poses_go_out_with_new_windows_and_placed_ones_are_kept() {
-        let registry = Arc::new(Mutex::new(windows::Registry::new(vec!["kitty".into()])));
+        let registry = Arc::new(Mutex::new(windows::Registry::new(
+            Policy::allow_all(),
+            vec!["kitty".into()],
+        )));
         registry.lock().unwrap().sync([("1f", "kitty", "a")]);
         let layout: layout::Shared = Arc::new(Mutex::new(Layout::empty(None)));
         let pose = |x: f32| Pose {
@@ -911,12 +942,20 @@ mod tests {
     }
 
     #[test]
-    fn open_refuses_unknown_windows_and_versions() {
-        let registry = Arc::new(Mutex::new(windows::Registry::new(vec![])));
+    fn open_refuses_unknown_and_unshown_windows_and_old_versions() {
+        let registry = Arc::new(Mutex::new(windows::Registry::new(
+            Policy::allow_all(),
+            vec![],
+        )));
+        registry
+            .lock()
+            .unwrap()
+            .sync([("1f", "kitty", "listed only")]);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         for msg in [
             Message::new(wire::OPEN).u16(wire::VERSION).u32(7),
+            Message::new(wire::OPEN).u16(wire::VERSION).u32(1),
             Message::new(wire::LIST).u16(wire::VERSION - 1),
         ] {
             let mut headset = TcpStream::connect(addr).unwrap();

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 
-/// One panel per window the host offers. The host's window list arrives through the native plugin
+/// One panel per window the host shows; windows it only lists get none. The host's window list arrives through the native plugin
 /// (dev.zr.Windows); each window gets a clone of the template panel, which then streams it on its own connection.
 /// The host also keeps where panels were left (PLACE / PLACED): poses go both ways in tracking space, which stays
 /// put across runs while the world positions of the rig don't.
@@ -59,6 +59,8 @@ public class ZrDesktop : MonoBehaviour
                 // A title may hold tabs; everything after the app_id is the title.
                 Open(int.Parse(f[1]), f[2], string.Join("\t", f, 3, f.Length - 3));
                 break;
+            case "list":
+                // No longer shown (or never was): its stream ends on the host, and its panel goes.
             case "close":
                 Close(int.Parse(f[1]));
                 break;
