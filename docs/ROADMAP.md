@@ -159,23 +159,24 @@ Goal: maximum control and minimum overhead. Developed in nested Hyprland, then l
       anything near it. A request takes p50 0.021 / p95 0.028 ms, against p50 0.156 / p95 0.189 ms for the
       position lookup P3 made per event, so input needs no channel of its own. Unloading the plugin mid-session
       switched both windows to uinput on their next event, with zr-host running on)
-- [ ] Frame pacing (design: ARCHITECTURE.md, Frame pacing). A window's frame waits p50 14.9 ms in Hyprland
-      between its commit and the copy (zr-0's frame timer), before any latency zr-host reports
+- [x] Frame pacing (design: ARCHITECTURE.md, Frame pacing). A window's frame waits p50 14.9 ms in Hyprland
+      between its commit and the copy (zr-0's frame timer), before any latency zr-host reports. Stage 1 done;
+      stage 2 moved to the polish pass
   - [x] Stage 1: copy on commit in zr-hypr; commit → copy under 0.5 ms
         (2026-10-28, live on zr-0, `logs/p5-copy-on-commit/`. Chromium, 60 fps canvas animation: commit request →
         copy p50 16.32 / p95 16.56 ms with Hyprland's copy, p50 0.05 / p95 0.15 ms with the plugin's, 296 of 298
         commits copied as they applied, 59–60 fps either way. mpv gains nothing: it uses `wp_fifo_v1`, so Hyprland
-        applies its commits only at zr-0's next refresh (left to stage 2). A static window next to a moving one gets
+        applies its commits only at zr-0's next refresh. A static window next to a moving one gets
         ~10 stale frames a second instead of one per zr-0 frame. Menus (popups) checked on the headset: open and
         follow the ray without lag)
-  - [ ] Stage 2: frame callbacks paced to the headset's refresh and latch
-      (Headset wait measured 2026-10-28, `logs/p5-wait/`: one 60 fps mpv window, headset at 72 Hz (13.91 ms),
-      13 reports of 5 s from `Stream.kt`. Decoded → next display refresh p50 6.8, p95 13.2 ms: spread evenly over
-      the refresh period, as expected with no pacing. Decoded → rendered, the codec's own report of when the
-      overlay's consumer took the frame: p50 15.8, p95 22.1 ms, against presented → decoded p50 8.1 ms on the
-      host. Pacing frames to just before the compositor takes them could win up to ~6 ms p50 and ~12 ms p95;
-      apps that draw on frame callbacks (browsers, terminals) can follow it, fixed-rate video can't)
-- [ ] Offscreen/unmapped window control
+  - Stage 2 (frame callbacks paced to the headset's refresh and latch): moved to the polish pass 2026-10-28.
+    Headset wait measured (`logs/p5-wait/`, one 60 fps mpv window, headset at 72 Hz, 13.91 ms): decoded → next
+    display refresh p50 6.8, p95 13.2 ms, spread evenly over the period. That is the most pacing could win, but
+    where in the period the Quest's compositor takes a panel's frame is unknown, and pacing to a wrong guess
+    costs a whole refresh per frame. The codec's rendered report doesn't show it (`logs/p5-deadline/`):
+    decoded → rendered was ~15 ms in every 1 ms bucket of time-to-refresh (230–270 frames each), with no
+    jump of a period, so it is about when the next frame arrived, not the latch. (The P5 wait note first read
+    it as the consumer taking the frame; that was wrong.)
 - [x] Version handshake with `zr-host`; automatic fallback to P1/P3 paths
       (handshake done: `zr version` on Hyprland's IPC socket, checked at `zr-host stream` and `probe` start.
       Tested in nested Hyprland 0.56.2: no plugin, plugin loaded, plugin unloaded, and a plugin speaking
@@ -218,8 +219,16 @@ recreating the encoder. First crash on record; not reproduced yet. Core dump of 
 Direct client-buffer access (skip Hyprland's copy) was a P5 item until 2026-10-28; moved to the polish pass, since
 the copy measured above leaves it little to win (see ARCHITECTURE.md, Window capture).
 
-**Exit:** measured latency improvement over P1 (from frame pacing). Physical cursor unaffected by VR input.
+Offscreen/unmapped window control was a P5 item until 2026-10-28; moved to the polish pass with stage 2. Windows
+on zr-0 render and are captured without it, and nothing so far has needed more.
+
+**Exit (met 2026-10-28):** measured latency improvement over P1. Physical cursor unaffected by VR input.
 A plugin failure leaves the session usable (falls back automatically).
+Chromium's frames reach capture ~16 ms sooner (commit request → copy p50 16.32 → 0.05 ms, stage 1; "from frame
+pacing" was the plan, and stage 1 is where the measured gain came from). The physical cursor stayed put under VR
+input, with one unexplained 15 px jump in ~2700 events. Fallbacks: unloading the plugin mid-session switched
+input to uinput with zr-host running on, and swapping plugin builds mid-stream kept the stream going. A plugin
+whose hooks fail to install was not tested; it keeps Hyprland's copies and says so in a notification.
 
 ## P6 — VR shell & policy
 Goal: replace Quickshell's role inside VR, under user control.
@@ -268,6 +277,11 @@ Once the phases are through, go back over every part and refine it. Collected as
 - Direct client-buffer access, moved out of P5: worth it only if ~0.15-0.25 ms GPU per frame or up to ~1 ms of
   latency comes to matter (many windows, the Wi-Fi budget). Needs explicit sync with each client, its own
   composition of subsurfaces and popups, and the capture fallback
+- Frame pacing stage 2, moved out of P5: pace frame callbacks (and zr-0's refresh, for FIFO apps like mpv) to
+  the headset. Needs the Quest compositor's latch point first. One way: a test window showing its frame number as
+  a barcode, the headset's screen mirror recorded with timestamps, and which frame was on screen at each refresh.
+  Worth up to ~6 ms p50 / ~12 ms p95 (decoded → next refresh, uniform over the period today)
+- Offscreen/unmapped window control, moved out of P5: windows on zr-0 haven't needed it so far
 - Ray uses the controller's grip pose, not a dedicated pointer pose
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
 - Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
