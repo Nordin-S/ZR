@@ -179,8 +179,22 @@ headset at ~59.5 fps; `zr-host capture` of one of them alongside for the host st
 | GPU util / NVENC util (avg) | 32% / 20% | 26% / 57% |
 
 The compositor copy is ~1 ms of the ~10-19 ms to the headset, so direct buffer access can win at most that much
-latency; encode is the larger share. GPU time of the copy itself isn't isolated yet (utilization includes mpv and
-Hyprland drawing).
+latency; encode is the larger share.
+
+GPU time of the copy (2026-10-28, `logs/p5-copy/`, same runs as above with `hyprctl zr copy-times`: GL timestamps
+around Hyprland's `CScreenshareFrame::copyDmabuf`, which for a window re-renders it into the capture buffer):
+
+| | 1250x750 (n=14482) | 3840x2160 (n=7215) |
+|---|---|---|
+| GPU per copy | p50 0.145, p95 0.165 ms | p50 0.245, p95 2.3 ms |
+| CPU per copy (Hyprland's main thread) | p50 0.103, p95 0.126 ms | p50 0.090, p95 0.133 ms |
+| GPU share at 60 fps | ~0.9% per window | ~1.5% |
+
+The 4K p95 includes time the GPU spent on other contexts between the two stamps (mpv drawing 4K at 60 fps):
+13% of 4K copies read over 1 ms, against 1.5% at 1250x750. So the copy's own GPU work is ~0.15-0.25 ms, and most
+of the ~1 ms presented → ready is waiting (GPU queue, fence callback through Hyprland's event loop), not
+copying. Direct buffer access would save that GPU time and some of the wait, while taking on explicit sync with
+each client and losing what the re-render composes (subsurfaces, popups, the cursor overlay).
 
 Open: zr-host crashed once (SIGSEGV in a thread of NVIDIA's `libnvcuvid`, no zr-host thread in an NVENC call)
 right after a panel was resized twice within a second (1047x651 → 1730x997 → 1730x998), each resize

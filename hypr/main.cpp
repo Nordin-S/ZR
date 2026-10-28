@@ -6,8 +6,12 @@
 #include <hyprland/src/desktop/view/Window.hpp>
 #include <hyprland/src/helpers/time/Time.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
+#include <hyprland/src/managers/screenshare/ScreenshareManager.hpp>
+#include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 
+#include <chrono>
+#include <deque>
 #include <linux/input-event-codes.h>
 #include <sstream>
 #include <stdexcept>
@@ -114,6 +118,122 @@ static std::string scroll(std::istringstream& args) {
     return "ok";
 }
 
+// GPU time of Hyprland's window copy, for the P5 exit criterion: how much direct buffer access could save. For a
+// window, `CScreenshareFrame::copyDmabuf` re-renders the window into the capture buffer; GL timestamps before and
+// after it bracket the GPU work it issues. Results are read once the GPU has them, never by waiting.
+namespace copyTimes {
+    struct SPending {
+        GLuint   start = 0, end = 0;
+        Vector2D size;
+        uint64_t cpuNs = 0;
+    };
+    struct SSample {
+        Vector2D size;
+        uint64_t gpuNs = 0, cpuNs = 0;
+    };
+
+    CFunctionHook*       hook = nullptr;
+    std::deque<SPending> pending;
+    std::vector<SSample> samples;
+    // Samples between two `zr copy-times` requests: a minute of four windows at 90 fps, then the oldest go.
+    constexpr size_t MAX_SAMPLES = 4 * 90 * 60;
+    bool             disjoint = false; // the GPU timer was disturbed (power state change): samples so far are suspect
+
+    PFNGLGENQUERIESEXTPROC           genQueries;
+    PFNGLDELETEQUERIESEXTPROC        deleteQueries;
+    PFNGLQUERYCOUNTEREXTPROC         queryCounter;
+    PFNGLGETQUERYOBJECTUIVEXTPROC    getQueryObjectuiv;
+    PFNGLGETQUERYOBJECTUI64VEXTPROC  getQueryObjectui64v;
+
+    bool loadGL() {
+        genQueries          = (PFNGLGENQUERIESEXTPROC)eglGetProcAddress("glGenQueriesEXT");
+        deleteQueries       = (PFNGLDELETEQUERIESEXTPROC)eglGetProcAddress("glDeleteQueriesEXT");
+        queryCounter        = (PFNGLQUERYCOUNTEREXTPROC)eglGetProcAddress("glQueryCounterEXT");
+        getQueryObjectuiv   = (PFNGLGETQUERYOBJECTUIVEXTPROC)eglGetProcAddress("glGetQueryObjectuivEXT");
+        getQueryObjectui64v = (PFNGLGETQUERYOBJECTUI64VEXTPROC)eglGetProcAddress("glGetQueryObjectui64vEXT");
+        return genQueries && deleteQueries && queryCounter && getQueryObjectuiv && getQueryObjectui64v;
+    }
+
+    // Moves finished pairs to `samples`, oldest first; a pair the GPU hasn't reached yet stops the scan.
+    void collect() {
+        GLint d = 0;
+        glGetIntegerv(GL_GPU_DISJOINT_EXT, &d);
+        disjoint = disjoint || d;
+        while (!pending.empty()) {
+            GLuint available = 0;
+            getQueryObjectuiv(pending.front().end, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
+            if (!available)
+                return;
+            auto&    p = pending.front();
+            uint64_t start = 0, end = 0;
+            getQueryObjectui64v(p.start, GL_QUERY_RESULT_EXT, &start);
+            getQueryObjectui64v(p.end, GL_QUERY_RESULT_EXT, &end);
+            if (samples.size() == MAX_SAMPLES)
+                samples.erase(samples.begin());
+            samples.push_back({p.size, end - start, p.cpuNs});
+            GLuint ids[] = {p.start, p.end};
+            deleteQueries(2, ids);
+            pending.pop_front();
+        }
+    }
+
+    bool onCopyDmabuf(Screenshare::CScreenshareFrame* frame) {
+        const auto original = (bool (*)(Screenshare::CScreenshareFrame*))hook->m_original;
+        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+        collect();
+        SPending p{.size = frame->bufferSize()};
+        GLuint   ids[2];
+        genQueries(2, ids);
+        p.start = ids[0];
+        p.end   = ids[1];
+        queryCounter(p.start, GL_TIMESTAMP_EXT);
+        const auto cpu = std::chrono::steady_clock::now();
+        const bool ok  = original(frame);
+        p.cpuNs        = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - cpu).count();
+        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+        queryCounter(p.end, GL_TIMESTAMP_EXT);
+        // Hyprland flushed before this; unflushed, the end stamp would wait for the next frame's flush.
+        glFlush();
+        pending.push_back(p);
+        return ok;
+    }
+
+    // Hooks only when asked, so the plugin changes nothing about rendering until a measurement runs.
+    std::string arm() {
+        if (hook)
+            return "";
+        if (!loadGL())
+            return "zr: no EXT_disjoint_timer_query in this GL";
+        for (const auto& f : HyprlandAPI::findFunctionsByName(PHANDLE, "copyDmabuf")) {
+            if (!f.demangled.contains("CScreenshareFrame::copyDmabuf"))
+                continue;
+            hook = HyprlandAPI::createFunctionHook(PHANDLE, f.address, (void*)&onCopyDmabuf);
+            if (hook && hook->hook())
+                return "";
+            hook = nullptr;
+            return "zr: hooking CScreenshareFrame::copyDmabuf failed";
+        }
+        return "zr: no CScreenshareFrame::copyDmabuf in this Hyprland";
+    }
+
+    // `zr copy-times`: the copies since the last request, as
+    // {"disjoint": bool, "pending": n, "copies": [[w, h, gpu_us, cpu_us], ...]}; pending ones come with a later request.
+    std::string request() {
+        if (const auto e = arm(); !e.empty())
+            return e;
+        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+        collect();
+        std::string out = std::format(R"({{"disjoint": {}, "pending": {}, "copies": [)", disjoint, pending.size());
+        for (size_t i = 0; i < samples.size(); i++) {
+            const auto& s = samples[i];
+            out += std::format("{}[{:.0f}, {:.0f}, {:.1f}, {:.1f}]", i ? ", " : "", s.size.x, s.size.y, s.gpuNs / 1000.0, s.cpuNs / 1000.0);
+        }
+        samples.clear();
+        disjoint = false;
+        return out + "]}";
+    }
+}
+
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
     return HYPRLAND_API_VERSION;
 }
@@ -142,6 +262,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                                                     return pointer(args);
                                                 if (verb == "scroll")
                                                     return scroll(args);
+                                                if (verb == "copy-times")
+                                                    return copyTimes::request();
                                                 return "zr: unknown request (try: zr version)";
                                             },
                                         });
