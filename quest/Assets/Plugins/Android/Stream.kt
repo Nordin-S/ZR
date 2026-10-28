@@ -58,6 +58,10 @@ class Stream(private val host: String, private val port: Int, private val window
     @Volatile private var out: OutputStream? = null
     /** The frame last handed to the panel; input is placed in its picture. -1 until one is shown. */
     @Volatile private var shownFrame = -1L
+    /** True while a session waits for Unity's surface. */
+    @Volatile private var waiting = false
+    /** Why sessions ended, for Unity to show; drained by [takeError]. */
+    private val errors = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val clock = Clock()
 
     fun start() {
@@ -66,7 +70,14 @@ class Stream(private val host: String, private val port: Int, private val window
                 try {
                     session()
                 } catch (e: Exception) {
-                    if (running) Log.w(TAG, "window $window: session ended: $e")
+                    if (running) {
+                        Log.w(TAG, "window $window: session ended: $e")
+                        errors.add("session ended: $e")
+                        // The surface may be what failed (a decoder dies on a surface Unity has destroyed), and a
+                        // reconnect at the same size would reuse it and fail the same way. A fresh one costs Unity
+                        // a layer rebuild.
+                        synchronized(surfaceLock) { surface = null }
+                    }
                 }
                 if (running) Thread.sleep(1000)
             }
@@ -130,6 +141,11 @@ class Stream(private val host: String, private val port: Int, private val window
             false
         }
     }
+
+    /** Unity rebuilds the panel's layer when this is true at a size it already has a layer for. */
+    fun needsSurface(): Boolean = waiting && surface == null
+
+    fun takeError(): String? = errors.poll()
 
     fun stop() {
         running = false
@@ -229,7 +245,9 @@ class Stream(private val host: String, private val port: Int, private val window
             surface = null
             size = newSize
         }
+        waiting = true
         while (surface == null && running) surfaceLock.wait()
+        waiting = false
         surface
     }
 

@@ -67,6 +67,9 @@ public class ZrStream : MonoBehaviour
     {
         if (stream == null)
             return;
+        string error;
+        while ((error = stream.Call<string>("takeError")) != null)
+            Debug.LogWarning($"zr: window {windowId}: {error}");
         long size = stream.Call<long>("getSize");
         if (size == 0)
             return;
@@ -101,6 +104,12 @@ public class ZrStream : MonoBehaviour
             overlay.enabled = true;
             shownSize = size;
             Debug.Log($"zr: panel {w}x{h} px, logical {logicalW}x{logicalH}, {widthMeters:F2} m wide");
+        }
+        else if (surfaceGiven && stream.Call<bool>("needsSurface"))
+        {
+            // The plugin dropped the surface after a failed session; rebuild the layer as for a new size.
+            shownSize = 0;
+            return;
         }
         else if (!surfaceGiven && overlay.externalSurfaceObject != IntPtr.Zero)
         {
