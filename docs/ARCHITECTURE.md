@@ -224,5 +224,10 @@ Unity over Unreal, for this machine and headset:
 - Plugin development in **nested Hyprland** first; load in the real session only via `hyprctl plugin load`
   (never autoloaded) until stable. TTY fallback: Ctrl+Alt+F3.
 - Pin `hyprland` in `IgnorePkg` while the plugin is in use; update deliberately and rebuild.
+  Hyprland depends on exact sonames of its libraries (`libaquamarine.so=14`, `libhyprutils.so=13`, ...), so an
+  update that would leave the pinned Hyprland without them fails as a whole instead of breaking it. Upgrading
+  means: unpin, update, `hyprpm update`, rebuild the plugin. `omarchy-refresh-pacman` (channel changes, some
+  migrations) overwrites `/etc/pacman.conf`; a `pre-refresh-pacman` hook in `~/.config/omarchy/hooks/` can put the
+  pin back, and unpinning removes it too.
 - `zr-host` degrades gracefully: plugin missing/incompatible ⇒ protocol capture + uinput.
 - Quest: sideloaded APK only; uninstall restores stock state.

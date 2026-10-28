@@ -17,7 +17,8 @@ Goal: remove the biggest unknowns (Unity on this Linux box, building for Quest) 
 - [x] Unity project `quest/`: Android/OpenXR/Meta Quest settings, `Hello.unity`, APK builds and launches
       (OpenXR session created on the Quest 2)
 - [x] Nested Hyprland dev session runs; build an empty `zr-hypr` plugin skeleton and load it **there**
-- [ ] Add `hyprland` to `IgnorePkg` (only once plugin work starts)
+- [x] Add `hyprland` to `IgnorePkg` (only once plugin work starts)
+      (2026-10-28, Hyprland 0.56.2, after snapshot 2026-10-28 20:36:27)
 
 **Exit (met 2026-10-25):** a Unity "hello cube" APK built on this laptop runs on the Quest 2. The nested Hyprland loads the
 empty plugin. No changes to the live session.
