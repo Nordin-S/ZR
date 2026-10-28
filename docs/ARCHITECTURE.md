@@ -82,10 +82,13 @@ client wl_buffer ──(Hyprland re-renders the window into our buffer)──▶
   - **Overlay layer** (default): crispest text; always drawn above scene geometry.
   - **Underlay + hole-punch**: lets 3D objects (pets, avatar) pass in front of panels.
   - **In-scene texture** (SurfaceTexture → OES): for effects/curvature; lowest clarity.
-- **Debug console** (headset, left menu button): the right controller's live input, a status line per
-  pointed-at or grabbed panel, and the latest Unity log lines. It is an overlay layer too (a canvas rendered
-  into a texture, `compositionDepth` 0, panels 1), because anything drawn in the scene is hidden behind the
-  panels it's meant to debug.
+- **Hand menu** (headset, tap the left menu button; P6): above the left controller, operated with the right ray
+  and trigger. Console on/off and the window switcher, which shows and hides windows with SHOW. While the ray is
+  on the menu, panels behind it get no input.
+- **Debug console** (hand menu → Console): the right controller's live input, a status line per pointed-at or
+  grabbed panel, and the latest Unity log lines. Console and menu are overlay layers too (`ZrLayerCanvas`: a
+  canvas rendered into a texture), because anything drawn in the scene is hidden behind the panels.
+  `compositionDepth`, front to back: console 0, pointer 1, hand menu 2, panels 3.
 - More windows than NVENC sessions: pack inactive windows into a shared atlas stream at low rate;
   dedicated sessions for the focused / gazed-at windows.
 

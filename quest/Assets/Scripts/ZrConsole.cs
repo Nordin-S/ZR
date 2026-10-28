@@ -2,13 +2,11 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// Debug console on the left controller: the right controller's live input, status lines scripts post with
-/// [Status], and the latest Unity log lines. A tap on the left menu button shows and hides it (it starts hidden);
-/// holding the button and moving the left stick up or down changes the text size.
+/// Debug console on the left controller, above the hand menu: the right controller's live input, status lines
+/// scripts post with [Status], and the latest Unity log lines. The hand menu shows and hides it (it starts
+/// hidden); holding the left menu button and moving the left stick up or down changes the text size.
 ///
-/// The panels are OVROverlay compositor layers, which cover all scene geometry, so a console drawn in the scene
-/// would vanish behind whichever panel is being debugged. It is an overlay layer itself instead: a canvas
-/// rendered into a texture by its own camera, shown on a quad in front of the panels.
+/// An overlay layer (ZrLayerCanvas) in front of the panels, so it doesn't vanish behind the panel being debugged.
 public class ZrConsole : MonoBehaviour
 {
     // In front of the panels' layers and the pointer (ZrPointer, ZrStream): smaller depths are composited in front.
@@ -16,12 +14,9 @@ public class ZrConsole : MonoBehaviour
     const int Lines = 18;
     const int TextureWidth = 1024, TextureHeight = 640;
     const int MinFont = 12, MaxFont = 48;
+    const float Width = 0.3f; // m
     // Text size change at full stick deflection while the menu button is held.
     const float FontPerSecond = 24f;
-    // Unnamed layer for the canvas, which sits far below the scene (beyond the eye cameras' far plane) so only
-    // the console camera ever renders it.
-    const int Layer = 31;
-    static readonly Vector3 Hidden = new Vector3(0, -10000, 0);
 
     struct Entry
     {
@@ -33,18 +28,30 @@ public class ZrConsole : MonoBehaviour
     static readonly List<Entry> log = new List<Entry>();
     static readonly SortedDictionary<string, string> status = new SortedDictionary<string, string>();
 
-    Camera view;
-    OVROverlay overlay;
+    static ZrConsole instance;
+    ZrLayerCanvas layer;
     Text text;
-    OVRCameraRig rig;
     float fontSize = 22;
-    bool sizedWhileHeld; // the stick changed the size during this press, so releasing doesn't toggle
+
+    /// The stick changed the text size during the current or last press of the menu button, so releasing it
+    /// shouldn't open or close the hand menu.
+    public static bool SizedThisPress { get; private set; }
+
+    public static bool Shown
+    {
+        get => instance != null && instance.layer != null && instance.layer.Visible;
+        set
+        {
+            if (instance != null && instance.layer != null)
+                instance.layer.Visible = value;
+        }
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Create()
     {
         Application.logMessageReceivedThreaded += OnLog;
-        new GameObject("zr console").AddComponent<ZrConsole>();
+        instance = new GameObject("zr console").AddComponent<ZrConsole>();
     }
 
     /// A line shown above the log until replaced; null removes it. Lines are sorted by key.
@@ -84,7 +91,7 @@ public class ZrConsole : MonoBehaviour
 
     void Start()
     {
-        rig = FindFirstObjectByType<OVRCameraRig>();
+        var rig = FindFirstObjectByType<OVRCameraRig>();
         if (rig == null)
         {
             Debug.LogWarning("zr: console has no OVRCameraRig to attach to");
@@ -92,85 +99,43 @@ public class ZrConsole : MonoBehaviour
             return;
         }
 
-        // URP renders a camera only into a target with a depth buffer, and the texture must exist before the
-        // first render pass uses it; otherwise nothing clears it and every frame's text piles up.
-        var texture = new RenderTexture(TextureWidth, TextureHeight, 24, RenderTextureFormat.ARGB32);
-        texture.Create();
-        var camera = new GameObject("zr console camera");
-        camera.transform.position = Hidden;
-        view = camera.AddComponent<Camera>();
-        view.targetTexture = texture;
-        view.stereoTargetEye = StereoTargetEyeMask.None; // renders the texture only, never to the headset
-        view.cullingMask = 1 << Layer;
-        view.clearFlags = CameraClearFlags.SolidColor;
-        view.backgroundColor = new Color(0.05f, 0.05f, 0.08f, 1);
-        view.orthographic = true;
-        view.nearClipPlane = 0.1f;
-        view.farClipPlane = 10;
-        view.enabled = false;
-
-        var canvasObject = new GameObject("zr console canvas") { layer = Layer };
-        var canvas = canvasObject.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceCamera;
-        canvas.worldCamera = view;
-        canvas.planeDistance = 1;
-        var textObject = new GameObject("text") { layer = Layer };
-        textObject.transform.SetParent(canvasObject.transform, false);
-        text = textObject.AddComponent<Text>();
-        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        text.fontSize = (int)fontSize;
-        text.color = Color.white;
-        text.supportRichText = true;
+        layer = new ZrLayerCanvas("zr console", 0, TextureWidth, TextureHeight, CompositionDepth,
+            new Color(0.05f, 0.05f, 0.08f, 1), rig.leftControllerAnchor);
+        var rect = layer.Add("text");
+        text = ZrLayerCanvas.Label(rect, (int)fontSize);
         text.horizontalOverflow = HorizontalWrapMode.Wrap;
         text.verticalOverflow = VerticalWrapMode.Truncate;
-        var rect = text.rectTransform;
         rect.anchorMin = Vector2.zero;
         rect.anchorMax = Vector2.one;
         rect.offsetMin = new Vector2(16, 12);
         rect.offsetMax = new Vector2(-16, -12);
 
-        // Built inactive so OVROverlay creates its layer only once the texture is set.
-        var quad = new GameObject("zr console layer");
-        quad.SetActive(false);
-        // Above the controller and tilted back toward the eyes, like a wrist display.
-        quad.transform.SetParent(rig.leftControllerAnchor, false);
-        quad.transform.localPosition = new Vector3(0, 0.09f, 0.06f);
-        quad.transform.localRotation = Quaternion.Euler(45, 0, 0);
-        quad.transform.localScale = new Vector3(0.3f, 0.3f * TextureHeight / TextureWidth, 1);
-        overlay = quad.AddComponent<OVROverlay>();
-        overlay.currentOverlayType = OVROverlay.OverlayType.Overlay;
-        overlay.currentOverlayShape = OVROverlay.OverlayShape.Quad;
-        overlay.compositionDepth = CompositionDepth;
-        overlay.isDynamic = true; // the texture is redrawn every frame
-        overlay.textures = new Texture[] { texture, null }; // one texture for both eyes
-        overlay.enabled = false;
-        quad.SetActive(true);
-        Debug.Log($"zr: console ready (tap left menu button; hold it + left stick for text size)");
+        // Tilted back toward the eyes like a wrist display, directly above the hand menu in the same plane.
+        var tilt = Quaternion.Euler(45, 0, 0);
+        float height = Width * TextureHeight / TextureWidth;
+        float above = ZrHandMenu.Size / 2 + 0.01f + height / 2;
+        layer.Quad.localRotation = tilt;
+        layer.Quad.localPosition = ZrHandMenu.Position + tilt * Vector3.up * above;
+        layer.Quad.localScale = new Vector3(Width, height, 1);
+        Debug.Log("zr: console ready (hand menu: Console; hold left menu button + left stick for text size)");
     }
 
     void Update()
     {
         const OVRInput.Controller left = OVRInput.Controller.LTouch;
+        if (OVRInput.GetDown(OVRInput.Button.Start, left))
+            SizedThisPress = false;
         if (OVRInput.Get(OVRInput.Button.Start, left))
         {
             float y = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, left).y;
-            if (overlay.enabled && Mathf.Abs(y) > 0.2f)
+            if (layer.Visible && Mathf.Abs(y) > 0.2f)
             {
                 fontSize = Mathf.Clamp(fontSize + y * FontPerSecond * Time.deltaTime, MinFont, MaxFont);
                 text.fontSize = (int)fontSize;
-                sizedWhileHeld = true;
+                SizedThisPress = true;
             }
         }
-        if (OVRInput.GetUp(OVRInput.Button.Start, left))
-        {
-            if (!sizedWhileHeld)
-            {
-                overlay.enabled = !overlay.enabled;
-                view.enabled = overlay.enabled;
-            }
-            sizedWhileHeld = false;
-        }
-        if (!overlay.enabled)
+        if (!layer.Visible)
             return;
 
         const OVRInput.Controller hand = OVRInput.Controller.RTouch;

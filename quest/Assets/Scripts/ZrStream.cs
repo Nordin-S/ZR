@@ -55,8 +55,8 @@ public class ZrStream : MonoBehaviour
     void Start()
     {
         overlay = GetComponent<OVROverlay>();
-        // Behind the headset's pointer and the debug console.
-        overlay.compositionDepth = ZrPointer.CompositionDepth + 1;
+        // Behind the debug console, the headset's pointer and the hand menu.
+        overlay.compositionDepth = ZrHandMenu.CompositionDepth + 1;
         frame = gameObject.AddComponent<ZrPanelFrame>();
         // The external surface's size is fixed when the layer is created, so the overlay waits for HELLO.
         overlay.enabled = false;
@@ -162,7 +162,8 @@ public class ZrStream : MonoBehaviour
             // Local coordinates divide out the panel's scale, so the quad spans -0.5..0.5 either way.
             Vector3 p = transform.InverseTransformPoint(ray.GetPoint(distance));
             uv = new Vector2(p.x + 0.5f, 0.5f - p.y);
-            onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
+            // The open hand menu is in front of every panel and takes the ray from them.
+            onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1 && !ZrHandMenu.Covers(ray);
         }
 
         int raw = (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, hand) ? InputModes.Left : 0)

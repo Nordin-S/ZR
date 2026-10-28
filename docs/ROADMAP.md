@@ -236,9 +236,13 @@ Goal: replace Quickshell's role inside VR, under user control.
 - [ ] Shell bridge in `zr-host` (Hyprland IPC, .desktop, notifications, tray, MPRIS, PipeWire,
       UPower, NetworkManager, Omarchy theme)
 - [ ] VR UI: launcher, workspace/window switcher, notifications, media, volume, tray, status
+  - [x] Window switcher in the hand menu: every offered window, shown ones marked; trigger shows a listed window
+        on a panel or takes a shown one off (wire v7 SHOW). Workspaces not grouped yet
 - [ ] Hand menu on the left controller, operated with the right ray (later hands), replacing the console's own
       toggle: View (debug console on/off), Theme (switch and edit panel themes, from `ZrPanelTheme` assets). Theme
       switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
+  - [x] The menu itself (tap left menu button; an overlay layer that takes the ray from panels behind it) with
+        Console on/off and the window switcher, verified on the headset 2026-10-28. Theme still to come
 - [x] `~/.config/zr/policy.toml`: deny rules by app_id/title regex, built-in rules without a file; every other
       window listed, only shown ones streamed (wire v6: WINDOW state closed / listed / shown). Shell-module
       exposure follows with the modules. Denied windows verified 2026-10-28 with a scripted headset against the
@@ -293,6 +297,8 @@ Once the phases are through, go back over every part and refine it. Collected as
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
 - Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
 - Resize speed (600 px/s) is a guess; the headset's resize cap copies zr-0's size by hand
+- Hand menu and console look like a first draft (flat rows, legacy font, size and tilt guessed): take the VR UI
+  to a high-end, AAA look once the P6 modules are in, together with theme sync
 
 ---
 
