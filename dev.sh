@@ -266,6 +266,82 @@ multi_summary() {
     awk '{ n++; s += $1; if ($1 > m) m = $1 } END { if (n) printf "zr-host CPU: avg %.0f%%, max %d%% of one core\n", s / n, m }' "$out/cpu.log"
 }
 
+# Compares the headset decoder settings (debug.zr.decoder, see Stream.kt) on the case that fails by default: a big
+# panel next to a normal one. Per mode: two test videos with classes new to the layout file (so no saved size
+# applies), the app restarted to pick the mode up, then secs of streaming. Ends with one block per mode.
+decoder_test() {
+    local secs="${1:-45}" run out mode tag big small
+    command -v ffplay >/dev/null || { echo "decoder-test needs ffplay" >&2; return 1; }
+    [[ -x "$root/host/target/release/zr-host" ]] || { echo "no zr-host yet: ./dev.sh host" >&2; return 1; }
+    run="$(date +%Y%m%d-%H%M%S)"
+    out="$root/logs/decoder-$run"
+    mkdir -p "$out"
+    reverse
+    echo "put the headset on and keep it on; this takes about $((4 * (secs + 15) / 60 + 1)) minutes"
+    for mode in default rate60 prio1 rate60,prio1; do
+        tag="${mode//,/-}"
+        big="zr-dec-${run##*-}-$tag-big" small="zr-dec-${run##*-}-$tag-small"
+        echo "== mode $mode"
+        adb shell setprop debug.zr.decoder "$mode"
+        adb shell am force-stop "$package"
+        MULTI_PIDS=() MULTI_BG=() MULTI_HOST=""
+        trap multi_stop INT TERM
+        for class in "$big" "$small"; do
+            SDL_VIDEODRIVER=wayland SDL_VIDEO_WAYLAND_WMCLASS="$class" SDL_APP_ID="$class" \
+                ffplay -loglevel error -f lavfi -i "testsrc2=size=1280x720:rate=60" -window_title "$class" \
+                >/dev/null 2>&1 &
+            MULTI_PIDS+=($!)
+        done
+        local deadline=$((SECONDS + 15))
+        while ((SECONDS < deadline)); do
+            [[ "$(hyprctl clients -j | jq --arg a "$big" --arg b "$small" '[.[] | select(.class == $a or .class == $b)] | length')" == 2 ]] && break
+            sleep 0.5
+        done
+        adb logcat -T 1 -s 'zr:*' 'Unity:*' >"$out/$tag-headset.log" 2>&1 &
+        MULTI_BG+=($!)
+        "$root/host/target/release/zr-host" stream "$big" "$small" --port "$port" >"$out/$tag-host.log" 2>&1 &
+        MULTI_HOST=$!
+        # zr-0 settles for 3 s, then the windows move there; then the big one gets the size that failed in testing.
+        sleep 6
+        hyprctl dispatch "hl.dsp.window.resize({ x = 2300, y = 1500, window = \"class:$big\" })" >/dev/null || true
+        sleep 1
+        launch
+        sleep "$secs" & wait $! || true
+        multi_stop
+        decoder_result "$mode" "$out/$tag"
+        sleep 2
+    done
+    adb shell setprop debug.zr.decoder default
+    grep -h -m1 "max instances" "$out"/*-headset.log | sed 's/.*: decoder /decoder /' | head -1
+    echo "logs in $out"
+}
+
+decoder_result() {
+    local mode="$1" base="$2"
+    local starts failed shrinks
+    starts="$({ grep -E ' zr +: decoder .* started' "$base-headset.log" || true; } | wc -l)"
+    failed="$({ grep -E ' zr +: window [0-9]+: session ended' "$base-headset.log" || true; } | wc -l)"
+    shrinks="$({ grep 'shrinking to' "$base-headset.log" || true; } | wc -l)"
+    echo "mode $mode: $starts decoder starts, $failed sessions ended, $shrinks shrinks"
+    awk '
+        function median(list,   a, k, i, j, t) {
+            k = split(list, a, " ")
+            for (i = 2; i <= k; i++) for (j = i; j > 1 && a[j - 1] + 0 > a[j] + 0; j--) { t = a[j]; a[j] = a[j - 1]; a[j - 1] = t }
+            return k ? a[int((k + 1) / 2)] : 0
+        }
+        function ms(line, key) { return match(line, key " [0-9.]+ms") ? substr(line, RSTART + length(key) + 1, RLENGTH - length(key) - 3) : "" }
+        /^window [0-9]+: \[[^]]*\] / { name[$3] = $4; next }
+        /^buffer [0-9]+x[0-9]+/ { last = $2 }
+        /^capturing \[/ { cur = $2 }
+        /^window [0-9]+x[0-9]+ px/ { size[cur] = $2 }
+        /^\[[^]]*\] [0-9.]+ fps/ { id = $1; fps[id] += $2; n[id]++; next }
+        /presented -> decoded/ { p50[id] = p50[id] " " ms($0, "p50"); p95[id] = p95[id] " " ms($0, "p95") }
+        END { for (id in name)
+                if (n[id]) printf "    %-28s %s: fps %.1f, decoded p50 %.1f ms, p95 %.1f ms (median of %d reports)\n",
+                    name[id], size[id], fps[id] / n[id], median(p50[id]), median(p95[id]), n[id]
+                else printf "    %-28s %s: no video\n", name[id], size[id] }' "$base-host.log" | sort
+}
+
 case "${1:-help}" in
     host) host ;;
     apk) apk ;;
@@ -279,6 +355,7 @@ case "${1:-help}" in
     stream) shift && stream "$@" ;;
     multi) shift && multi "$@" ;;
     multi-report) multi_summary "${2:?usage: ./dev.sh multi-report logs/multi-<time>}" ;;
+    decoder-test) shift && decoder_test "$@" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
     logs) adb logcat -s zr Unity ;;
     *)
@@ -300,6 +377,8 @@ usage: ./dev.sh <command>
                   (default 120), then summarise headset fps, per-window fps/latency, NVENC and CPU (logs/)
   multi-report <dir>
                   the summary again, from a multi run's logs
+  decoder-test [secs]
+                  compare headset decoder settings (debug.zr.decoder) on a big + a normal panel, secs each
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)
