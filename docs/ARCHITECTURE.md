@@ -187,6 +187,46 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
   outputs only LINEAR buffers, and NVIDIA can't render to linear GBM buffers (the swapchain allocation fails).
   Headless tests need the real session.
 
+### Frame pacing (P5 design, 2026-10-28)
+
+zr-0's frames decide both when apps draw and when we copy. A headless output renders only on damage, and at
+most at `lastFrame + 1/refresh` (aquamarine's headless timer). Each render sends the frame callbacks of the
+windows on it, and Hyprland copies a window capture only at its monitor's commit
+(`CScreenshareManager::onOutputCommit`). An app that draws on its callback commits just after one zr-0 frame,
+and the copy waits for the next one. Traced live (`hyprctl zr timeline`, one 60 fps mpv window, zr-0 at 60 Hz,
+`logs/p5-commit/`):
+
+| step | p50 | p95 |
+|---|---|---|
+| zr-0 render → app's commit request (it drew ahead and presents on the callback) | 0.11 ms | 0.37 ms |
+| commit request → applied (Hyprland waits for the app's acquire fence) | 1.32 ms | 1.52 ms |
+| commit applied → zr-0's next render, where the copy happens | 14.94 ms | 15.17 ms |
+
+Every latency zr-host reports starts at the copy's "presented" time, so all of them leave out these ~15 ms.
+Setting zr-0 to 240 Hz at runtime didn't shorten it (most likely the headless timer keeps the rate the output
+was created with; not checked). And a faster zr-0 would give apps callbacks at that rate too. So the design
+takes zr-0's timer out of both jobs, in two stages:
+
+1. **Copy on commit.** zr-hypr listens to the commits of each window with a pending capture frame and copies
+   it right away, the same work Hyprland does at the monitor commit (`CScreenshareFrame::copy`). Stops at
+   the app's acquire fence like any commit, so the copy never reads a half-drawn buffer. Expected: commit →
+   copy from ~15 ms to under 0.5 ms, for every window and with no headset involvement. Without the plugin,
+   the monitor commit still copies, as now. To check first: subsurfaces that commit on their own (video
+   players, browser video) need their own listeners; a window with nothing new must still get no frame.
+2. **Callbacks paced to the headset.** The headset sends its display refresh times (Choreographer, in host
+   time through the PING clock offset) about once a second. zr-host gives each window a callback time:
+   the headset's latch minus that window's own callback → decoded time, kept on target by the per-frame
+   decoded → next-refresh wait the headset already measures. zr-hypr sends paced windows their frame
+   callbacks on its own timer (`zr pace <stableid> <next ns> <period ns>`, `zr pace <stableid> off`) and holds
+   back the ones zr-0's renders would send them. Callbacks then come at the headset's rate (72/90 Hz)
+   instead of zr-0's. Expected: decoded → next refresh from p50 6.8 / p95 13.2 ms to about the margin.
+   First, find the compositor's real deadline: per frame, decoded → next refresh against decoded →
+   rendered shows where frames start missing a refresh.
+
+Stage 1 alone takes ~15 ms off every frame, so it goes first. Stage 2 needs a wire message (headset → host)
+and a protocol bump on both channels. Fixed-rate video (a 60 fps player) keeps its own clock and only gains
+from stage 1.
+
 ## Shell bridge (VR replacement for Quickshell surfaces)
 
 Omarchy's shell runs from `/usr/share/omarchy/shell` and owns `org.freedesktop.Notifications` and the

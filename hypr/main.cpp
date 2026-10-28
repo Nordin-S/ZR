@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <deque>
+#include <unordered_map>
 #include <linux/input-event-codes.h>
 #include <sstream>
 #include <stdexcept>
@@ -118,6 +119,31 @@ static std::string scroll(std::istringstream& args) {
     return "ok";
 }
 
+// Reading a private member through an explicit instantiation, which C++ exempts from access checks: Hyprland keeps
+// which window a capture frame belongs to private, and the copy measurement needs it.
+template <typename Tag, typename Tag::type M>
+struct SPrivate {
+    friend typename Tag::type get(Tag) {
+        return M;
+    }
+};
+struct SFrameSession {
+    using type = WP<Screenshare::CScreenshareSession> Screenshare::CScreenshareFrame::*;
+    friend type get(SFrameSession);
+};
+struct SSessionWindow {
+    using type = PHLWINDOWREF Screenshare::CScreenshareSession::*;
+    friend type get(SSessionWindow);
+};
+template struct SPrivate<SFrameSession, &Screenshare::CScreenshareFrame::m_session>;
+template struct SPrivate<SSessionWindow, &Screenshare::CScreenshareSession::m_window>;
+
+static PHLWINDOW windowOf(Screenshare::CScreenshareFrame* frame) {
+    // The manager owns sessions through unique pointers, whose weak pointers can't be locked (Hyprland asserts).
+    const auto& session = frame->*get(SFrameSession{});
+    return session && !session.expired() ? (session.get()->*get(SSessionWindow{})).lock() : nullptr;
+}
+
 // GPU time of Hyprland's window copy, for the P5 exit criterion: how much direct buffer access could save. For a
 // window, `CScreenshareFrame::copyDmabuf` re-renders the window into the capture buffer; GL timestamps before and
 // after it bracket the GPU work it issues. Results are read once the GPU has them, never by waiting.
@@ -126,11 +152,23 @@ namespace copyTimes {
         GLuint   start = 0, end = 0;
         Vector2D size;
         uint64_t cpuNs = 0;
+        uint64_t window = 0;
+        int64_t  commitWaitNs = -1, precommitWaitNs = -1;
     };
     struct SSample {
         Vector2D size;
         uint64_t gpuNs = 0, cpuNs = 0;
+        uint64_t window = 0;
+        int64_t  commitWaitNs = -1, precommitWaitNs = -1;
     };
+    // The latest commit of each copied window's surface not yet followed by a copy. A window's copy waits for its
+    // monitor's next frame (`CScreenshareManager::onOutputCommit`), so commit -> copy is time the frame sits in
+    // Hyprland before capture: what pacing zr-0's frames can remove.
+    struct SCommits {
+        CHyprSignalListener                   listener, preListener;
+        std::optional<Time::steady_tp>        last, lastPre; // `precommit` comes as the request arrives, `commit` once applied
+    };
+    std::unordered_map<uint64_t, SCommits> commits;
 
     CFunctionHook*       hook = nullptr;
     std::deque<SPending> pending;
@@ -170,18 +208,50 @@ namespace copyTimes {
             getQueryObjectui64v(p.end, GL_QUERY_RESULT_EXT, &end);
             if (samples.size() == MAX_SAMPLES)
                 samples.erase(samples.begin());
-            samples.push_back({p.size, end - start, p.cpuNs});
+            samples.push_back({p.size, end - start, p.cpuNs, p.window, p.commitWaitNs, p.precommitWaitNs});
             GLuint ids[] = {p.start, p.end};
             deleteQueries(2, ids);
             pending.pop_front();
         }
     }
 
+    // `zr timeline <stableid>` starts a trace of that window's (pre)commits, its monitor's backend frame events and
+    // commits, and copies; `zr timeline` returns it ("<event> <us since start>" per line) and stops.
+    namespace trace {
+        bool                             on = false;
+        uint64_t                         window = 0;
+        Time::steady_tp                  start;
+        std::vector<std::string>         events;
+        std::vector<CHyprSignalListener> listeners;
+        void add(const char* what) {
+            if (on && events.size() < 20000)
+                events.push_back(std::format("{} {}", what, std::chrono::duration_cast<std::chrono::microseconds>(Time::steadyNow() - start).count()));
+        }
+    }
+
     bool onCopyDmabuf(Screenshare::CScreenshareFrame* frame) {
+        if (const auto w = windowOf(frame); w && w->m_stableID == trace::window)
+            trace::add("copy");
         const auto original = (bool (*)(Screenshare::CScreenshareFrame*))hook->m_original;
         Render::GL::g_pHyprOpenGL->makeEGLCurrent();
         collect();
         SPending p{.size = frame->bufferSize()};
+        if (const auto w = windowOf(frame)) {
+            p.window = w->m_stableID;
+            auto& c  = commits[p.window];
+            if (!c.listener && w->wlSurface() && w->wlSurface()->resource()) {
+                c.listener    = w->wlSurface()->resource()->m_events.commit.listen([id = p.window] { commits[id].last = Time::steadyNow(); });
+                c.preListener = w->wlSurface()->resource()->m_events.precommit.listen([id = p.window] { commits[id].lastPre = Time::steadyNow(); });
+            }
+            const auto now   = Time::steadyNow();
+            const auto since = [&](std::optional<Time::steady_tp>& t) -> int64_t {
+                const auto ns = t ? std::chrono::duration_cast<std::chrono::nanoseconds>(now - *t).count() : -1;
+                t.reset();
+                return ns;
+            };
+            p.commitWaitNs    = since(c.last);
+            p.precommitWaitNs = since(c.lastPre);
+        }
         GLuint   ids[2];
         genQueries(2, ids);
         p.start = ids[0];
@@ -216,8 +286,40 @@ namespace copyTimes {
         return "zr: no CScreenshareFrame::copyDmabuf in this Hyprland";
     }
 
+    std::string timeline(std::istringstream& args) {
+        uint64_t id = 0;
+        if (!(args >> std::hex >> id)) {
+            trace::on = false;
+            trace::listeners.clear();
+            std::string out;
+            for (const auto& e : trace::events)
+                out += e + "\n";
+            trace::events.clear();
+            return out;
+        }
+        if (const auto e = arm(); !e.empty())
+            return e;
+        const auto w = windowByStableID(id);
+        if (!w || !w->wlSurface() || !w->wlSurface()->resource() || !w->m_monitor.lock())
+            return "zr: no such window on a monitor";
+        const auto surface = w->wlSurface()->resource();
+        const auto monitor = w->m_monitor.lock();
+        trace::listeners   = {
+            surface->m_events.precommit.listen([] { trace::add("precommit"); }),
+            surface->m_events.commit.listen([] { trace::add("commit"); }),
+            monitor->m_output->events.frame.listen([] { trace::add("frame"); }),
+            monitor->m_events.commit.listen([] { trace::add("monitor-commit"); }),
+        };
+        trace::window = id;
+        trace::start  = Time::steadyNow();
+        trace::events.clear();
+        trace::on = true;
+        return std::format("tracing window {:x} on {}", id, monitor->m_name);
+    }
+
     // `zr copy-times`: the copies since the last request, as
-    // {"disjoint": bool, "pending": n, "copies": [[w, h, gpu_us, cpu_us], ...]}; pending ones come with a later request.
+    // {"disjoint": bool, "pending": n, "copies": [[w, h, gpu_us, cpu_us, "stable id", commit_wait_us, precommit_wait_us], ...]},
+    // where a wait is -1 for a copy with no new (pre)commit since the last; pending ones come with a later request.
     std::string request() {
         if (const auto e = arm(); !e.empty())
             return e;
@@ -226,7 +328,8 @@ namespace copyTimes {
         std::string out = std::format(R"({{"disjoint": {}, "pending": {}, "copies": [)", disjoint, pending.size());
         for (size_t i = 0; i < samples.size(); i++) {
             const auto& s = samples[i];
-            out += std::format("{}[{:.0f}, {:.0f}, {:.1f}, {:.1f}]", i ? ", " : "", s.size.x, s.size.y, s.gpuNs / 1000.0, s.cpuNs / 1000.0);
+            out += std::format("{}[{:.0f}, {:.0f}, {:.1f}, {:.1f}, \"{:x}\", {:.1f}, {:.1f}]", i ? ", " : "", s.size.x, s.size.y, s.gpuNs / 1000.0, s.cpuNs / 1000.0,
+                               s.window, s.commitWaitNs < 0 ? -1.0 : s.commitWaitNs / 1000.0, s.precommitWaitNs < 0 ? -1.0 : s.precommitWaitNs / 1000.0);
         }
         samples.clear();
         disjoint = false;
@@ -264,6 +367,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                                                     return scroll(args);
                                                 if (verb == "copy-times")
                                                     return copyTimes::request();
+                                                if (verb == "timeline")
+                                                    return copyTimes::timeline(args);
                                                 return "zr: unknown request (try: zr version)";
                                             },
                                         });
