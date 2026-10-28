@@ -29,6 +29,16 @@ public class ZrDesktop : MonoBehaviour
     /// Every window the host offers, by id: the hand menu's list.
     public readonly SortedDictionary<int, Window> Windows = new SortedDictionary<int, Window>();
 
+    /// The launcher's apps from the host, by name: (desktop entry id, name).
+    public readonly List<(string Id, string Name)> Apps = new List<(string, string)>();
+
+    /// Ask the host to start an app; its window opens on a panel.
+    public void Launch(string id)
+    {
+        windows?.Call("launch", id);
+        Debug.Log($"zr: launch {id} asked");
+    }
+
     /// Ask the host to show a window on a panel, or take it off; the panel follows the host's answer.
     public void Show(int id, bool shown)
     {
@@ -87,6 +97,13 @@ public class ZrDesktop : MonoBehaviour
                     Close(id);
                 break;
             }
+            case "apps":
+                Apps.Clear();
+                break;
+            case "app":
+                // A name may hold tabs; everything after the id is the name.
+                Apps.Add((f[1], string.Join("\t", f, 2, f.Length - 2)));
+                break;
             case "close":
                 Windows.Remove(int.Parse(f[1]));
                 Close(int.Parse(f[1]));

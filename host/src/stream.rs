@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 
+use crate::apps::{self, App};
 use crate::capture::{Capture, Captured};
 use crate::hyprland::{self, Rect};
 use crate::input::{self, Pointer, Run, Runs, SharedRuns};
@@ -263,8 +264,9 @@ fn open(windows: &windows::Shared, mut sock: TcpStream) -> anyhow::Result<Sessio
     }
 }
 
-/// Send the window list, then every change, until the headset hangs up. A new window's WINDOW is followed by
-/// PLACE when a pose was saved for it; the headset answers each finished move or resize with PLACED.
+/// Send the window list and the launcher's apps, then every window change, until the headset hangs up. A new
+/// window's WINDOW is followed by PLACE when a pose was saved for it; the headset answers each finished move or
+/// resize with PLACED, and sends SHOW and LAUNCH when the user picks a window or an app.
 fn list(
     windows: &windows::Shared,
     layout: &layout::Shared,
@@ -296,6 +298,10 @@ fn list(
     for w in current {
         send(&mut sock, Change::Open(w))?;
     }
+    // Read per connection: a reconnecting headset gets apps installed since.
+    let policy = windows.lock().unwrap().policy().clone();
+    let apps = apps::scan(&policy);
+    apps_message(&apps).send(&mut sock)?;
     let gone = Arc::new(AtomicBool::new(false));
     let mut reader = sock.try_clone()?;
     let (flag, windows, layout) = (gone.clone(), windows.clone(), layout.clone());
@@ -305,6 +311,7 @@ fn list(
             let result = match kind {
                 wire::PLACED => save_placed(&windows, &layout, &payload),
                 wire::SHOW => show(&windows, &payload),
+                wire::LAUNCH => launch(&windows, &apps, &payload),
                 other => Err(anyhow::anyhow!(
                     "unexpected message type {other} on the window list"
                 )),
@@ -331,6 +338,27 @@ fn show(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
     let id = f.u32()?;
     let shown = f.u8()? != 0;
     windows.lock().unwrap().set_shown(id, shown)
+}
+
+fn apps_message(apps: &[App]) -> Message {
+    let mut m = Message::new(wire::APPS).u16(apps.len() as u16);
+    for a in apps {
+        m = m.str(&a.id).str(&a.name);
+    }
+    m
+}
+
+/// LAUNCH: start an app picked in the headset's launcher; its window opens on a panel.
+fn launch(windows: &windows::Shared, apps: &[App], payload: &[u8]) -> anyhow::Result<()> {
+    let id = Fields::new(payload).str()?;
+    // Only apps this connection offered: the headset can't start arbitrary entries, or ones the policy hides.
+    let app = apps
+        .iter()
+        .find(|a| a.id == id)
+        .with_context(|| format!("LAUNCH for {id}, which isn't offered"))?;
+    // Before the launch, so the window can't appear before it's expected.
+    windows.lock().unwrap().launched(app.app_ids.clone());
+    apps::launch(app)
 }
 
 fn place_message(id: u32, pose: Pose) -> Message {
@@ -863,6 +891,11 @@ mod tests {
             assert_eq!(msg, want);
         };
         expect(1, wire::SHOWN, "zr-test", "a");
+        assert_eq!(
+            read_message(&mut to_host)[0],
+            wire::APPS,
+            "the launcher's apps follow the initial list"
+        );
         // Changes after the initial list follow on the same connection; an unnamed window is only listed.
         registry
             .lock()
@@ -928,6 +961,7 @@ mod tests {
             want[4..],
             "the saved pose follows the window"
         );
+        assert_eq!(read_message(&mut headset)[0], wire::APPS);
         // A new title is announced, but the panel stays where the user has it now.
         registry.lock().unwrap().sync([("1f", "kitty", "b")]);
         assert_eq!(read_message(&mut headset)[0], wire::WINDOW);
@@ -983,6 +1017,18 @@ mod tests {
             let (sock, _) = listener.accept().unwrap();
             assert!(open(&registry, sock).is_err());
         }
+    }
+
+    #[test]
+    fn launch_only_starts_offered_apps() {
+        let registry = Arc::new(Mutex::new(windows::Registry::new(
+            Policy::allow_all(),
+            vec![],
+        )));
+        let payload = Message::new(wire::LAUNCH).str("evil.desktop");
+        let mut bytes = Vec::new();
+        payload.send(&mut bytes).unwrap();
+        assert!(launch(&registry, &[], &bytes[5..]).is_err());
     }
 
     #[test]

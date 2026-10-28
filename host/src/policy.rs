@@ -20,6 +20,7 @@ app_id = "(?i)1password|onepassword|bitwarden|keepass|proton-?pass"
 app_id = "(?i)pinentry|polkit|gcr-prompter"
 "#;
 
+#[derive(Clone)]
 pub struct Policy {
     /// Where the rules came from, to say so.
     pub source: String,
@@ -27,6 +28,7 @@ pub struct Policy {
 }
 
 /// Matches a window when every field it has matches (a regex searched anywhere in the value; `^...$` anchors it).
+#[derive(Clone)]
 struct Rule {
     app_id: Option<Regex>,
     title: Option<Regex>,
@@ -91,6 +93,15 @@ impl Policy {
         Self::parse("", "test".into()).unwrap()
     }
 
+    /// Whether an app's windows may be offered, knowing only an app_id it may have: the launcher's question. A
+    /// rule with a title can't decide that, so only app_id-only rules count.
+    pub fn allows_app(&self, app_id: &str) -> bool {
+        !self
+            .deny
+            .iter()
+            .any(|r| r.title.is_none() && r.app_id.as_ref().is_some_and(|re| re.is_match(app_id)))
+    }
+
     pub fn allows(&self, app_id: &str, title: &str) -> bool {
         !self.deny.iter().any(|r| {
             r.app_id.as_ref().is_none_or(|re| re.is_match(app_id))
@@ -149,6 +160,12 @@ mod tests {
         assert!(!p.allows("brave-browser", "My Bank — login"));
         assert!(p.allows("brave-browser", "News"));
         assert!(p.allows("chromium", "My Bank — login"));
+        assert!(
+            p.allows_app("brave-browser"),
+            "a title rule doesn't hide the app"
+        );
+        let p = Policy::parse(BUILT_IN, "built-in".into()).unwrap();
+        assert!(!p.allows_app("1password"));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! `zr-host probe`: check the compositor offers what the capture path needs, and list windows with what the policy
 //! makes of them.
 
+use crate::apps;
 use crate::hyprland;
 use crate::policy::Policy;
 use crate::wl::Client;
@@ -49,6 +50,11 @@ pub fn run() -> anyhow::Result<()> {
             println!("{mark}[{}] {} — {}", t.identifier, t.app_id, t.title);
         }
         println!("✗ = denied: never listed or captured for the headset");
+    }
+    let apps = apps::scan(&policy);
+    println!("\n{} apps in the launcher:", apps.len());
+    for a in &apps {
+        println!("  {} ({}; windows: {})", a.name, a.id, a.app_ids.join(", "));
     }
 
     anyhow::ensure!(missing == 0, "{missing} required protocol(s) unavailable");

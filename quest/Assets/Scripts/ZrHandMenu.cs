@@ -3,8 +3,11 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// The hand menu above the left controller, opened and closed with a tap on the left menu button and operated with
-/// the right controller's ray and trigger. Rows: the debug console on or off, then every window the host offers.
-/// A window on a panel is marked; trigger on a window's row shows it on a panel or takes it off.
+/// the right controller's ray and trigger. The main page has the debug console on or off and leads to two lists,
+/// scrolled with the right stick while the ray is on the menu:
+/// - Windows: every window the host offers, those on panels marked; trigger shows a window on a panel or takes it
+///   off.
+/// - Apps: the launcher; trigger starts the app, its window opens on a panel, and the menu closes.
 ///
 /// An overlay layer like the console (ZrLayerCanvas), in front of the panels and behind the pointer, so the dot
 /// shows where the ray is. While the ray is on the menu, panels behind it get no input ([Covers]).
@@ -19,6 +22,8 @@ public class ZrHandMenu : MonoBehaviour
     const int MaxRows = (TextureSize - 2 * Padding) / RowHeight;
     // Characters of "app — title" that fit on a row at FontSize.
     const int MaxLabel = 44;
+    // List rows scrolled per second at full stick deflection.
+    const float RowsPerSecond = 12f;
     static readonly Color Background = new Color(0.05f, 0.05f, 0.08f, 1);
     static readonly Color Hover = new Color(0.25f, 0.3f, 0.45f, 1);
     static readonly Color Header = new Color(0.6f, 0.6f, 0.7f, 1);
@@ -33,6 +38,10 @@ public class ZrHandMenu : MonoBehaviour
     // What each row does when picked; null for a header.
     readonly List<System.Action> actions = new List<System.Action>();
     int hovered = -1;
+
+    enum Page { Main, Windows, Apps }
+    Page page = Page.Main;
+    float scroll; // first list row shown, in rows
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Create() => instance = new GameObject("zr hand menu").AddComponent<ZrHandMenu>();
@@ -83,14 +92,22 @@ public class ZrHandMenu : MonoBehaviour
         const OVRInput.Controller left = OVRInput.Controller.LTouch;
         // Holding the button with the stick sizes the console's text instead.
         if (OVRInput.GetUp(OVRInput.Button.Start, left) && !ZrConsole.SizedThisPress)
-            layer.Visible = !layer.Visible;
+            Open(!layer.Visible);
         if (!layer.Visible)
             return;
 
-        Build();
         var ray = new Ray(aim.position, aim.forward);
         hovered = -1;
-        if (Hit(ray, out Vector3 point, out int row))
+        bool on = Hit(ray, out Vector3 point, out int row);
+        if (on)
+        {
+            // The ray on the menu leaves every panel, so the stick isn't scrolling a window meanwhile.
+            float y = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, OVRInput.Controller.RTouch).y;
+            if (Mathf.Abs(y) > 0.2f)
+                scroll -= y * RowsPerSecond * Time.deltaTime;
+        }
+        Build();
+        if (on)
         {
             ZrPointer.Show(point, layer.Quad.rotation, Vector3.Distance(aim.position, point));
             if (row < actions.Count && actions[row] != null)
@@ -102,6 +119,19 @@ public class ZrHandMenu : MonoBehaviour
             rowBackgrounds[i].color = i == hovered ? Hover : Background;
     }
 
+    /// Opening always starts on the main page.
+    void Open(bool open)
+    {
+        layer.Visible = open;
+        Go(Page.Main);
+    }
+
+    void Go(Page to)
+    {
+        page = to;
+        scroll = 0;
+    }
+
     /// The rows, from the current state: rebuilt every frame the menu is open, which is cheap at this size.
     void Build()
     {
@@ -111,24 +141,56 @@ public class ZrHandMenu : MonoBehaviour
         {
             if (n >= MaxRows)
                 return;
+            if (label.Length > MaxLabel)
+                label = label.Substring(0, MaxLabel - 1) + "…";
             rowTexts[n].text = label;
             rowTexts[n].color = action != null ? Color.white : Header;
             actions.Add(action);
             n++;
         }
+        // A list below a back row, from the scroll position.
+        void List(string title, int count, System.Action<int> row)
+        {
+            int visible = MaxRows - 1;
+            scroll = Mathf.Clamp(scroll, 0, Mathf.Max(0, count - visible));
+            int first = (int)scroll;
+            int last = Mathf.Min(count, first + visible);
+            Row(count > visible ? $"‹ {title}   {first + 1}–{last} of {count}" : $"‹ {title}", () => Go(Page.Main));
+            for (int i = first; i < last; i++)
+                row(i);
+        }
 
-        Row($"Console: {(ZrConsole.Shown ? "on" : "off")}", () => ZrConsole.Shown = !ZrConsole.Shown);
-        Row("Windows", null);
-        if (desktop != null)
-            foreach (var w in desktop.Windows)
-            {
-                var (id, shown) = (w.Key, w.Value.Shown);
-                string label = $"{w.Value.App} — {w.Value.Title}";
-                if (label.Length > MaxLabel)
-                    label = label.Substring(0, MaxLabel - 1) + "…";
-                // A filled dot marks the windows on panels.
-                Row($"{(shown ? "●" : "○")} {label}", () => desktop.Show(id, !shown));
-            }
+        switch (page)
+        {
+            case Page.Main:
+                Row($"Console: {(ZrConsole.Shown ? "on" : "off")}", () => ZrConsole.Shown = !ZrConsole.Shown);
+                if (desktop != null)
+                {
+                    Row($"Windows ({desktop.Windows.Count})  ›", () => Go(Page.Windows));
+                    Row($"Apps ({desktop.Apps.Count})  ›", () => Go(Page.Apps));
+                }
+                break;
+            case Page.Windows:
+                var windows = new List<KeyValuePair<int, ZrDesktop.Window>>(desktop.Windows);
+                List("Windows", windows.Count, i =>
+                {
+                    var (id, w) = (windows[i].Key, windows[i].Value);
+                    // A filled dot marks the windows on panels.
+                    Row($"{(w.Shown ? "●" : "○")} {w.App} — {w.Title}", () => desktop.Show(id, !w.Shown));
+                });
+                break;
+            case Page.Apps:
+                List("Apps", desktop.Apps.Count, i =>
+                {
+                    string id = desktop.Apps[i].Id;
+                    Row(desktop.Apps[i].Name, () =>
+                    {
+                        desktop.Launch(id);
+                        Open(false);
+                    });
+                });
+                break;
+        }
         for (int i = n; i < MaxRows; i++)
             rowTexts[i].text = "";
     }
