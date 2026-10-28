@@ -2,6 +2,7 @@ package dev.zr
 
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Build
 import android.util.Log
 import android.view.Surface
 import java.io.BufferedInputStream
@@ -60,6 +61,12 @@ class Stream(private val host: String, private val port: Int, private val window
     @Volatile private var shownFrame = -1L
     /** True while a session waits for Unity's surface. */
     @Volatile private var waiting = false
+    /**
+     * The stream size (packed as [size]) at which a decoder died before showing a single frame, 0 if none since
+     * Unity last asked. On the Quest 2 that's the hardware decoder out of capacity with other panels decoding
+     * (OMX_ErrorInsufficientResources), so Unity shrinks the window; drained by [takeStartFailure].
+     */
+    @Volatile private var startFailure = 0L
     /** Why sessions ended, for Unity to show; drained by [takeError]. */
     private val errors = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val clock = Clock()
@@ -147,6 +154,12 @@ class Stream(private val host: String, private val port: Int, private val window
 
     fun takeError(): String? = errors.poll()
 
+    fun takeStartFailure(): Long {
+        val f = startFailure
+        startFailure = 0
+        return f
+    }
+
     fun stop() {
         running = false
         socket?.close()
@@ -227,6 +240,11 @@ class Stream(private val host: String, private val port: Int, private val window
                     else -> input.skipBytes(n - 1)
                 }
             }
+        } catch (e: IllegalStateException) {
+            // Codec failures (CodecException is one) surface here, on the next call into the dead codec.
+            val d = decoder
+            if (d != null && d.shown[0] == 0L) startFailure = size
+            throw e
         } finally {
             this.out = null
             alive[0] = false
@@ -254,8 +272,12 @@ class Stream(private val host: String, private val port: Int, private val window
     /** One MediaCodec session at one stream size, with its own output thread. */
     private inner class Decoder(target: Surface, w: Int, h: Int, out: OutputStream, received: LongArray) {
         val codec: MediaCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+        /** Frames this decoder has put on the surface. */
+        val shown = LongArray(1)
+        private val pixels = w.toLong() * h
         private val alive = booleanArrayOf(true)
         private val drainer: Thread
+        private var released = false
 
         init {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, w, h)
@@ -264,7 +286,8 @@ class Stream(private val host: String, private val port: Int, private val window
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             codec.configure(format, target, null, 0)
             codec.start()
-            drainer = thread(name = "zr-decode-out") { drain(codec, out, received, alive) }
+            logLoad(codec, w, h, active.incrementAndGet(), activePixels.addAndGet(pixels))
+            drainer = thread(name = "zr-decode-out") { drain(codec, out, received, alive, shown) }
         }
 
         /** Returns once the codec no longer touches its surface. */
@@ -276,11 +299,16 @@ class Stream(private val host: String, private val port: Int, private val window
             } catch (_: Exception) {
             }
             codec.release()
+            if (!released) {
+                released = true
+                active.decrementAndGet()
+                activePixels.addAndGet(-pixels)
+            }
         }
     }
 
     /** Render each decoded frame immediately and report its timings to the host. */
-    private fun drain(dec: MediaCodec, out: OutputStream, received: LongArray, alive: BooleanArray) {
+    private fun drain(dec: MediaCodec, out: OutputStream, received: LongArray, alive: BooleanArray, shown: LongArray) {
         val info = MediaCodec.BufferInfo()
         try {
             while (alive[0]) {
@@ -288,6 +316,7 @@ class Stream(private val host: String, private val port: Int, private val window
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) publishCrop(dec.outputFormat)
                 if (index < 0) continue
                 dec.releaseOutputBuffer(index, true)
+                shown[0]++
                 val decoded = System.nanoTime()
                 framesDecoded++
                 val frameId = info.presentationTimeUs.toInt()
@@ -342,6 +371,32 @@ class Stream(private val host: String, private val port: Int, private val window
     private fun readU16(input: DataInputStream) = java.lang.Short.reverseBytes(input.readShort()).toInt() and 0xffff
     private fun readU32(input: DataInputStream) = Integer.reverseBytes(input.readInt())
     private fun readU64(input: DataInputStream) = java.lang.Long.reverseBytes(input.readLong())
+}
+
+/** Decoders running across all panels, and their pixels per frame: the hardware decoder's capacity is shared. */
+private val active = java.util.concurrent.atomic.AtomicInteger()
+private val activePixels = java.util.concurrent.atomic.AtomicLong()
+@Volatile private var capabilitiesLogged = false
+
+/**
+ * What the decoder claims it can do, once, and the load each new decoder starts into, so limits come from numbers:
+ * a decoder that dies at start with others running is the hardware out of capacity.
+ */
+private fun logLoad(codec: MediaCodec, w: Int, h: Int, decoders: Int, pixels: Long) {
+    try {
+        val caps = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+        val video = caps.videoCapabilities
+        if (!capabilitiesLogged) {
+            capabilitiesLogged = true
+            val points = if (Build.VERSION.SDK_INT >= 29) video.supportedPerformancePoints?.joinToString() else null
+            Log.i(TAG, "decoder ${codec.name}: max instances ${caps.maxSupportedInstances}, " +
+                "sizes ${video.supportedWidths} x ${video.supportedHeights}, performance points ${points ?: "none"}")
+        }
+        Log.i(TAG, "decoder ${w}x$h started: $decoders running, ${pixels / 1000} kpx per frame in all, " +
+            "${w}x$h at 60 fps supported: ${video.areSizeAndRateSupported(w, h, 60.0)}")
+    } catch (e: Exception) {
+        Log.w(TAG, "decoder capabilities: $e")
+    }
 }
 
 /** Host clock offset from PING/PONG round trips; the lowest-rtt recent sample is the least skewed. */
