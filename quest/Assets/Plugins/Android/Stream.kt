@@ -26,7 +26,9 @@ private const val LIST = 9
 private const val OPEN = 10
 private const val WINDOW = 11
 private const val RESIZE = 12
-private const val VERSION = 4
+private const val PLACE = 13
+private const val PLACED = 14
+private const val VERSION = 5
 
 /**
  * Wire client (proto/wire.md): receives one window's HEVC stream and decodes it straight into a Surface.
@@ -339,14 +341,28 @@ private class Clock {
 }
 
 /**
- * The host's window list (LIST / WINDOW in proto/wire.md), queued for Unity to [poll] once a frame. Events are
- * tab-separated strings, simple to pass through JNI: `reset` when a new list starts (after a reconnect window ids
- * may have been reused), `open\t<id>\t<app_id>\t<title>` for a new or retitled window, `close\t<id>`.
+ * The host's window list (LIST / WINDOW / PLACE in proto/wire.md), queued for Unity to [poll] once a frame. Events
+ * are tab-separated strings, simple to pass through JNI: `reset` when a new list starts (after a reconnect window
+ * ids may have been reused), `open\t<id>\t<app_id>\t<title>` for a new or retitled window, `close\t<id>`, and
+ * `place\t<id>\t<px>\t<py>\t<pz>\t<qx>\t<qy>\t<qz>\t<qw>` for where a new window's panel was left last time.
  */
 class Windows(private val host: String, private val port: Int) {
     private val events = java.util.concurrent.ConcurrentLinkedQueue<String>()
     @Volatile private var running = true
     @Volatile private var socket: Socket? = null
+    @Volatile private var out: OutputStream? = null
+
+    /** The user finished moving or resizing a panel: its pose in tracking space, for the host to keep. */
+    fun placed(window: Int, px: Float, py: Float, pz: Float, qx: Float, qy: Float, qz: Float, qw: Float) {
+        val o = out ?: return
+        val b = ByteBuffer.allocate(5 + 32).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(1 + 32).put(PLACED.toByte()).putInt(window)
+        for (v in floatArrayOf(px, py, pz, qx, qy, qz, qw)) b.putFloat(v)
+        try {
+            synchronized(o) { o.write(b.array()) }
+        } catch (_: Exception) {
+        }
+    }
 
     fun start() {
         thread(name = "zr-windows") {
@@ -376,19 +392,33 @@ class Windows(private val host: String, private val port: Int) {
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
             val hello = ByteBuffer.allocate(7).order(ByteOrder.LITTLE_ENDIAN)
             hello.putInt(3).put(LIST.toByte()).putShort(VERSION.toShort())
-            sock.getOutputStream().write(hello.array())
+            val o = sock.getOutputStream()
+            synchronized(o) { o.write(hello.array()) }
+            out = o
             events.add("reset")
-            while (running) {
-                val len = Integer.reverseBytes(input.readInt())
-                val payload = ByteArray(len)
-                input.readFully(payload)
-                if (payload[0].toInt() != WINDOW) continue
-                val b = ByteBuffer.wrap(payload, 1, len - 1).order(ByteOrder.LITTLE_ENDIAN)
-                val id = b.int
-                val open = b.get().toInt() != 0
-                val appId = string(b)
-                val title = string(b)
-                events.add(if (open) "open\t$id\t$appId\t$title" else "close\t$id")
+            try {
+                while (running) {
+                    val len = Integer.reverseBytes(input.readInt())
+                    val payload = ByteArray(len)
+                    input.readFully(payload)
+                    val b = ByteBuffer.wrap(payload, 1, len - 1).order(ByteOrder.LITTLE_ENDIAN)
+                    when (payload[0].toInt()) {
+                        WINDOW -> {
+                            val id = b.int
+                            val open = b.get().toInt() != 0
+                            val appId = string(b)
+                            val title = string(b)
+                            events.add(if (open) "open\t$id\t$appId\t$title" else "close\t$id")
+                        }
+                        PLACE -> {
+                            val id = b.int
+                            val pose = (0 until 7).joinToString("\t") { b.float.toString() }
+                            events.add("place\t$id\t$pose")
+                        }
+                    }
+                }
+            } finally {
+                out = null
             }
         }
     }

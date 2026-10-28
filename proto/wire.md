@@ -1,4 +1,4 @@
-# zr wire protocol v4
+# zr wire protocol v5
 
 The host listens on `127.0.0.1:7600`; over USB the headset reaches it through `adb reverse tcp:7600 tcp:7600`.
 The headset opens one connection for the window list and one per window it shows. Separate connections keep
@@ -17,7 +17,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | HELLO | host → headset | `u16 version` (4), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
+| 1 | HELLO | host → headset | `u16 version` (5), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
 | 3 | PING | headset → host | `u64 t0 hs_ns` |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
@@ -29,6 +29,8 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 10 | OPEN | headset → host | `u16 version`, `u32 window`: first message of a window's connection |
 | 11 | WINDOW | host → headset | `u32 window`, `u8 open` (1 new or changed, 0 closed), `str app_id`, `str title` |
 | 12 | RESIZE | headset → host | `u16 logical_width`, `u16 logical_height`: the window size the user dragged the panel to |
+| 13 | PLACE | host → headset | `u32 window`, `f32 x, y, z` position, `f32 x, y, z, w` rotation: where this window's panel was left last time, in the headset's tracking space |
+| 14 | PLACED | headset → host | same payload as PLACE: the panel's pose after the user moved or resized it |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes).
 ## Flow
@@ -38,6 +40,12 @@ one for every window that opens, closes or changes title, until the headset hang
 start at 1 and are never reused while the host runs; after a reconnect the headset rebuilds its panels from the
 fresh list. The host offers only the windows named on its command line (by identifier or app_id); nothing else
 reaches the headset until the policy file (P6) exists.
+
+Layout: when a pose was saved for a new window, PLACE follows its first WINDOW (not later ones, which only carry a
+new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or resizing a
+panel, and when a resize from a handle shifts it. The host keeps the pose per app, with the window's size then, in
+`~/.local/state/zr/layout.json`; the next window of that app is sized to it on zr-0 and placed there. Several windows
+of one app take the app's saved layouts in the order they're open.
 
 Per window:
 
@@ -86,7 +94,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 
