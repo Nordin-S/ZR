@@ -1,8 +1,11 @@
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
 /// One panel per window the host offers. The host's window list arrives through the native plugin
 /// (dev.zr.Windows); each window gets a clone of the template panel, which then streams it on its own connection.
+/// The host also keeps where panels were left (PLACE / PLACED): poses go both ways in tracking space, which stays
+/// put across runs while the world positions of the rig don't.
 public class ZrDesktop : MonoBehaviour
 {
     public string host = "127.0.0.1"; // reached over USB through `adb reverse`
@@ -42,15 +45,19 @@ public class ZrDesktop : MonoBehaviour
 
     void Apply(string e)
     {
-        string[] f = e.Split('\t', 4);
+        string[] f = e.Split('\t');
         switch (f[0])
         {
+            case "place":
+                Place(int.Parse(f[1]), f);
+                break;
             case "reset":
                 foreach (var id in new List<int>(panels.Keys))
                     Close(id);
                 break;
             case "open":
-                Open(int.Parse(f[1]), f[2], f[3]);
+                // A title may hold tabs; everything after the app_id is the title.
+                Open(int.Parse(f[1]), f[2], string.Join("\t", f, 3, f.Length - 3));
                 break;
             case "close":
                 Close(int.Parse(f[1]));
@@ -66,6 +73,7 @@ public class ZrDesktop : MonoBehaviour
             slots[id] = slot;
             panel = Instantiate(template, template.transform.parent);
             panel.windowId = id;
+            panel.Placed = Placed;
             // Swing the template's pose around a vertical axis through the user.
             var swing = Quaternion.Euler(0, Slots.Yaw(slot, spacingDegrees), 0);
             Vector3 pivot = rig != null ? rig.trackingSpace.position : Vector3.zero;
@@ -76,6 +84,30 @@ public class ZrDesktop : MonoBehaviour
             Debug.Log($"zr: window {id} opened in slot {slot}");
         }
         panel.name = $"{id} {app}: {title}";
+    }
+
+    /// Where this window's panel was left last time; the host sends it right after the window's WINDOW.
+    void Place(int id, string[] f)
+    {
+        if (!panels.TryGetValue(id, out var panel))
+            return;
+        float F(int i) => float.Parse(f[i], CultureInfo.InvariantCulture);
+        var position = new Vector3(F(2), F(3), F(4));
+        var rotation = new Quaternion(F(5), F(6), F(7), F(8));
+        Transform space = rig != null ? rig.trackingSpace : null;
+        if (space != null)
+            panel.transform.SetPositionAndRotation(space.TransformPoint(position), space.rotation * rotation);
+        else
+            panel.transform.SetPositionAndRotation(position, rotation);
+        Debug.Log($"zr: window {id} placed where it was left");
+    }
+
+    void Placed(ZrStream panel)
+    {
+        Transform space = rig != null ? rig.trackingSpace : null;
+        Vector3 p = space != null ? space.InverseTransformPoint(panel.transform.position) : panel.transform.position;
+        Quaternion q = space != null ? Quaternion.Inverse(space.rotation) * panel.transform.rotation : panel.transform.rotation;
+        windows?.Call("placed", panel.windowId, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
     }
 
     void Close(int id)

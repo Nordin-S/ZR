@@ -2,6 +2,7 @@ mod capture;
 mod gpu;
 mod hyprland;
 mod input;
+mod layout;
 mod nvenc;
 mod probe;
 mod stats;

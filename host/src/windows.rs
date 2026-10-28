@@ -58,6 +58,13 @@ impl Registry {
             .map(|w| w.identifier.clone())
     }
 
+    pub fn app_id(&self, id: u32) -> Option<String> {
+        self.windows
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| w.app_id.clone())
+    }
+
     /// Bring the list in line with the compositor's toplevels, given as (identifier, app_id, title).
     pub fn sync<'a>(&mut self, toplevels: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) {
         let mut changes = Vec::new();

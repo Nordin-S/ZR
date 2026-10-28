@@ -70,8 +70,9 @@ impl Headless {
         })
     }
 
-    /// Move a window to zr-0, floating, remembering where it was. Already adopted windows are left alone.
-    pub fn adopt(&self, identifier: &str) -> anyhow::Result<()> {
+    /// Move a window to zr-0, floating, remembering where it was, at `size` if given (the one its panel had
+    /// last time). Already adopted windows are left alone.
+    pub fn adopt(&self, identifier: &str, size: Option<(f64, f64)>) -> anyhow::Result<()> {
         if self.moved.lock().unwrap().contains_key(identifier) {
             return Ok(());
         }
@@ -84,7 +85,7 @@ impl Headless {
         hyprland::dispatch(&format!(
             "hl.dsp.window.move({{ monitor = \"{OUTPUT}\", follow = false, {w} }})"
         ))?;
-        let at = place(identifier, None)?;
+        let at = place(identifier, size)?;
         println!(
             "moved [{identifier}] to {OUTPUT} at {:.0},{:.0} {:.0}x{:.0} (from workspace {})",
             at.x, at.y, at.w, at.h, origin.workspace

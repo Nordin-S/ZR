@@ -115,6 +115,9 @@ Goal: a usable desktop.
       (ARCHITECTURE.md). Renegotiation time per resize step not yet measured; whether a higher scale reads
       better on the headset not yet compared)
 - [ ] Layout persistence (per workspace / per app rules)
+      (Per app: wire v5 PLACE/PLACED, `~/.local/state/zr/layout.json` with pose and window size per slot; the
+      Nth open window of an app gets its Nth saved layout. Host tests pass; not yet run on the Quest. Per
+      workspace not yet)
 - [ ] Captured mode (input mode v2) for games/drawing apps
 - [ ] Send a window back to a physical monitor and pull it in again
 

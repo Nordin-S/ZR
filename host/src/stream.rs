@@ -1,7 +1,7 @@
 //! `zr-host stream <window>... [--port N]`: serve windows to the headset over TCP (wire protocol,
 //! `proto/wire.md`). One connection lists the windows; each window streams on a connection of its own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -14,6 +14,7 @@ use anyhow::{Context, bail};
 use crate::capture::{Capture, Captured};
 use crate::hyprland::{self, Rect};
 use crate::input::{self, Pointer, Run, Runs, SharedRuns};
+use crate::layout::{self, Layout, Pose};
 use crate::stats::Samples;
 use crate::windows::{self, Change};
 use crate::wire::{self, Fields, Message};
@@ -59,6 +60,7 @@ pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
     let exits = catch_exit_signals()?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let windows = windows::watch(targets)?;
+    let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),
         Err(e) => {
@@ -70,11 +72,11 @@ pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
         }
     };
     if let Some(h) = &headless {
-        spawn_adopter(windows.clone(), h.clone());
+        spawn_adopter(windows.clone(), h.clone(), layout.clone());
     }
     spawn_exit(exits, headless.clone());
     println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
-    let result = accept(listener, windows, headless.clone());
+    let result = accept(listener, windows, headless.clone(), layout);
     if let Some(h) = headless {
         h.release();
     }
@@ -85,11 +87,13 @@ fn accept(
     listener: TcpListener,
     windows: windows::Shared,
     headless: Option<Arc<Headless>>,
+    layout: layout::Shared,
 ) -> anyhow::Result<()> {
     loop {
         let (sock, peer) = listener.accept()?;
         let windows = windows.clone();
         let headless = headless.clone();
+        let layout = layout.clone();
         // A failed session (headset gone, window closed) never stops the server or the other windows.
         std::thread::spawn(move || {
             let what = match open(&windows, sock) {
@@ -98,7 +102,7 @@ fn accept(
             };
             let name = what.to_string();
             println!("{name}: started");
-            match what.serve(&windows, headless) {
+            match what.serve(&windows, headless, &layout) {
                 Ok(()) => println!("{name}: ended"),
                 Err(e) => println!("{name}: ended: {e:#}"),
             }
@@ -106,13 +110,18 @@ fn accept(
     }
 }
 
-/// Move each offered window to zr-0 as it appears.
-fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>) {
+/// Move each offered window to zr-0 as it appears, at the size its panel had last time.
+fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>, layout: layout::Shared) {
     let (current, changes) = windows.lock().unwrap().subscribe();
     std::thread::spawn(move || {
         let mut identifiers = HashMap::new();
         let adopt = |identifiers: &mut HashMap<u32, String>, w: windows::Window| {
-            if let Err(e) = headless.adopt(&w.identifier) {
+            let size = layout
+                .lock()
+                .unwrap()
+                .saved(w.id, &w.app_id)
+                .and_then(|s| s.size);
+            if let Err(e) = headless.adopt(&w.identifier, size) {
                 println!("couldn't move [{}] to {}: {e:#}", w.identifier, zr0::OUTPUT);
             }
             identifiers.insert(w.id, w.identifier);
@@ -124,6 +133,7 @@ fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>) {
             match change {
                 Change::Open(w) => adopt(&mut identifiers, w),
                 Change::Closed(id) => {
+                    layout.lock().unwrap().release(id);
                     if let Some(identifier) = identifiers.remove(&id) {
                         headless.forget(&identifier);
                     }
@@ -204,9 +214,10 @@ impl Session {
         self,
         windows: &windows::Shared,
         headless: Option<Arc<Headless>>,
+        layout: &layout::Shared,
     ) -> anyhow::Result<()> {
         match self {
-            Session::List(sock) => list(windows, sock),
+            Session::List(sock) => list(windows, layout, sock),
             Session::Window(_, identifier, sock) => serve(&identifier, sock, headless),
         }
     }
@@ -238,27 +249,106 @@ fn open(windows: &windows::Shared, mut sock: TcpStream) -> anyhow::Result<Sessio
     }
 }
 
-/// Send the window list, then every change, until the headset hangs up.
-fn list(windows: &windows::Shared, mut sock: TcpStream) -> anyhow::Result<()> {
+/// Send the window list, then every change, until the headset hangs up. A new window's WINDOW is followed by
+/// PLACE when a pose was saved for it; the headset answers each finished move or resize with PLACED.
+fn list(
+    windows: &windows::Shared,
+    layout: &layout::Shared,
+    mut sock: TcpStream,
+) -> anyhow::Result<()> {
     let (current, changes) = windows.lock().unwrap().subscribe();
+    // Only a new window is placed: WINDOW also announces a title change, which mustn't pull its panel back.
+    let mut placed = HashSet::new();
+    let mut send = |sock: &mut TcpStream, change: Change| -> anyhow::Result<()> {
+        window_message(&change).send(sock)?;
+        match change {
+            Change::Open(w) if placed.insert(w.id) => {
+                if let Some(saved) = layout.lock().unwrap().saved(w.id, &w.app_id) {
+                    place_message(w.id, saved.pose).send(sock)?;
+                }
+            }
+            Change::Open(_) => {}
+            Change::Closed(id) => {
+                placed.remove(&id);
+                layout.lock().unwrap().release(id);
+            }
+        }
+        Ok(())
+    };
     for w in current {
-        window_message(&Change::Open(w)).send(&mut sock)?;
+        send(&mut sock, Change::Open(w))?;
     }
-    // The headset sends nothing more here, so a read returning means it has gone.
     let gone = Arc::new(AtomicBool::new(false));
     let mut reader = sock.try_clone()?;
-    let flag = gone.clone();
+    let (flag, windows, layout) = (gone.clone(), windows.clone(), layout.clone());
     std::thread::spawn(move || {
-        let _ = std::io::Read::read(&mut reader, &mut [0u8; 64]);
+        // Ends with the connection: a read error is the headset going away.
+        while let Ok((kind, payload)) = wire::read(&mut reader) {
+            let result = match kind {
+                wire::PLACED => save_placed(&windows, &layout, &payload),
+                other => Err(anyhow::anyhow!(
+                    "unexpected message type {other} on the window list"
+                )),
+            };
+            if let Err(e) = result {
+                println!("window list: {e:#}");
+            }
+        }
         flag.store(true, Ordering::Relaxed);
     });
     while !gone.load(Ordering::Relaxed) {
         match changes.recv_timeout(Duration::from_secs(1)) {
-            Ok(change) => window_message(&change).send(&mut sock)?,
+            Ok(change) => send(&mut sock, change)?,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => bail!("window registry gone"),
         }
     }
+    Ok(())
+}
+
+fn place_message(id: u32, pose: Pose) -> Message {
+    let mut m = Message::new(wire::PLACE).u32(id);
+    for v in pose.position.into_iter().chain(pose.rotation) {
+        m = m.f32(v);
+    }
+    m
+}
+
+/// PLACED: keep the panel's pose, with the window's size now, for the next time this app's window opens.
+fn save_placed(
+    windows: &windows::Shared,
+    layout: &layout::Shared,
+    payload: &[u8],
+) -> anyhow::Result<()> {
+    let mut f = Fields::new(payload);
+    let id = f.u32()?;
+    let mut v = [0f32; 7];
+    for x in &mut v {
+        *x = f.f32()?;
+    }
+    let pose = Pose {
+        position: [v[0], v[1], v[2]],
+        rotation: [v[3], v[4], v[5], v[6]],
+    };
+    let (app_id, identifier) = {
+        let w = windows.lock().unwrap();
+        (w.app_id(id), w.identifier(id))
+    };
+    let (Some(app_id), Some(identifier)) = (app_id, identifier) else {
+        bail!("PLACED for window {id}, which has closed");
+    };
+    let size = hyprland::placement(&identifier)
+        .ok()
+        .map(|p| (p.window.w, p.window.h));
+    layout.lock().unwrap().save(id, &app_id, pose, size)?;
+    println!(
+        "[{identifier}] {app_id} layout saved: at {:.2},{:.2},{:.2}{}",
+        v[0],
+        v[1],
+        v[2],
+        size.map(|(w, h)| format!(", {w:.0}x{h:.0}"))
+            .unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -653,7 +743,11 @@ mod tests {
         let shared = registry.clone();
         std::thread::spawn(move || {
             let (sock, _) = listener.accept().unwrap();
-            let _ = open(&shared, sock).unwrap().serve(&shared, None);
+            let _ = open(&shared, sock).unwrap().serve(
+                &shared,
+                None,
+                &Arc::new(Mutex::new(Layout::empty(None))),
+            );
         });
 
         let mut headset = TcpStream::connect(addr).unwrap();
@@ -684,6 +778,84 @@ mod tests {
         expect(2, 1, "zr-test", "ö");
         registry.lock().unwrap().sync([("2a", "zr-test", "ö")]);
         expect(1, 0, "", "");
+    }
+
+    fn read_message(sock: &mut TcpStream) -> Vec<u8> {
+        let mut len = [0u8; 4];
+        sock.read_exact(&mut len).unwrap();
+        let mut msg = vec![0u8; u32::from_le_bytes(len) as usize];
+        sock.read_exact(&mut msg).unwrap();
+        msg
+    }
+
+    #[test]
+    fn saved_poses_go_out_with_new_windows_and_placed_ones_are_kept() {
+        let registry = Arc::new(Mutex::new(windows::Registry::new(vec!["kitty".into()])));
+        registry.lock().unwrap().sync([("1f", "kitty", "a")]);
+        let layout: layout::Shared = Arc::new(Mutex::new(Layout::empty(None)));
+        let pose = |x: f32| Pose {
+            position: [x, 1.5, -2.0],
+            rotation: [0.0, 0.6, 0.0, 0.8],
+        };
+        // Saved by an earlier kitty window, closed since.
+        layout
+            .lock()
+            .unwrap()
+            .save(99, "kitty", pose(-1.0), None)
+            .unwrap();
+        layout.lock().unwrap().release(99);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (shared, kept) = (registry.clone(), layout.clone());
+        std::thread::spawn(move || {
+            let (sock, _) = listener.accept().unwrap();
+            let _ = open(&shared, sock).unwrap().serve(&shared, None, &kept);
+        });
+
+        let mut headset = TcpStream::connect(addr).unwrap();
+        Message::new(wire::LIST)
+            .u16(wire::VERSION)
+            .send(&mut headset)
+            .unwrap();
+        assert_eq!(read_message(&mut headset)[0], wire::WINDOW);
+        let mut want = Vec::new();
+        place_message(1, pose(-1.0)).send(&mut want).unwrap();
+        assert_eq!(
+            read_message(&mut headset),
+            want[4..],
+            "the saved pose follows the window"
+        );
+        // A new title is announced, but the panel stays where the user has it now.
+        registry.lock().unwrap().sync([("1f", "kitty", "b")]);
+        assert_eq!(read_message(&mut headset)[0], wire::WINDOW);
+        // A second kitty window has nothing saved, so no PLACE follows its WINDOW; the next message would be
+        // the one after it.
+        registry
+            .lock()
+            .unwrap()
+            .sync([("1f", "kitty", "b"), ("2a", "kitty", "c")]);
+        assert_eq!(read_message(&mut headset)[0], wire::WINDOW);
+        registry.lock().unwrap().sync([("1f", "kitty", "b")]);
+        assert_eq!(read_message(&mut headset)[..5], [wire::WINDOW, 2, 0, 0, 0]);
+
+        // The user moves the first panel: the new pose is kept for that window's slot.
+        let mut placed = Message::new(wire::PLACED).u32(1);
+        for v in [2.0, 1.5, -2.0, 0.0, 0.6, 0.0, 0.8] {
+            placed = placed.f32(v);
+        }
+        placed.send(&mut headset).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let saved = layout.lock().unwrap().saved(1, "kitty").map(|s| s.pose);
+            if saved == Some(pose(2.0)) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "PLACED wasn't kept: {saved:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use anyhow::bail;
 
 /// Sent in HELLO, LIST and OPEN; each side refuses versions it doesn't know.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 
 pub const HELLO: u8 = 1;
 pub const VIDEO: u8 = 2;
@@ -19,6 +19,8 @@ pub const LIST: u8 = 9;
 pub const OPEN: u8 = 10;
 pub const WINDOW: u8 = 11;
 pub const RESIZE: u8 = 12;
+pub const PLACE: u8 = 13;
+pub const PLACED: u8 = 14;
 
 /// Largest message we accept from the headset; everything it sends is a few bytes.
 const MAX_INCOMING: usize = 64;
@@ -55,6 +57,11 @@ impl Message {
     }
 
     pub fn u32(mut self, v: u32) -> Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+
+    pub fn f32(mut self, v: f32) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }

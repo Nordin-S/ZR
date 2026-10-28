@@ -10,6 +10,8 @@ public class ZrStream : MonoBehaviour
     public string host = "127.0.0.1"; // reached over USB through `adb reverse`
     public int port = 7600;
     [HideInInspector] public int windowId; // set by ZrDesktop when it clones this panel for a window
+    // Called when the user has finished moving or resizing the panel, so its pose can be kept for next time.
+    public Action<ZrStream> Placed;
     // Panel size per logical window pixel, so text keeps one physical size whatever the window's size or monitor
     // scale. A 1920-wide window comes out 1.2 m wide.
     public float metersPerPixel = 0.000625f;
@@ -91,8 +93,11 @@ public class ZrStream : MonoBehaviour
             transform.localScale = new Vector3(widthMeters, heightMeters, 1);
             frame.SetSize(widthMeters, heightMeters);
             if (anchored)
+            {
                 transform.position = anchor + transform.right * (anchorSide.x * widthMeters / 2)
                     + transform.up * (anchorSide.y * heightMeters / 2);
+                Placed?.Invoke(this);
+            }
             overlay.enabled = true;
             shownSize = size;
             Debug.Log($"zr: panel {w}x{h} px, logical {logicalW}x{logicalH}, {widthMeters:F2} m wide");
@@ -204,6 +209,7 @@ public class ZrStream : MonoBehaviour
         {
             if (resize.Flush() is (int fw, int fh))
                 SendResize(fw, fh);
+            Placed?.Invoke(this);
             Debug.Log($"zr: window {windowId} released, now {modes.Current}");
         }
 
