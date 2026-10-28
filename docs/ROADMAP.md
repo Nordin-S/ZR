@@ -99,10 +99,15 @@ Goal: a usable desktop.
       decoder can't start now shrinks its window by 10% per side until it fits; the plugin logs the decoder's
       claimed capabilities and the load each decoder starts into. The decoder claims 3840x2160 at 240 fps, and a
       2875x1875 plus a 1600x900 panel decode side by side under every setting tried (default, 60 fps declared,
-      non-realtime; p95 decode 15-19 ms, no setting clearly better), so steady load isn't the limit. Every
-      failure followed fast handle resizes, which create a decoder per size step (max 16 instances): suspected
-      churn. Resizes now go out once per gesture, previewed on the frame meanwhile, so a drag costs one decoder;
-      not yet run on the Quest)
+      non-realtime; p95 decode 15-19 ms, no setting clearly better), so steady load isn't the limit. Resizes now
+      go out once per gesture, previewed on the frame meanwhile, so a drag costs one decoder.
+      Cause found 2026-10-28 (it wasn't churn): the headset used frame ids as decoder timestamps, 1 µs apart, and
+      the driver's admission control counts each decoder's macroblocks times the frame rate it estimates from
+      them, so with one large panel no second decoder started at any size (OMX `HW_OVERLOAD`; that's also why a
+      declared 60 fps didn't help). Timestamps are now spaced at the 90 fps encode rate. Scripted resize sequence
+      (3 rounds: one 3750x2050 panel, then two grown to 1600x900): 31 refusals in 99 decoder starts before, 0 in
+      40 after; by hand, three near-4K panels plus a 2508x1733 one decoded together. Decode latency, three
+      1250x750 panels, rounds alternated: presented→decoded p50 8.5/8.6 → 9.7/9.6 ms, p95 11.7/12.3 → 12.4/13.8 ms)
 - [x] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
       (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
       chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner

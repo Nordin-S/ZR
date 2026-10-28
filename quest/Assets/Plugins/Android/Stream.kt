@@ -30,6 +30,13 @@ private const val RESIZE = 12
 private const val PLACE = 13
 private const val PLACED = 14
 private const val VERSION = 5
+/**
+ * Presentation time per frame id, in µs: the host's encode rate (90 fps). The decoder carries the frame id through as
+ * the timestamp, and the Quest's driver admits a new decoder only if every decoder's macroblocks times its frame rate,
+ * estimated from these timestamps, fit the hardware. Frame ids 1 µs apart read as ~1M fps, so a large panel left no
+ * room for a second decoder at any size.
+ */
+private const val FRAME_US = 11_111L
 
 /**
  * Wire client (proto/wire.md): receives one window's HEVC stream and decodes it straight into a Surface.
@@ -229,7 +236,7 @@ class Stream(private val host: String, private val port: Int, private val window
                             buf.put(tmp)
                         }
                         received[frameId and 255] = System.nanoTime()
-                        dec.queueInputBuffer(index, 0, auSize, frameId.toLong(), 0)
+                        dec.queueInputBuffer(index, 0, auSize, (frameId.toLong() and 0xffffffffL) * FRAME_US, 0)
                     }
                     PONG -> {
                         val t0 = readU64(input)
@@ -319,7 +326,7 @@ class Stream(private val host: String, private val port: Int, private val window
                 shown[0]++
                 val decoded = System.nanoTime()
                 framesDecoded++
-                val frameId = info.presentationTimeUs.toInt()
+                val frameId = (info.presentationTimeUs / FRAME_US).toInt()
                 shownFrame = frameId.toLong() and 0xffffffffL
                 val offset = clock.offset ?: continue
                 send(out, REPORT, 20) {
