@@ -141,6 +141,120 @@ stream() {
     "$root/host/target/release/zr-host" stream "$@" --port "$port"
 }
 
+# P4 exit test: N windows streamed at once. Opens test windows with classes of their own (half full-motion
+# video, the encoder's worst case; half busy terminals), streams them with any extra windows named, and records
+# what the exit criterion needs: the headset's frame rate (VrApi), each window's fps and latency (zr-host), NVENC
+# load and zr-host's CPU. Stops after the given seconds or on Ctrl+C, then prints a summary.
+multi() {
+    local n="${1:-6}" secs="${2:-120}"
+    shift $(($# > 2 ? 2 : $#))
+    local extra=("$@")
+    local out
+    out="$root/logs/multi-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$out"
+    [[ -x "$root/host/target/release/zr-host" ]] || { echo "no zr-host yet: ./dev.sh host" >&2; return 1; }
+
+    MULTI_PIDS=() MULTI_BG=() MULTI_HOST=""
+    local classes=() class i
+    for i in $(seq 1 "$n"); do
+        class="zr-test-$i"
+        if ((i % 2 == 1)) && command -v ffplay >/dev/null; then
+            # SDL takes the Wayland app_id from these (SDL2, SDL3).
+            SDL_VIDEODRIVER=wayland SDL_VIDEO_WAYLAND_WMCLASS="$class" SDL_APP_ID="$class" \
+                ffplay -loglevel error -f lavfi -i "testsrc2=size=1280x720:rate=60" -window_title "$class" \
+                >/dev/null 2>&1 &
+        else
+            kitty --class "$class" sh -c \
+                'while :; do clear; date +%T.%N; ls -l /usr/bin | shuf -n 40; sleep 0.03; done' >/dev/null 2>&1 &
+        fi
+        MULTI_PIDS+=($!)
+        classes+=("$class")
+    done
+    trap multi_stop INT TERM
+
+    local deadline=$((SECONDS + 15)) found=0
+    while ((SECONDS < deadline)); do
+        found="$(hyprctl clients -j | jq '[.[] | select(.class | startswith("zr-test-"))] | length')"
+        ((found >= n)) && break
+        sleep 0.5
+    done
+    if ((found < n)); then
+        echo "only $found of $n test windows appeared; missing:" >&2
+        for class in "${classes[@]}"; do
+            hyprctl clients -j | jq -e --arg c "$class" 'any(.[]; .class == $c)' >/dev/null || echo "  $class" >&2
+        done
+    fi
+
+    # From now on only: -T 1 starts at the newest line instead of the whole buffer.
+    adb logcat -T 1 -s VrApi:I >"$out/vrapi.log" 2>&1 &
+    MULTI_BG+=($!)
+    nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.encoder,encoder.stats.sessionCount,encoder.stats.averageFps,encoder.stats.averageLatency \
+        --format=csv,noheader,nounits -l 1 >"$out/gpu.csv" 2>&1 &
+    MULTI_BG+=($!)
+    reverse || echo "no headset over USB; plug it in and run ./dev.sh reverse" >&2
+    "$root/host/target/release/zr-host" stream "${classes[@]}" "${extra[@]}" --port "$port" >"$out/host.log" 2>&1 &
+    MULTI_HOST=$!
+    # zr-host's CPU use every 5 s, in % of one core, from its utime + stime ticks.
+    (
+        tick="$(getconf CLK_TCK)" prev=""
+        while t="$(awk '{print $14 + $15}' "/proc/$MULTI_HOST/stat" 2>/dev/null)"; do
+            [[ -n "$prev" ]] && echo $(((t - prev) * 100 / (5 * tick)))
+            prev="$t"
+            sleep 5
+        done
+    ) >"$out/cpu.log" &
+    MULTI_BG+=($!)
+    tail -f "$out/host.log" &
+    MULTI_BG+=($!)
+
+    echo "streaming ${classes[*]} ${extra[*]} for ${secs}s (Ctrl+C stops early); open the zr app on the Quest"
+    sleep "$secs" & wait $! || true
+    multi_stop
+    multi_summary "$out" "$n" "$secs" "${extra[@]}"
+}
+
+multi_stop() {
+    trap - INT TERM
+    # zr-host first, so it puts the windows back before they close.
+    if [[ -n "$MULTI_HOST" ]] && kill -0 "$MULTI_HOST" 2>/dev/null; then
+        kill -INT "$MULTI_HOST"
+        for _ in $(seq 1 40); do kill -0 "$MULTI_HOST" 2>/dev/null || break; sleep 0.25; done
+    fi
+    MULTI_HOST=""
+    # Only what this test started: never kill by program name, the user's own windows share it.
+    local pid
+    for pid in "${MULTI_PIDS[@]}" "${MULTI_BG[@]}"; do kill "$pid" 2>/dev/null || true; done
+    MULTI_PIDS=() MULTI_BG=()
+}
+
+multi_summary() {
+    local out="$1" n="$2" secs="$3"
+    shift 3
+    echo
+    echo "== $n test windows${*:+ + $*}, ${secs}s; logs in $out"
+    echo "P4 exit: 6+ windows open at a stable headset frame rate"
+    # VrApi prints a line a second: FPS=shown/target, and Stale counts frames the compositor had to reuse.
+    grep -o 'FPS=[0-9]*/[0-9]*' "$out/vrapi.log" | awk -F'[=/]' '
+        { n++; s += $2; if (min == "" || $2 + 0 < min) min = $2 + 0; target = $3 }
+        END { if (n) printf "headset: fps avg %.1f, min %d, target %d (%d s)\n", s / n, min, target, n
+              else print "headset: no VrApi lines (app running? adb connected?)" }'
+    grep -o 'Stale=[0-9]*' "$out/vrapi.log" | awk -F= '{ s += $2 } END { printf "headset: %d stale frames\n", s }'
+    grep -o 'App=[0-9.]*ms' "$out/vrapi.log" | tr -d 'Appms=' | sort -n | awk '
+        { v[NR] = $1 } END { if (NR) printf "headset: app GPU time p50 %.2f ms, p95 %.2f ms\n", v[int(NR * 0.5) + 1], v[int(NR * 0.95) + 1] }'
+    echo "windows (zr-host, 5 s reports):"
+    awk '
+        /^window [0-9]+: \[[^]]*\] / { name[$3] = $4; next }
+        /^\[[^]]*\] [0-9.]+ fps/ { id = $1; fps[id] += $2; reports[id]++; if (!(id in low) || $2 + 0 < low[id]) low[id] = $2 + 0; next }
+        /presented -> decoded/ && match($0, /p95 [0-9.]+ms/) { v = substr($0, RSTART + 4, RLENGTH - 6) + 0; if (v > p95[id]) p95[id] = v }
+        END { for (id in reports) printf "  %s %s fps avg %.1f, min %.1f; presented->decoded p95 worst %.1f ms (%d reports)\n",
+                id, name[id], fps[id] / reports[id], low[id], p95[id], reports[id] }' "$out/host.log" | sort -k2
+    grep -E "refused|ended|couldn't|dropped|error" "$out/host.log" | sort | uniq -c | sort -rn | head -8 | sed 's/^/  host: /'
+    awk -F', *' 'NF >= 6 && $3 ~ /^[0-9]+$/ { n++; enc += $3; if ($3 > encmax) encmax = $3; if ($4 > sess) sess = $4; gpu += $2 }
+        END { if (n) printf "GPU: util avg %.0f%%, NVENC avg %.0f%% max %d%%, sessions max %d\n", gpu / n, enc / n, encmax, sess
+              else print "GPU: no nvidia-smi samples" }' "$out/gpu.csv"
+    awk '{ n++; s += $1; if ($1 > m) m = $1 } END { if (n) printf "zr-host CPU: avg %.0f%%, max %d%% of one core\n", s / n, m }' "$out/cpu.log"
+}
+
 case "${1:-help}" in
     host) host ;;
     apk) apk ;;
@@ -152,6 +266,7 @@ case "${1:-help}" in
     all) host && apk && install && launch ;;
     probe) "$root/host/target/release/zr-host" probe ;;
     stream) shift && stream "$@" ;;
+    multi) shift && multi "$@" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
     logs) adb logcat -s zr Unity ;;
     *)
@@ -168,6 +283,9 @@ usage: ./dev.sh <command>
   all             host + apk + install + launch
   probe           list windows (zr-host probe)
   stream <win>... adb reverse, then zr-host stream <identifier|app_id>... (each becomes a panel)
+  multi [n] [secs] [win...]
+                  P4 exit test: open n test windows (default 6), stream them (and any win named) for secs
+                  (default 120), then summarise headset fps, per-window fps/latency, NVENC and CPU (logs/)
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)

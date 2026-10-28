@@ -293,7 +293,7 @@ fn stream(
     let mut capture = Capture::open(target)?;
     let runs = SharedRuns::default();
     spawn_input(capture.identifier.clone(), runs.clone(), input, headless);
-    let mut stats = Stats::new();
+    let mut stats = Stats::new(format!("[{}]", capture.identifier));
     let mut frame_id = 0u32;
     // One pass per window size: a resize keeps the connection and renegotiates with a new HELLO.
     loop {
@@ -545,14 +545,17 @@ fn aim(
 
 /// Latencies measured from the compositor's presentation time, printed every few seconds.
 struct Stats {
+    /// Which window, at the start of each report: with several streaming, their reports interleave.
+    label: String,
     /// Presentation time of each sent frame the headset has not reported yet.
     presented: HashMap<u32, u64>,
     period: Period,
 }
 
 impl Stats {
-    fn new() -> Self {
+    fn new(label: String) -> Self {
         Self {
+            label,
             presented: HashMap::new(),
             period: Period::new(),
         }
@@ -566,7 +569,7 @@ impl Stats {
         p.sent.push(now - presented_ns);
         self.presented.insert(frame_id, presented_ns);
         if now - p.start >= REPORT_EVERY_NS {
-            p.print(now);
+            p.print(&self.label, now);
             self.period = Period::new();
         }
     }
@@ -600,10 +603,10 @@ impl Period {
         }
     }
 
-    fn print(&self, now: u64) {
+    fn print(&self, label: &str, now: u64) {
         let secs = (now - self.start) as f64 / 1e9;
         println!(
-            "{:.1} fps | frame KiB {}\n  presented -> sent      {}\n  presented -> received  {}\n  presented -> decoded   {}",
+            "{label} {:.1} fps | frame KiB {}\n  presented -> sent      {}\n  presented -> received  {}\n  presented -> decoded   {}",
             self.frames as f64 / secs,
             self.kib.summary_raw(),
             self.sent.summary_ms(),
