@@ -295,7 +295,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ZrStream
   host: 127.0.0.1
   port: 7600
+  windowId: 0
   metersPerPixel: 0.000625
+  notchesPerSecond: 12
+  resizePixelsPerSecond: 600
+  depthMetersPerSecond: 1.5
+  minDepth: 0.25
+  maxDepth: 8
 --- !u!114 &405657154
 MonoBehaviour:
   m_ObjectHideFlags: 0
