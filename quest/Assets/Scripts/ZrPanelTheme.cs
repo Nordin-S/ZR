@@ -42,6 +42,17 @@ public class ZrPanelTheme : ScriptableObject
     // Share of the top and bottom edges left open in their middle; 0 closes them.
     [Range(0, 0.9f)] public float edgeBreak = 0.3f;
 
+    [Header("Edit-mode handles")]
+    // Diamond size, and how far outside the border line they float.
+    public float handleSize = 0.022f;
+    public float handleOffset = 0.015f;
+    public float handleIntensity = 1.2f;
+    // Under the ray a handle grows and its core burns white.
+    public float handleHoverIntensity = 3.5f;
+    public float handleHoverScale = 1.4f;
+    // How close the ray must pass, at 1 m; it widens with distance so far panels stay easy to hit.
+    public float handleHoverRadius = 0.035f;
+
     [Header("Glass behind the frame")]
     public Color glassTint = new Color(0.02f, 0.04f, 0.06f);
     [Range(0, 1)] public float backgroundOpacity = 0.55f;

@@ -103,6 +103,7 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 |---|---|---|---|
 | **Scene** | Move/scale/arrange panels (P3: grip on a panel grabs it; P4: while grabbed the panel stays upright facing the user, the right stick resizes its window and the left stick pushes and pulls it), shell UI | Scene shortcuts | Default; "release" gesture/button/keybind from any mode (P3: B) |
 | **Pointer** | Hover = cursor motion on the hit window; click focuses + clicks | To Hyprland-focused window | Ray enters a panel (not again after a release until the ray has left it) |
+| **Edit** | Handles out on the panel's frame: trigger drags a corner/edge handle (resizes the window, opposite side fixed) or the window (moves the panel) | To Hyprland-focused window | Tap grip on a panel; tap again, B, or trigger away from the panel to leave (P4). Holding grip still carries the panel |
 | **Captured** | All controller input to the window (games, drawing, fullscreen apps) | To the window | Explicit action (e.g. double-click title / button); leave with release chord |
 
 - Release chord is handled on the headset (and mirrored by a Hyprland keybind → `zr-ctl release`), so it

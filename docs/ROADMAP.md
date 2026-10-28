@@ -92,11 +92,12 @@ Goal: a usable desktop.
 - [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
       (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
       chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner
-      flares, Edit (grabbed) marching dashes. Values in `Resources/ZrPanelTheme`. Not yet run on the Quest.
-      Next: Edit mode as a state of its own, entered without holding grip, with diamond handles on corners and
-      edges that light up under the ray; dragging a corner or edge resizes with the opposite side fixed,
-      dragging the body moves. Physical panel scale stays out: resizing the window plus depth covers it with
-      text at one physical size)
+      flares, Edit (grabbed) marching dashes. Values in `Resources/ZrPanelTheme`. Checked on the Quest; the frame
+      then got a wider gap, deeper chamfers and open top/bottom edges.
+      Slice 2: Edit mode of its own (tap grip): diamond handles on corners and edge middles grow and burn white
+      under the ray; trigger-dragging one resizes the window with the opposite side fixed, dragging the window
+      moves the panel. Not yet run on the Quest. Physical panel scale stays out: resizing the window plus depth
+      covers it with text at one physical size. Rotation beyond facing the user: not yet)
 - [x] Streamed windows live on `zr-0`, so hidden ones keep updating
       (`zr-host stream` creates zr-0, moves offered windows there floating, restores them on exit. Needs
       hyprmoncfg's "disable displays outside the profile" off and a profile that gives zr-0 its mode. Checked on

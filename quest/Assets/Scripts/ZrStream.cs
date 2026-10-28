@@ -34,6 +34,14 @@ public class ZrStream : MonoBehaviour
     readonly InputModes modes = new InputModes();
     // The panel's centre relative to the controller while grabbed; its rotation isn't kept, see Carry.
     Vector3 grabPosition;
+    // A handle drag: where the ray first hit the panel's plane, and the window's logical size then.
+    Vector3 dragFrom;
+    Vector2 dragSize;
+    // The sides a handle drag doesn't move stay put: each new size from the host is placed from this point (the
+    // panel's side or corner opposite the handle) toward the handle's side, until the panel is moved again.
+    bool anchored;
+    Vector3 anchor;
+    Vector2 anchorSide;
     ZrPanelFrame frame;
     Vector2 scrollCarry; // hi-res wheel units not sent yet
     readonly PanelResize resize = new PanelResize();
@@ -79,8 +87,12 @@ public class ZrStream : MonoBehaviour
             overlay.externalSurfaceHeight = h;
             // Height from the buffer's aspect, so pixels stay square even where logical size was rounded.
             float widthMeters = logicalW * metersPerPixel;
-            transform.localScale = new Vector3(widthMeters, widthMeters * h / w, 1);
-            frame.SetSize(widthMeters, widthMeters * h / w);
+            float heightMeters = widthMeters * h / w;
+            transform.localScale = new Vector3(widthMeters, heightMeters, 1);
+            frame.SetSize(widthMeters, heightMeters);
+            if (anchored)
+                transform.position = anchor + transform.right * (anchorSide.x * widthMeters / 2)
+                    + transform.up * (anchorSide.y * heightMeters / 2);
             overlay.enabled = true;
             shownSize = size;
             Debug.Log($"zr: panel {w}x{h} px, logical {logicalW}x{logicalH}, {widthMeters:F2} m wide");
@@ -137,9 +149,11 @@ public class ZrStream : MonoBehaviour
         int raw = (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, hand) ? InputModes.Left : 0)
                 | (OVRInput.Get(OVRInput.Button.One, hand) ? InputModes.Right : 0)
                 | (OVRInput.Get(OVRInput.Button.PrimaryThumbstick, hand) ? InputModes.Middle : 0);
-        var step = modes.Update(onPanel, raw,
+        int handle = modes.Current == InputModes.Mode.Edit && !modes.Dragging ? frame.HandleAt(ray) : -1;
+        var step = modes.Update(onPanel, handle, raw,
             grip: OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, hand),
-            release: OVRInput.Get(OVRInput.Button.Two, hand));
+            release: OVRInput.Get(OVRInput.Button.Two, hand),
+            time: Time.time);
 
         if (step.Buttons >= 0 && (uv != sentUV || step.Buttons != sentButtons))
         {
@@ -152,15 +166,19 @@ public class ZrStream : MonoBehaviour
         {
             Quaternion inverse = Quaternion.Inverse(aim.rotation);
             grabPosition = inverse * (transform.position - aim.position);
-            resize.Begin((int)((shownSize >> 16) & 0xffff), (int)(shownSize & 0xffff));
+            anchored = false;
+            resize.Begin(LogicalW, LogicalH);
             Debug.Log($"zr: window {windowId} grabbed; right stick resizes, left stick pushes and pulls");
         }
         frame.Current = modes.Current switch
         {
-            InputModes.Mode.Grab => ZrPanelFrame.State.Edit,
+            InputModes.Mode.Grab or InputModes.Mode.Edit => ZrPanelFrame.State.Edit,
             InputModes.Mode.Pointer => ZrPanelFrame.State.Active,
             _ => ZrPanelFrame.State.Inactive,
         };
+        frame.ShowHandles(modes.Current == InputModes.Mode.Edit, modes.Dragging ? modes.DragHandle : handle);
+        if (step.DragStarted)
+            StartDrag(aim, ray);
         if (modes.Current == InputModes.Mode.Grab)
         {
             Carry(aim);
@@ -171,15 +189,22 @@ public class ZrStream : MonoBehaviour
                 SendResize(w, h);
             ZrConsole.Status($"window {windowId}", $"window {windowId}: grabbed, logical {LogicalSize()}, asked {resize}");
         }
+        else if (modes.Current == InputModes.Mode.Edit)
+        {
+            if (modes.Dragging)
+                Drag(aim, ray);
+            string what = modes.Dragging ? (modes.DragHandle >= 0 ? $"dragging handle {modes.DragHandle}" : "moving") : $"handle {handle}";
+            ZrConsole.Status($"window {windowId}", $"window {windowId}: edit, {what}, logical {LogicalSize()}, asked {resize}");
+        }
         else
         {
             ZrConsole.Status($"window {windowId}", onPanel ? $"window {windowId}: {modes.Current} at ({uv.x:F2}, {uv.y:F2}), logical {LogicalSize()}" : null);
         }
-        if (step.GrabEnded)
+        if (step.GrabEnded || step.DragEnded)
         {
             if (resize.Flush() is (int fw, int fh))
                 SendResize(fw, fh);
-            Debug.Log($"zr: window {windowId} released");
+            Debug.Log($"zr: window {windowId} released, now {modes.Current}");
         }
 
         if (modes.Current != InputModes.Mode.Pointer || !onPanel)
@@ -194,6 +219,46 @@ public class ZrStream : MonoBehaviour
             stream.Call("scroll", vertical, horizontal);
             scrollCarry -= new Vector2(horizontal, vertical);
         }
+    }
+
+    void StartDrag(Transform aim, Ray ray)
+    {
+        if (modes.DragHandle < 0)
+        {
+            grabPosition = Quaternion.Inverse(aim.rotation) * (transform.position - aim.position);
+            anchored = false;
+            Debug.Log($"zr: window {windowId} moving");
+            return;
+        }
+        Vector2 side = ZrPanelFrame.HandleSides[modes.DragHandle];
+        dragFrom = new Plane(transform.forward, transform.position).Raycast(ray, out float d)
+            ? ray.GetPoint(d)
+            : transform.position;
+        dragSize = new Vector2(LogicalW, LogicalH);
+        Vector3 half = transform.localScale / 2;
+        anchor = transform.position - transform.right * (side.x * half.x) - transform.up * (side.y * half.y);
+        anchorSide = side;
+        anchored = true;
+        resize.Begin(LogicalW, LogicalH);
+        Debug.Log($"zr: window {windowId} resizing from handle {modes.DragHandle}");
+    }
+
+    /// A handle drag: the window's sides on the handle's side follow the ray across the panel's plane. The panel
+    /// takes the new size when the host's HELLO for it arrives, placed from the anchor (Update).
+    void Drag(Transform aim, Ray ray)
+    {
+        if (modes.DragHandle < 0)
+        {
+            Carry(aim);
+            return;
+        }
+        if (!new Plane(transform.forward, transform.position).Raycast(ray, out float d))
+            return;
+        Vector3 moved = ray.GetPoint(d) - dragFrom;
+        float w = dragSize.x + anchorSide.x * Vector3.Dot(moved, transform.right) / metersPerPixel;
+        float h = dragSize.y + anchorSide.y * Vector3.Dot(moved, transform.up) / metersPerPixel;
+        if (resize.Target(w, h, Time.deltaTime) is (int sw, int sh))
+            SendResize(sw, sh);
     }
 
     /// The panel follows the controller, at a distance the left stick changes, and stays upright facing the user's
@@ -219,7 +284,9 @@ public class ZrStream : MonoBehaviour
         Debug.Log(sent ? $"zr: window {windowId}: RESIZE {w}x{h} sent" : $"zr: window {windowId}: RESIZE {w}x{h} not sent, no connection");
     }
 
-    string LogicalSize() => $"{(shownSize >> 16) & 0xffff}x{shownSize & 0xffff}";
+    int LogicalW => (int)((shownSize >> 16) & 0xffff);
+    int LogicalH => (int)(shownSize & 0xffff);
+    string LogicalSize() => $"{LogicalW}x{LogicalH}";
 
     void OnDisable()
     {
@@ -262,11 +329,14 @@ public class PanelResize
     }
 
     /// `dw`, `dh`: px to grow by this frame (right and up on the stick grow the window). Returns a size to send.
-    public (int, int)? Update(float dw, float dh, float dt)
+    public (int, int)? Update(float dw, float dh, float dt) => Target(w + dw, h + dh, dt);
+
+    /// The size wanted now, e.g. from a dragged handle. Returns a size to send.
+    public (int, int)? Target(float targetW, float targetH, float dt)
     {
         // A window already outside the limits isn't pulled inside them just by grabbing it.
-        w = Math.Clamp(w + dw, Math.Min(MinWidth, w), Math.Max(MaxWidth, w));
-        h = Math.Clamp(h + dh, Math.Min(MinHeight, h), Math.Max(MaxHeight, h));
+        w = Math.Clamp(targetW, Math.Min(MinWidth, w), Math.Max(MaxWidth, w));
+        h = Math.Clamp(targetH, Math.Min(MinHeight, h), Math.Max(MaxHeight, h));
         sinceSent += dt;
         return sinceSent >= Interval ? Flush() : null;
     }

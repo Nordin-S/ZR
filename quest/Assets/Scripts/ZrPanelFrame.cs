@@ -8,11 +8,26 @@ public class ZrPanelFrame : MonoBehaviour
 {
     public enum State { Inactive, Active, Edit }
 
+    /// Which side each Edit-mode handle sits on, as (x, y) in -1, 0, 1: corners and edge middles, clockwise from
+    /// the top-left. Dragging one moves those sides of the window; a 0 leaves that axis alone.
+    public static readonly Vector2[] HandleSides =
+    {
+        new Vector2(-1, 1), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0),
+        new Vector2(1, -1), new Vector2(0, -1), new Vector2(-1, -1), new Vector2(-1, 0),
+    };
+
     Transform frame;
     Mesh borderMesh, glassMesh;
     Material border, glass;
     Vector2 size; // the panel's size in metres, 0 until known
     float builtFrom; // shape inputs the meshes were built for, to rebuild when the theme changes
+
+    Mesh diamond;
+    Transform[] handles;
+    Material[] handleMaterials;
+    float[] handleHover; // 0..1, eased toward 1 under the ray
+    bool handlesShown;
+    int hovered = -1;
 
     State state;
     // Values shown when the current transition started, and how far it has run.
@@ -55,10 +70,20 @@ public class ZrPanelFrame : MonoBehaviour
         glassMesh = new Mesh { name = "zr frame glass" };
         Part("glass", glassMesh, glass);
         Part("border", borderMesh, border);
+        diamond = Diamond();
+        handles = new Transform[HandleSides.Length];
+        handleMaterials = new Material[HandleSides.Length];
+        handleHover = new float[HandleSides.Length];
+        for (int i = 0; i < handles.Length; i++)
+        {
+            handleMaterials[i] = new Material(theme.borderShader);
+            handles[i] = Part($"handle {i}", diamond, handleMaterials[i]).transform;
+            handles[i].gameObject.SetActive(false);
+        }
         (shownColor, shownIntensity) = (theme.inactiveColor, theme.inactiveIntensity);
     }
 
-    void Part(string name, Mesh mesh, Material material)
+    GameObject Part(string name, Mesh mesh, Material material)
     {
         var part = new GameObject(name);
         part.transform.SetParent(frame, false);
@@ -67,6 +92,64 @@ public class ZrPanelFrame : MonoBehaviour
         r.sharedMaterial = material;
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         r.receiveShadows = false;
+        return part;
+    }
+
+    /// A unit octahedron, taller than wide and flattened toward the user. Every vertex sits on the border shader's
+    /// bright line (uv.y 0.5), so it renders as solid glowing colour.
+    static Mesh Diamond()
+    {
+        var mesh = new Mesh { name = "zr handle" };
+        mesh.SetVertices(new List<Vector3>
+        {
+            new Vector3(0, 0.5f, 0), new Vector3(0, -0.5f, 0), new Vector3(0.3f, 0, 0),
+            new Vector3(-0.3f, 0, 0), new Vector3(0, 0, 0.15f), new Vector3(0, 0, -0.15f),
+        });
+        var uv = new Vector2(0, 0.5f);
+        mesh.SetUVs(0, new List<Vector2> { uv, uv, uv, uv, uv, uv });
+        var none = new Color(1, 1, 1, 0);
+        mesh.SetColors(new List<Color> { none, none, none, none, none, none });
+        mesh.SetTriangles(new List<int>
+        {
+            0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2, 1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5,
+        }, 0);
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    /// Edit mode: whether the handles are out, and which one the ray is on (-1 for none).
+    public void ShowHandles(bool shown, int hover)
+    {
+        if (handles == null)
+            return;
+        if (shown != handlesShown)
+        {
+            foreach (var h in handles)
+                h.gameObject.SetActive(shown);
+            handlesShown = shown;
+        }
+        hovered = shown ? hover : -1;
+    }
+
+    /// The handle the ray passes closest to, within reach, or -1.
+    public int HandleAt(Ray ray)
+    {
+        if (!handlesShown)
+            return -1;
+        float radius = ZrPanelTheme.Current.handleHoverRadius;
+        int best = -1;
+        float bestDistance = float.MaxValue;
+        for (int i = 0; i < handles.Length; i++)
+        {
+            Vector3 v = handles[i].position - ray.origin;
+            float along = Vector3.Dot(v, ray.direction);
+            if (along <= 0)
+                continue;
+            float off = (v - ray.direction * along).magnitude;
+            if (off < radius * Mathf.Max(1, along) && off < bestDistance)
+                (best, bestDistance) = (i, off);
+        }
+        return best;
     }
 
     /// The panel's size in metres, as its transform is scaled. The frame undoes that scale so its own sizes stay in
@@ -120,6 +203,16 @@ public class ZrPanelFrame : MonoBehaviour
         glass.SetColor("_Tint", t.glassTint);
         glass.SetFloat("_Opacity", t.backgroundOpacity);
         glass.SetColor("_Edge", shownColor * 0.25f);
+
+        if (!handlesShown)
+            return;
+        for (int i = 0; i < handles.Length; i++)
+        {
+            handleHover[i] = Mathf.MoveTowards(handleHover[i], i == hovered ? 1 : 0, Time.deltaTime / 0.1f);
+            handles[i].localScale = Vector3.one * (t.handleSize * Mathf.Lerp(1, t.handleHoverScale, handleHover[i]));
+            handleMaterials[i].SetColor("_Color", t.editColor);
+            handleMaterials[i].SetFloat("_Intensity", Mathf.Lerp(t.handleIntensity, t.handleHoverIntensity, handleHover[i]));
+        }
     }
 
     void Build(ZrPanelTheme t)
@@ -133,6 +226,16 @@ public class ZrPanelFrame : MonoBehaviour
         };
         BuildBorder(corners, t.glowWidth / 2, t.cornerFlareLength, Mathf.Clamp01(t.edgeBreak));
         BuildGlass(corners, h);
+        // Corner handles float out from the middle of their chamfer, edge handles from the middle of their edge.
+        float o = t.handleOffset, diagonal = o * 0.7071f;
+        for (int i = 0; i < handles.Length; i++)
+        {
+            Vector2 s = HandleSides[i];
+            Vector2 at = s.x != 0 && s.y != 0
+                ? new Vector2(s.x * (w - c / 2 + diagonal), s.y * (h - c / 2 + diagonal))
+                : new Vector2(s.x * (w + o), s.y * (h + o));
+            handles[i].localPosition = new Vector3(at.x, at.y, -0.002f);
+        }
     }
 
     /// A strip along the closed outline: uv.x is metres along it (for dashes), uv.y 0..1 across it (for the glow's
@@ -242,8 +345,11 @@ public class ZrPanelFrame : MonoBehaviour
 
     void OnDestroy()
     {
-        foreach (Object o in new Object[] { border, glass, borderMesh, glassMesh })
+        foreach (Object o in new Object[] { border, glass, borderMesh, glassMesh, diamond })
             if (o != null)
                 Destroy(o);
+        if (handleMaterials != null)
+            foreach (var m in handleMaterials)
+                Destroy(m);
     }
 }
