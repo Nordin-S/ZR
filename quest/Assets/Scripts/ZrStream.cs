@@ -55,8 +55,8 @@ public class ZrStream : MonoBehaviour
     void Start()
     {
         overlay = GetComponent<OVROverlay>();
-        // Behind the debug console's layer.
-        overlay.compositionDepth = ZrConsole.CompositionDepth + 1;
+        // Behind the headset's pointer and the debug console.
+        overlay.compositionDepth = ZrPointer.CompositionDepth + 1;
         frame = gameObject.AddComponent<ZrPanelFrame>();
         // The external surface's size is fixed when the layer is created, so the overlay waits for HELLO.
         overlay.enabled = false;
@@ -189,6 +189,8 @@ public class ZrStream : MonoBehaviour
             resize.Begin(LogicalW, LogicalH);
             Debug.Log($"zr: window {windowId} grabbed; right stick resizes, left stick pushes and pulls");
         }
+        if (modes.Current == InputModes.Mode.Pointer && onPanel)
+            ZrPointer.Show(ray.GetPoint(distance), transform.rotation, distance);
         frame.Current = modes.Current switch
         {
             InputModes.Mode.Grab or InputModes.Mode.Edit => ZrPanelFrame.State.Edit,

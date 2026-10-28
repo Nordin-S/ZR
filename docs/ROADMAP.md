@@ -152,9 +152,20 @@ user judged it enough to move on).
 Goal: maximum control and minimum overhead. Developed in nested Hyprland, then loaded at runtime.
 
 - [ ] Direct client-buffer access (skip the compositor blit) with explicit sync
-- [ ] Per-surface input injection: no cursor movement or focus stealing on the physical desktop
+- [x] Per-surface input injection: no cursor movement or focus stealing on the physical desktop
+      (`zr pointer` / `zr scroll` on Hyprland's IPC socket; the headset draws its own pointer dot. Tested
+      2026-10-28 on zr-0 with the headset, two GTK test windows logging what they get (`logs/p5-input/`):
+      55 clicks, drags, 347 scroll events in all four directions and hover enter/leave all arrived, ~2700
+      events in all. The real cursor stayed put, except for one unexplained 15 px jump while no VR event moved
+      anything near it. A request takes p50 0.021 / p95 0.028 ms, against p50 0.156 / p95 0.189 ms for the
+      position lookup P3 made per event, so input needs no channel of its own. Unloading the plugin mid-session
+      switched both windows to uinput on their next event, with zr-host running on)
 - [ ] Offscreen/unmapped window control; frame-callback pacing tied to headset refresh
 - [ ] Version handshake with `zr-host`; automatic fallback to P1/P3 paths
+      (handshake done: `zr version` on Hyprland's IPC socket, checked at `zr-host stream` and `probe` start.
+      Tested in nested Hyprland 0.56.2: no plugin, plugin loaded, plugin unloaded, and a plugin speaking
+      protocol 2 each give the right answer. Input falls back to uinput when the plugin goes away mid-session
+      (tested live); direct buffer access needs the same fallback when it lands)
 
 P1 baseline (2026-10-28, `logs/p5-baseline/`): GPU-rendered 60 fps test windows (mpv testsrc2) streamed to the
 headset at ~59.5 fps; `zr-host capture` of one of them alongside for the host stages; GPU load from nvidia-smi.
@@ -170,6 +181,10 @@ headset at ~59.5 fps; `zr-host capture` of one of them alongside for the host st
 The compositor copy is ~1 ms of the ~10-19 ms to the headset, so direct buffer access can win at most that much
 latency; encode is the larger share. GPU time of the copy itself isn't isolated yet (utilization includes mpv and
 Hyprland drawing).
+
+Open: zr-host crashed once (SIGSEGV in a thread of NVIDIA's `libnvcuvid`, no zr-host thread in an NVENC call)
+right after a panel was resized twice within a second (1047x651 → 1730x997 → 1730x998), each resize
+recreating the encoder. First crash on record; not reproduced yet. Core dump of 2026-10-28 21:02.
 
 **Exit:** measured latency/GPU-time improvement over P1. Physical cursor unaffected by VR input.
 A plugin failure leaves the session usable (falls back automatically).

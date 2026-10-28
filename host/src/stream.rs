@@ -542,13 +542,56 @@ fn spawn_input(
     headless: Option<Arc<Headless>>,
 ) {
     std::thread::spawn(move || {
-        // Resizing goes through Hyprland alone, so it still works without uinput.
+        // Asked per window, so a plugin loaded while zr-host runs is used from the next window on.
+        let mut plugin = hyprland::plugin();
+        // Resizing goes through Hyprland alone, so it still works without uinput. uinput is opened even when
+        // the plugin is there: it is the fallback if the plugin goes away mid-session.
         let mut pointer = Pointer::open()
             .map_err(|e| println!("no pointer input: {e:#}"))
             .ok();
         // Pointer moves come at the headset's frame rate; report each distinct failure once.
         let mut last_error = String::new();
         for event in input {
+            if plugin && !matches!(event, Input::Resize { .. }) {
+                let injected = match event {
+                    Input::Pointer {
+                        frame_id,
+                        u,
+                        v,
+                        buttons,
+                    } => match run_of(&runs, frame_id) {
+                        Ok(run) => hyprland::plugin_pointer(
+                            &identifier,
+                            f64::from(u) * f64::from(run.logical_w),
+                            f64::from(v) * f64::from(run.logical_h),
+                            buttons,
+                        ),
+                        Err(e) => Ok(Err(format!("{e:#}"))),
+                    },
+                    Input::Scroll {
+                        vertical,
+                        horizontal,
+                    } => hyprland::plugin_scroll(&identifier, vertical.into(), horizontal.into()),
+                    Input::Resize { .. } => unreachable!("resizing goes through Hyprland below"),
+                };
+                match injected {
+                    Ok(Ok(())) => {
+                        last_error.clear();
+                        continue;
+                    }
+                    Ok(Err(refused)) => {
+                        if refused != last_error {
+                            println!("input dropped: {refused}");
+                            last_error = refused;
+                        }
+                        continue;
+                    }
+                    Err(e) => {
+                        println!("zr-hypr input failed ({e:#}): uinput from now on");
+                        plugin = false;
+                    }
+                }
+            }
             let result = match (event, pointer.as_mut()) {
                 (
                     Input::Pointer {
@@ -624,11 +667,7 @@ fn aim(
     u: f32,
     v: f32,
 ) -> anyhow::Result<(f64, f64)> {
-    let run = runs
-        .lock()
-        .unwrap()
-        .of(frame_id)
-        .with_context(|| format!("frame {frame_id} is older than any known window size"))?;
+    let run = run_of(runs, frame_id)?;
     let placement = hyprland::placement(identifier)?;
     let window = Rect {
         w: run.logical_w as f64,
@@ -636,6 +675,14 @@ fn aim(
         ..placement.window
     };
     Ok(input::aim(window, placement.layout, u.into(), v.into()))
+}
+
+/// The window size the headset saw when it showed this frame: its u, v are fractions of that.
+fn run_of(runs: &Mutex<Runs>, frame_id: u32) -> anyhow::Result<Run> {
+    runs.lock()
+        .unwrap()
+        .of(frame_id)
+        .with_context(|| format!("frame {frame_id} is older than any known window size"))
 }
 
 /// Latencies measured from the compositor's presentation time, printed every few seconds.

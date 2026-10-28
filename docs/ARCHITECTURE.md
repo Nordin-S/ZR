@@ -11,7 +11,8 @@ headset-rendered 3D space.
 | Headset app | **Unity 6 LTS + Meta XR SDK** + native Android plugin for video | See "Engine choice" |
 | Window capture | **Start:** `ext-image-copy-capture-v1` (foreign-toplevel source) → dmabuf. **Target:** Hyprland plugin (`zr-hypr`) with direct client-buffer access | Capture path stays as fallback when the plugin ABI breaks |
 | Encode | NVENC **HEVC** low-latency, per window | Turing: no AV1 encode; Quest 2: no AV1 decode |
-| Input | **Start:** uinput (absolute tablet + keyboard). **Target:** plugin injects per-surface (no cursor/focus stealing) | |
+| Input | **Start:** uinput (absolute tablet + keyboard). **Target:** plugin injects per-surface (no cursor/focus stealing) | P5 per-surface pointer done 2026-10-28; uinput stays as the fallback (see Inbound pipeline) |
+| Pointer feedback | **Headset draws the pointer** (a dot overlay layer at the ray hit, in front of the panels) | Changed 2026-10-28: was "no separate pointer on the headset; the captured cursor is the feedback". With P5 input the desktop cursor doesn't move, so frames carry none. The dot also tracks the current ray instead of lagging by a stream round trip |
 | Hidden-window throttling | Dedicated **headless output** hosts VR windows | Clients keep receiving frame callbacks; arbitrary resolution |
 | Transport | USB first (`adb reverse`, TCP), Wi-Fi/UDP later | One TCP connection per window plus one for the window list (2026-10-26), instead of multiplexing windows on one: no head-of-line blocking between windows, and each window keeps the single-window flow |
 | Windows offered | Only those named on `zr-host stream` (identifier or app_id), followed as they open and close | Until the P6 policy file exists; keeps "privacy by default" without a policy system |
@@ -19,6 +20,7 @@ headset-rendered 3D space.
 | Shell | VR-native shell fed by a host **shell bridge**; Omarchy's Quickshell left untouched | Policy file controls what is exposed |
 | Panel frame | Chamfered frame + smoked glass drawn in the scene **around** each overlay panel; hand-written URP unlit shaders; glow is geometry (additive strip with a soft falloff, whitening core), no bloom | 2026-10-28. The Quest pipeline has no HDR and full-screen bloom costs VR fill rate. The overlay covers anything drawn behind or over the window, so the frame can't shape the window itself. Values in one ScriptableObject (`ZrPanelTheme`) that frames read every frame; a runtime theme system waits for P6/P8 |
 | Layout persistence | zr-host keeps panel poses per app (with the window's size) in `~/.local/state/zr/layout.json`; the headset reports a pose after each move/resize and gets it back with the window list | 2026-10-28. The host is the scene-state authority (see Scene graph), so layouts survive APK reinstalls and are there for P9's agent. Poses are in tracking space: stable while the Quest's floor origin is. Per app, slots in opening order; per-workspace layouts and title matching not yet |
+| zr-host ↔ zr-hypr | A `zr` hyprctl command the plugin registers on Hyprland's own IPC socket; `zr version` answers `{"plugin": "zr-hypr", "protocol": N}`. zr-host uses the plugin only when N matches its own, and otherwise (no plugin: `unknown request`, other N, no answer) keeps the capture/uinput paths | 2026-10-28. No socket of our own to create, secure and clean up; zr-host already talks to that socket, and Hyprland drops the command when the plugin unloads, so a stale "present" can't happen. P5 input sends one request per event over it, as P3's position lookup already did; its own channel only if that measures too slow |
 | AI | Later phase; host owns a spatial scene graph exposed via MCP; per-window AI visibility toggle, default **off** | |
 
 ## Hardware facts this design relies on
@@ -102,9 +104,24 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 - The headset sends a UV in the frame it shows plus that frame's id. The host maps it with that frame's run
   geometry, so input during a resize lands where the user saw it.
 - Focus sync in P3 comes from that focus-before-click.
-- Captured frames include the cursor: it's the user's feedback for where the ray points, drawn by Hyprland
-  where the injected pointer is. No separate pointer is drawn on the headset, since overlay layers cover
-  scene geometry anyway.
+- P5: with the zr-hypr plugin loaded, zr-host sends each event as a request on Hyprland's IPC socket instead:
+  `zr pointer <stable id> <x> <y> <buttons>` (window-local logical px) and `zr scroll <stable id> <v> <h>`.
+  The plugin hit-tests that window's surfaces (popups and subsurfaces included), gives the surface pointer
+  focus directly and sends it motion, buttons and axis events. The cursor doesn't move, and a covered window
+  gets the events too, so nothing is raised. While a button is held, events keep going to the surface the press
+  landed on, as a real pointer's implicit grab does. A press also gives the window keyboard focus, so typing
+  goes where the user clicked.
+- Fallbacks: no plugin (or another protocol) ⇒ uinput, as in P3. A plugin that stops answering mid-session
+  ⇒ uinput for the rest of that session. An event the plugin refuses (window gone) is dropped, like any other
+  input error. The headset sends the ray's hit on the panel's plane, so it can point past the window: there the
+  plugin ends the hover with a leave, unless a button is held.
+- Known limit of sharing one seat: moving the real mouse gives pointer focus back to whatever is under the
+  cursor until the next VR event. A VR drag in progress then gets a leave.
+- The headset draws its own pointer, a dot where the ray hits the panel, as an overlay layer in front of the
+  panels (`ZrPointer`). With per-surface input the desktop cursor stays where the user left it, so captured
+  frames show no pointer. The dot also moves with the headset's current ray rather than with a frame that went
+  through the host and the encoder. On the uinput path the captured cursor is still in the frames, under the
+  dot.
 
 ### Input modes (headset-local state machine; mode switch never waits on the host)
 

@@ -1,8 +1,118 @@
 #include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/desktop/state/FocusState.hpp>
+#include <hyprland/src/desktop/state/ViewHitTester.hpp>
+#include <hyprland/src/desktop/state/ViewState.hpp>
+#include <hyprland/src/desktop/state/WindowState.hpp>
+#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/helpers/time/Time.hpp>
+#include <hyprland/src/managers/SeatManager.hpp>
+#include <hyprland/src/protocols/core/Compositor.hpp>
 
+#include <linux/input-event-codes.h>
+#include <sstream>
 #include <stdexcept>
 
 inline HANDLE PHANDLE = nullptr;
+
+// What zr-host and the plugin speak to each other. zr-host uses the plugin only if this matches its own, so a
+// stale plugin left loaded after an update falls back to the capture/uinput paths instead of misbehaving.
+constexpr int PROTOCOL = 2;
+
+// Button bits as zr-host sends them (the headset's: 1 left, 2 right, 4 middle).
+constexpr std::pair<uint8_t, uint32_t> BUTTONS[] = {{1, BTN_LEFT}, {2, BTN_RIGHT}, {4, BTN_MIDDLE}};
+
+// The headset's one pointer. While a button is held, events keep going to the surface the press landed on, as a
+// real pointer's implicit grab does, so a drag can leave the window or cross a popup without being cut off.
+struct {
+    WP<CWLSurfaceResource> surface;
+    Vector2D               origin; // the surface's top-left in layout coordinates
+    Vector2D               local;  // where it last pointed, surface-local
+    uint8_t                buttons = 0;
+} vr;
+
+static PHLWINDOW windowByStableID(uint64_t id) {
+    for (const auto& w : Desktop::windowState()->windows()) {
+        if (w->m_stableID == id && w->m_isMapped)
+            return w;
+    }
+    return nullptr;
+}
+
+// Pointer focus goes to the surface directly, never through the cursor: the user's own cursor stays where it is,
+// and the window gets the events wherever it sits on the desktop, covered or not.
+static void focusPointer(SP<CWLSurfaceResource> surface, const Vector2D& local) {
+    if (g_pSeatManager->m_state.pointerFocus != surface)
+        g_pSeatManager->setPointerFocus(surface, local);
+}
+
+// `zr pointer <stableid hex> <x> <y> <buttons>`: x and y in the window's logical px from its top-left.
+static std::string pointer(std::istringstream& args) {
+    uint64_t id = 0;
+    double   x = 0, y = 0;
+    int      buttons = 0;
+    if (!(args >> std::hex >> id >> std::dec >> x >> y >> buttons))
+        return "zr: usage: zr pointer <stableid hex> <x> <y> <buttons>";
+    const auto w = windowByStableID(id);
+    if (!w)
+        return std::format("zr: no mapped window {:x}", id);
+
+    const Vector2D at = w->getWindowMainSurfaceBox().pos() + Vector2D{x, y};
+    SP<CWLSurfaceResource> surface;
+    Vector2D               local;
+    if (vr.buttons != 0 && (surface = vr.surface.lock())) {
+        local = at - vr.origin;
+    } else {
+        surface = Desktop::viewState()->hitTest().windowSurfaceAt(at, w, local);
+        if (!surface) {
+            // The ray left the window (the headset sends the panel's plane, not only the panel): hover ends there.
+            if (const auto last = vr.surface.lock(); last && g_pSeatManager->m_state.pointerFocus == last)
+                g_pSeatManager->setPointerFocus(nullptr, {});
+            vr.surface.reset();
+            return "ok";
+        }
+        vr.surface = surface;
+        vr.origin  = at - local;
+    }
+
+    // A click also gives the window keyboard focus, so typing goes where the user clicked. Before the pointer
+    // events: focusing can move pointer focus back to whatever is under the real cursor.
+    if (vr.buttons == 0 && buttons != 0)
+        Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_CLICK, surface);
+
+    const auto now = Time::millis(Time::steadyNow());
+    focusPointer(surface, local);
+    g_pSeatManager->sendPointerMotion(now, local);
+    for (const auto& [bit, code] : BUTTONS) {
+        if ((buttons & bit) != (vr.buttons & bit))
+            g_pSeatManager->sendPointerButton(now, code, (buttons & bit) ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+    }
+    g_pSeatManager->sendPointerFrame();
+    vr.buttons = buttons;
+    vr.local   = local;
+    return "ok";
+}
+
+// `zr scroll <stableid hex> <vertical> <horizontal>`: wheel units of 1/120 notch, positive up / right (as uinput).
+// Goes where the last `zr pointer` for that window pointed.
+static std::string scroll(std::istringstream& args) {
+    uint64_t id       = 0;
+    int      vertical = 0, horizontal = 0;
+    if (!(args >> std::hex >> id >> std::dec >> vertical >> horizontal))
+        return "zr: usage: zr scroll <stableid hex> <vertical> <horizontal>";
+    const auto surface = vr.surface.lock();
+    if (!surface || !windowByStableID(id))
+        return std::format("zr: nothing pointed at in window {:x} to scroll", id);
+    const auto now = Time::millis(Time::steadyNow());
+    // The surface keeps pointer focus only until the real mouse moves; scrolling must still reach it.
+    focusPointer(surface, vr.local);
+    // Wayland's axis is positive down / right, in px: 15 per notch, as libinput reports a wheel.
+    for (const auto& [value, axis] : {std::pair{-vertical, WL_POINTER_AXIS_VERTICAL_SCROLL}, std::pair{horizontal, WL_POINTER_AXIS_HORIZONTAL_SCROLL}}) {
+        if (value != 0)
+            g_pSeatManager->sendPointerAxis(now, axis, value * 15.0 / 120, 0, value, WL_POINTER_AXIS_SOURCE_WHEEL, WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+    }
+    g_pSeatManager->sendPointerFrame();
+    return "ok";
+}
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
     return HYPRLAND_API_VERSION;
@@ -17,8 +127,27 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         throw std::runtime_error("[zr] version mismatch");
     }
 
+    // On Hyprland's own IPC socket (`hyprctl zr version`), which zr-host already talks to.
+    HyprlandAPI::registerHyprCtlCommand(PHANDLE,
+                                        SHyprCtlCommand{
+                                            .name  = "zr",
+                                            .exact = false,
+                                            .fn    = [](eHyprCtlOutputFormat, std::string request) -> std::string {
+                                                std::istringstream args{request};
+                                                std::string        zr, verb;
+                                                args >> zr >> verb;
+                                                if (verb == "version")
+                                                    return std::format(R"({{"plugin": "zr-hypr", "protocol": {}}})", PROTOCOL);
+                                                if (verb == "pointer")
+                                                    return pointer(args);
+                                                if (verb == "scroll")
+                                                    return scroll(args);
+                                                return "zr: unknown request (try: zr version)";
+                                            },
+                                        });
+
     HyprlandAPI::addNotification(PHANDLE, "[zr] loaded", CHyprColor{0.2, 1.0, 0.2, 1.0}, 3000);
-    return {"zr", "XR desktop bridge", "zr", "0.0.1"};
+    return {"zr", "XR desktop bridge", "zr", "0.1.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {}
