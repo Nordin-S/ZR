@@ -135,10 +135,17 @@ Goal: a usable desktop.
 - [ ] Captured mode (input mode v2) for games/drawing apps
 - [ ] Send a window back to a physical monitor and pull it in again
 
-**Exit (first half met 2026-10-28):** 6 windows streaming, headset at 72/72 fps throughout (min 72), 11 stale
-frames in 130 s, app GPU time p50 1.6 ms. Hour of daily use: not yet.
-Criteria: 6+ windows open simultaneously at stable headset frame rate. Daily-drivable for an hour of
-browsing, terminal and editor use.
+**Exit (met 2026-10-28):** 6 windows streaming, headset at 72/72 fps throughout (min 72), 11 stale
+frames in 130 s, app GPU time p50 1.6 ms. Daily use: a 15-minute session of Brave (incl. YouTube) and kitty
+on zr-0 with nothing in the way except lag on video: headset 72 fps avg (one 1 s dip to 51), 27 stale frames
+in 20 min, 37.5 °C max, no decoder failures; light use decoded p50 13.3 / p95 16.8 ms at ~60 fps. Video in a
+fullscreen (3840x2160) Brave window streamed at only 8-15 fps (60 fps at 2336x1374). Not zr's pipeline: a
+GPU-rendered 60 fps test video (mpv) fullscreen on zr-0 streams at 59.5 fps (presented→decoded p50 18.8 ms, p95
+20.3 ms, vs 11.2/13.4 ms at 2336x1374), so Brave draws few frames there. Suspected: software decode of a 4K/1440p
+YouTube stream (no hardware video decode in Brave here); not checked.
+Criteria: 6+ windows open simultaneously at stable headset frame rate. Daily-drivable for a 15-minute session
+of browsing, terminal and editor use (an hour until 2026-10-28: a short session finds the blockers, and the
+user judged it enough to move on).
 
 ## P5 — Hyprland plugin `zr-hypr`
 Goal: maximum control and minimum overhead. Developed in nested Hyprland, then loaded at runtime.
