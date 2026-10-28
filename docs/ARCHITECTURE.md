@@ -227,6 +227,20 @@ Stage 1 alone takes ~15 ms off every frame, so it goes first. Stage 2 needs a wi
 and a protocol bump on both channels. Fixed-rate video (a 60 fps player) keeps its own clock and only gains
 from stage 1.
 
+**Stage 1 as built (2026-10-28).** zr-hypr hooks `CScreenshareFrame::share` (zr-host hands over a buffer) and
+`CScreenshareFrame::copy` (Hyprland's copy at the monitor commit), and listens to the commits of every surface
+of each captured window on zr-0: its own, its subsurfaces, and its popups with theirs. A commit is copied at
+once if a frame is pending, or as soon as zr-host hands over the next buffer. Hyprland's copy of such a window is
+held back unless a surface committed since the last copy, or the last copy is 100 ms old (so changes that come
+without a commit, like the border on a focus change, still arrive). Without the hooks, or off zr-0, Hyprland
+copies as before.
+
+Measured on zr-0: Chromium's commit request → copy went from p50 16.32 to 0.05 ms. Apps that use
+`wp_fifo_v1` don't gain: Hyprland applies each of their commits only at the monitor's next refresh, so their
+frames still wait for zr-0's timer. mpv 0.41 does this on every frame; Chromium binds the protocol but sets no
+barrier. For those apps the lever is zr-0's own refresh timing, which stage 2 has to take on: pacing frame
+callbacks alone doesn't move a FIFO barrier.
+
 ## Shell bridge (VR replacement for Quickshell surfaces)
 
 Omarchy's shell runs from `/usr/share/omarchy/shell` and owns `org.freedesktop.Notifications` and the
