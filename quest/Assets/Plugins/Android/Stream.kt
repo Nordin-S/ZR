@@ -283,11 +283,7 @@ class Stream(private val host: String, private val port: Int, private val window
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, w, h)
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
-            format.setInteger(MediaFormat.KEY_PRIORITY, if ("prio1" in decoderMode) 1 else 0)
-            if ("rate60" in decoderMode) {
-                format.setInteger(MediaFormat.KEY_FRAME_RATE, 60)
-                format.setFloat(MediaFormat.KEY_OPERATING_RATE, 60f)
-            }
+            format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             codec.configure(format, target, null, 0)
             codec.start()
             logLoad(codec, w, h, active.incrementAndGet(), activePixels.addAndGet(pixels))
@@ -377,23 +373,6 @@ class Stream(private val host: String, private val port: Int, private val window
     private fun readU64(input: DataInputStream) = java.lang.Long.reverseBytes(input.readLong())
 }
 
-/**
- * Decoder settings to compare, from `adb shell setprop debug.zr.decoder <mode>` (read once at app start): `rate60`
- * declares 60 fps (frame and operating rate) so the decoder reserves capacity for the real load; `prio1` makes it
- * non-realtime, so it reserves nothing up front. Comma-separated; empty is the default. Temporary: once the
- * measurements pick a setting, it becomes the only one and this goes.
- */
-private val decoderMode: Set<String> by lazy {
-    try {
-        Runtime.getRuntime().exec(arrayOf("getprop", "debug.zr.decoder")).inputStream.bufferedReader().use {
-            it.readLine().orEmpty().split(',').map(String::trim).filter(String::isNotEmpty).toSet()
-        }
-    } catch (e: Exception) {
-        Log.w(TAG, "reading debug.zr.decoder: $e")
-        emptySet()
-    }
-}
-
 /** Decoders running across all panels, and their pixels per frame: the hardware decoder's capacity is shared. */
 private val active = java.util.concurrent.atomic.AtomicInteger()
 private val activePixels = java.util.concurrent.atomic.AtomicLong()
@@ -413,7 +392,7 @@ private fun logLoad(codec: MediaCodec, w: Int, h: Int, decoders: Int, pixels: Lo
             Log.i(TAG, "decoder ${codec.name}: max instances ${caps.maxSupportedInstances}, " +
                 "sizes ${video.supportedWidths} x ${video.supportedHeights}, performance points ${points ?: "none"}")
         }
-        Log.i(TAG, "decoder ${w}x$h started (mode \"${decoderMode.joinToString(",")}\"): $decoders running, ${pixels / 1000} kpx per frame in all, " +
+        Log.i(TAG, "decoder ${w}x$h started: $decoders running, ${pixels / 1000} kpx per frame in all, " +
             "${w}x$h at 60 fps supported: ${video.areSizeAndRateSupported(w, h, 60.0)}")
     } catch (e: Exception) {
         Log.w(TAG, "decoder capabilities: $e")

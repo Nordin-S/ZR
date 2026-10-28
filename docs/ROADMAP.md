@@ -97,7 +97,11 @@ Goal: a usable desktop.
       The Quest's decoder has a shared limit too: with other panels decoding, one resized to 2278x1603 or
       2660x1774 failed at start with OMX_ErrorInsufficientResources, while alone it decoded fine. A panel whose
       decoder can't start now shrinks its window by 10% per side until it fits; the plugin logs the decoder's
-      claimed capabilities and the load each decoder starts into, to set a real budget from)
+      claimed capabilities and the load each decoder starts into. The decoder claims 3840x2160 at 240 fps, and a
+      2875x1875 plus a 1600x900 panel decode side by side under every setting tried (default, 60 fps declared,
+      non-realtime; p95 decode 15-19 ms, no setting clearly better), so steady load isn't the limit. Every
+      failure followed fast handle resizes, which create a decoder per size step (max 16 instances): suspected
+      churn, not yet confirmed)
 - [x] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
       (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
       chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner
