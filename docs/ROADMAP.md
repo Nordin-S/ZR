@@ -238,6 +238,9 @@ Goal: replace Quickshell's role inside VR, under user control.
 - [ ] VR UI: launcher, workspace/window switcher, notifications, media, volume, tray, status
   - [x] Window switcher in the hand menu: every offered window, shown ones marked; trigger shows a listed window
         on a panel or takes a shown one off (wire v7 SHOW). Workspaces not grouped yet
+  - [x] Launcher in the hand menu (Apps page, right stick scrolls): desktop entries as menus show them, minus apps
+        the policy denies by app_id; launched with `uwsm-app`, and the window opens on a panel (wire v8 APPS /
+        LAUNCH). Verified on the headset 2026-10-28 with a native app and an Omarchy web app. No icons yet
 - [ ] Hand menu on the left controller, operated with the right ray (later hands), replacing the console's own
       toggle: View (debug console on/off), Theme (switch and edit panel themes, from `ZrPanelTheme` assets). Theme
       switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments

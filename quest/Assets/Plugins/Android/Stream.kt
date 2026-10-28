@@ -33,7 +33,9 @@ private const val RESIZE = 12
 private const val PLACE = 13
 private const val PLACED = 14
 private const val SHOW = 15
-private const val VERSION = 7
+private const val APPS = 16
+private const val LAUNCH = 17
+private const val VERSION = 8
 /**
  * Presentation time per frame id, in µs: the host's encode rate (90 fps). The decoder carries the frame id through as
  * the timestamp, and the Quest's driver admits a new decoder only if every decoder's macroblocks times its frame rate,
@@ -493,7 +495,8 @@ private class Clock {
  * are tab-separated strings, simple to pass through JNI: `reset` when a new list starts (after a reconnect window
  * ids may have been reused), `open\t<id>\t<app_id>\t<title>` for a new or retitled window shown on a panel,
  * `list\t<id>\t<app_id>\t<title>` for one only listed (no panel, nothing streamed), `close\t<id>`, and
- * `place\t<id>\t<px>\t<py>\t<pz>\t<qx>\t<qy>\t<qz>\t<qw>` for where a new window's panel was left last time.
+ * `place\t<id>\t<px>\t<py>\t<pz>\t<qx>\t<qy>\t<qz>\t<qw>` for where a new window's panel was left last time,
+ * and for the launcher `apps` (a new app list starts) followed by `app\t<id>\t<name>` per app.
  */
 class Windows(private val host: String, private val port: Int) {
     private val events = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -518,6 +521,18 @@ class Windows(private val host: String, private val port: Int) {
         val o = out ?: return
         val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 5).put(SHOW.toByte()).putInt(window).put((if (shown) 1 else 0).toByte())
+        try {
+            synchronized(o) { o.write(b.array()) }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** The user picked an app in the launcher: the host starts it, and its window opens on a panel. */
+    fun launch(app: String) {
+        val o = out ?: return
+        val id = app.toByteArray(Charsets.UTF_8)
+        val b = ByteBuffer.allocate(5 + 2 + id.size).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(1 + 2 + id.size).put(LAUNCH.toByte()).putShort(id.size.toShort()).put(id)
         try {
             synchronized(o) { o.write(b.array()) }
         } catch (_: Exception) {
@@ -575,6 +590,14 @@ class Windows(private val host: String, private val port: Int) {
                                     else -> "open\t$id\t$appId\t$title"
                                 }
                             )
+                        }
+                        APPS -> {
+                            val n = b.short.toInt() and 0xffff
+                            events.add("apps")
+                            repeat(n) {
+                                val id = string(b)
+                                events.add("app\t$id\t${string(b)}")
+                            }
                         }
                         PLACE -> {
                             val id = b.int

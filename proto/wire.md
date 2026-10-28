@@ -1,4 +1,4 @@
-# zr wire protocol v7
+# zr wire protocol v8
 
 The host listens on `127.0.0.1:7600`; over USB the headset reaches it through `adb reverse tcp:7600 tcp:7600`.
 The headset opens one connection for the window list and one per window it shows. Separate connections keep
@@ -17,7 +17,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | HELLO | host → headset | `u16 version` (7), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
+| 1 | HELLO | host → headset | `u16 version` (8), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
 | 3 | PING | headset → host | `u64 t0 hs_ns` |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
@@ -32,6 +32,8 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 13 | PLACE | host → headset | `u32 window`, `f32 x, y, z` position, `f32 x, y, z, w` rotation: where this window's panel was left last time, in the headset's tracking space |
 | 14 | PLACED | headset → host | same payload as PLACE: the panel's pose after the user moved or resized it |
 | 15 | SHOW | headset → host | `u32 window`, `u8 shown` (1 show on a panel, 0 take off its panel): the user picked the window in the switcher |
+| 16 | APPS | host → headset | `u16 count`, then per app `str id` (desktop entry id), `str name`: the launcher's apps, sorted by name; sent once on the window-list connection, after the initial windows |
+| 17 | LAUNCH | headset → host | `str id`: start this app (one APPS offered); its window opens shown |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes).
 ## Flow
@@ -45,6 +47,11 @@ opened (OPEN); a listed one only has its app_id and title on the headset, and OP
 named on the host's command line start shown; the headset shows and hides windows with SHOW on the window-list
 connection, which the host confirms with a WINDOW in the new state. A stream ends when its window is no longer
 shown.
+
+Launcher: after the initial windows the host sends APPS: the desktop entries a launcher would show, minus apps
+whose windows the policy denies by app_id. LAUNCH starts one (`uwsm-app`, as the desktop does). The next new window
+whose app_id the entry names (StartupWMClass, entry id, Exec program) is shown; failing that, the first new window
+within 15 s of the launch, since web and terminal apps get app_ids no entry names.
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or
@@ -99,7 +106,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 

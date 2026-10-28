@@ -267,6 +267,14 @@ StatusNotifier watcher. We do **not** modify it (it is overwritten by updates). 
 | Theme | Omarchy current theme colors → VR UI theme |
 | Omarchy actions | `omarchy-*` commands (allowlisted) |
 
+Launcher (P6): zr-host reads desktop entries per window-list connection (XDG data dirs in order, so a user's
+`Hidden=true` copy removes a system entry; NoDisplay, OnlyShowIn/NotShowIn honoured) and starts the picked one with
+`setsid -f uwsm-app -- <id>`, like Omarchy's own launchers: the app gets its own systemd scope in the session and
+outlives zr-host. Only entries it offered can be launched. The launched app's window opens on a panel: the next new
+window whose app_id the entry names (StartupWMClass, id, Exec program), or else the first new window within 15 s,
+because Omarchy web apps and terminal apps get app_ids no entry names. A window from something else opening in
+that time could be taken instead; it is still one the policy allows.
+
 `~/.config/zr/policy.toml` controls exposure. Done (P6): `[[deny]]` rules with `app_id` and/or `title`
 regexes (all present fields must match). A denied window is never listed, never captured, and its title is never
 kept or sent; `zr-host probe` marks denied windows. Without a file, built-in rules deny password managers

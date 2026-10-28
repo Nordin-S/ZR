@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use anyhow::bail;
 
 /// Sent in HELLO, LIST and OPEN; each side refuses versions it doesn't know.
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 
 pub const HELLO: u8 = 1;
 pub const VIDEO: u8 = 2;
@@ -22,6 +22,8 @@ pub const RESIZE: u8 = 12;
 pub const PLACE: u8 = 13;
 pub const PLACED: u8 = 14;
 pub const SHOW: u8 = 15;
+pub const APPS: u8 = 16;
+pub const LAUNCH: u8 = 17;
 
 /// WINDOW states.
 pub const CLOSED: u8 = 0;
@@ -142,5 +144,15 @@ impl<'a> Fields<'a> {
 
     pub fn u64(&mut self) -> anyhow::Result<u64> {
         Ok(u64::from_le_bytes(self.take()?))
+    }
+
+    pub fn str(&mut self) -> anyhow::Result<String> {
+        let n = self.u16()? as usize;
+        if self.0.len() < n {
+            bail!("message too short");
+        }
+        let (head, rest) = self.0.split_at(n);
+        self.0 = rest;
+        Ok(std::str::from_utf8(head)?.to_string())
     }
 }

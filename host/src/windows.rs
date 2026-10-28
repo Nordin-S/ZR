@@ -1,9 +1,11 @@
 //! The windows offered to the headset, followed as they open, close and change title: every window the policy
 //! allows. Some are also shown, as panels: those matching the targets given on the command line, and those the
-//! user picks on the headset. The rest are only listed (app_id and title, nothing captured) to pick from.
+//! user picks or launches on the headset. The rest are only listed (app_id and title, nothing captured) to pick
+//! from.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::policy::Policy;
 use crate::wl::Client;
@@ -29,9 +31,20 @@ pub enum Change {
 
 pub type Shared = Arc<Mutex<Registry>>;
 
+/// How long after a launch from the headset a new window counts as the launched app's, when its app_id doesn't
+/// say so (web apps, terminal apps: their app_id isn't in the desktop entry).
+const LAUNCH_WINDOW: Duration = Duration::from_secs(15);
+
+/// An app launched from the headset whose window hasn't appeared yet: that window is shown when it does.
+struct Launch {
+    app_ids: Vec<String>,
+    at: Instant,
+}
+
 pub struct Registry {
     policy: Policy,
     targets: Vec<String>,
+    launches: Vec<Launch>,
     windows: Vec<Window>,
     next_id: u32,
     subscribers: Vec<Sender<Change>>,
@@ -42,6 +55,7 @@ impl Registry {
         Self {
             policy,
             targets,
+            launches: Vec::new(),
             windows: Vec::new(),
             next_id: 1,
             subscribers: Vec::new(),
@@ -75,6 +89,36 @@ impl Registry {
             .iter()
             .find(|w| w.id == id)
             .map(|w| w.app_id.clone())
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// An app was launched from the headset: its next window is shown. `app_ids` are what that window's app_id
+    /// may be.
+    pub fn launched(&mut self, app_ids: Vec<String>) {
+        self.launches.push(Launch {
+            app_ids,
+            at: Instant::now(),
+        });
+    }
+
+    /// Whether a new window is one launched from the headset: one whose app_id a launch named, or else the first
+    /// new window after the oldest recent launch.
+    fn take_launch(&mut self, app_id: &str) -> bool {
+        self.launches.retain(|l| l.at.elapsed() < LAUNCH_WINDOW);
+        let named = self
+            .launches
+            .iter()
+            .position(|l| l.app_ids.iter().any(|a| a.eq_ignore_ascii_case(app_id)));
+        match named.or((!self.launches.is_empty()).then_some(0)) {
+            Some(i) => {
+                self.launches.remove(i);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Show a listed window on a panel, or take a shown one off its panel (it stays listed).
@@ -112,8 +156,9 @@ impl Registry {
                     changes.push(Change::Open(w.clone()));
                 }
                 None => {
-                    // The command line decides only at first sight; after that the headset does (SHOW).
-                    let shown = self.targets.iter().any(|t| t == identifier || t == app_id);
+                    // The command line and launches decide only at first sight; after that the headset does (SHOW).
+                    let shown = self.targets.iter().any(|t| t == identifier || t == app_id)
+                        || self.take_launch(app_id);
                     let w = Window {
                         id: self.next_id,
                         identifier: identifier.to_string(),
@@ -281,6 +326,44 @@ mod tests {
         assert_eq!(r.shown(1), None);
 
         assert!(r.set_shown(9, true).is_err());
+    }
+
+    #[test]
+    fn launched_apps_open_shown() {
+        let mut r = registry(&[]);
+        r.sync([("1f", "kitty", "mine")]);
+        let (_, rx) = r.subscribe();
+
+        // Two launches: the window naming one takes that one, whatever the order.
+        r.launched(vec!["org.gnome.Nautilus".into()]);
+        r.launched(vec!["Alacritty".into()]);
+        let rest = [("1f", "kitty", "mine")];
+        r.sync(rest.into_iter().chain([("2a", "alacritty", "zsh")]));
+        let Change::Open(w) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!((w.app_id.as_str(), w.shown), ("alacritty", true));
+        // A web app's window names none: it takes the oldest launch left.
+        let rest = [("1f", "kitty", "mine"), ("2a", "alacritty", "zsh")];
+        r.sync(rest.into_iter().chain([("2b", "chrome-x-Default", "X")]));
+        let Change::Open(w) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(w.shown);
+        // Nothing launched: new windows are only listed.
+        let rest = [
+            ("1f", "kitty", "mine"),
+            ("2a", "alacritty", "zsh"),
+            ("2b", "chrome-x-Default", "X"),
+        ];
+        r.sync(
+            rest.into_iter()
+                .chain([("2c", "org.gnome.Nautilus", "Home")]),
+        );
+        let Change::Open(w) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(!w.shown);
     }
 
     #[test]

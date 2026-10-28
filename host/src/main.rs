@@ -1,3 +1,4 @@
+mod apps;
 mod capture;
 mod gpu;
 mod hyprland;
