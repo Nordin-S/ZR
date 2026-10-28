@@ -210,7 +210,7 @@ multi() {
     echo "streaming ${classes[*]} ${extra[*]} for ${secs}s (Ctrl+C stops early); open the zr app on the Quest"
     sleep "$secs" & wait $! || true
     multi_stop
-    multi_summary "$out" "$n" "$secs" "${extra[@]}"
+    multi_summary "$out" "$n test windows${extra[*]:+ + ${extra[*]}}, ${secs}s"
 }
 
 multi_stop() {
@@ -227,28 +227,39 @@ multi_stop() {
     MULTI_PIDS=() MULTI_BG=()
 }
 
+# Every grep here may match nothing (no errors, no headset), which with pipefail would end the summary early.
 multi_summary() {
-    local out="$1" n="$2" secs="$3"
-    shift 3
+    local out="$1" what="${2:-}"
     echo
-    echo "== $n test windows${*:+ + $*}, ${secs}s; logs in $out"
+    echo "== ${what:+$what; }logs in $out"
     echo "P4 exit: 6+ windows open at a stable headset frame rate"
     # VrApi prints a line a second: FPS=shown/target, and Stale counts frames the compositor had to reuse.
-    grep -o 'FPS=[0-9]*/[0-9]*' "$out/vrapi.log" | awk -F'[=/]' '
+    { grep -o 'FPS=[0-9]*/[0-9]*' "$out/vrapi.log" || true; } | awk -F'[=/]' '
         { n++; s += $2; if (min == "" || $2 + 0 < min) min = $2 + 0; target = $3 }
         END { if (n) printf "headset: fps avg %.1f, min %d, target %d (%d s)\n", s / n, min, target, n
               else print "headset: no VrApi lines (app running? adb connected?)" }'
-    grep -o 'Stale=[0-9]*' "$out/vrapi.log" | awk -F= '{ s += $2 } END { printf "headset: %d stale frames\n", s }'
-    grep -o 'App=[0-9.]*ms' "$out/vrapi.log" | tr -d 'Appms=' | sort -n | awk '
+    { grep -o 'Stale=[0-9]*' "$out/vrapi.log" || true; } | awk -F= '{ s += $2 } END { printf "headset: %d stale frames\n", s }'
+    { grep -o 'App=[0-9.]*ms' "$out/vrapi.log" || true; } | tr -d 'Appms=' | sort -n | awk '
         { v[NR] = $1 } END { if (NR) printf "headset: app GPU time p50 %.2f ms, p95 %.2f ms\n", v[int(NR * 0.5) + 1], v[int(NR * 0.95) + 1] }'
-    echo "windows (zr-host, 5 s reports):"
+    echo "windows (zr-host, 5 s reports; p95s are per report, shown as their median and worst):"
     awk '
+        function median(list,   a, k, i, j, t) {
+            k = split(list, a, " ")
+            for (i = 2; i <= k; i++) for (j = i; j > 1 && a[j - 1] + 0 > a[j] + 0; j--) { t = a[j]; a[j] = a[j - 1]; a[j - 1] = t }
+            return k ? a[int((k + 1) / 2)] : 0
+        }
+        function worst(list,   a, k, i, m) { k = split(list, a, " "); m = 0; for (i = 1; i <= k; i++) if (a[i] + 0 > m) m = a[i] + 0; return m }
+        function p95(line) { return match(line, /p95 [0-9.]+ms/) ? substr(line, RSTART + 4, RLENGTH - 6) + 0 : "" }
         /^window [0-9]+: \[[^]]*\] / { name[$3] = $4; next }
         /^\[[^]]*\] [0-9.]+ fps/ { id = $1; fps[id] += $2; reports[id]++; if (!(id in low) || $2 + 0 < low[id]) low[id] = $2 + 0; next }
-        /presented -> decoded/ && match($0, /p95 [0-9.]+ms/) { v = substr($0, RSTART + 4, RLENGTH - 6) + 0; if (v > p95[id]) p95[id] = v }
-        END { for (id in reports) printf "  %s %s fps avg %.1f, min %.1f; presented->decoded p95 worst %.1f ms (%d reports)\n",
-                id, name[id], fps[id] / reports[id], low[id], p95[id], reports[id] }' "$out/host.log" | sort -k2
-    grep -E "refused|ended|couldn't|dropped|error" "$out/host.log" | sort | uniq -c | sort -rn | head -8 | sed 's/^/  host: /'
+        /presented -> sent/ { sent[id] = sent[id] " " p95($0) }
+        /presented -> decoded/ { dec[id] = dec[id] " " p95($0) }
+        END { for (id in reports)
+                printf "  %s %s fps avg %.1f, min %.1f; p95 sent %.1f/%.1f ms, decoded %.1f/%.1f ms (%d reports)\n",
+                    id, name[id], fps[id] / reports[id], low[id], median(sent[id]), worst(sent[id]),
+                    median(dec[id]), worst(dec[id]), reports[id] }' "$out/host.log" | sort -k2
+    { grep -E "refused|ended|couldn't|dropped|error" "$out/host.log" || true; } | sort | uniq -c | sort -rn | head -8 |
+        sed 's/^/  host: /'
     awk -F', *' 'NF >= 6 && $3 ~ /^[0-9]+$/ { n++; enc += $3; if ($3 > encmax) encmax = $3; if ($4 > sess) sess = $4; gpu += $2 }
         END { if (n) printf "GPU: util avg %.0f%%, NVENC avg %.0f%% max %d%%, sessions max %d\n", gpu / n, enc / n, encmax, sess
               else print "GPU: no nvidia-smi samples" }' "$out/gpu.csv"
@@ -267,6 +278,7 @@ case "${1:-help}" in
     probe) "$root/host/target/release/zr-host" probe ;;
     stream) shift && stream "$@" ;;
     multi) shift && multi "$@" ;;
+    multi-report) multi_summary "${2:?usage: ./dev.sh multi-report logs/multi-<time>}" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
     logs) adb logcat -s zr Unity ;;
     *)
@@ -286,6 +298,8 @@ usage: ./dev.sh <command>
   multi [n] [secs] [win...]
                   P4 exit test: open n test windows (default 6), stream them (and any win named) for secs
                   (default 120), then summarise headset fps, per-window fps/latency, NVENC and CPU (logs/)
+  multi-report <dir>
+                  the summary again, from a multi run's logs
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)
