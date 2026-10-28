@@ -241,6 +241,16 @@ Goal: replace Quickshell's role inside VR, under user control.
   - [x] Launcher in the hand menu (Apps page, right stick scrolls): desktop entries as menus show them, minus apps
         the policy denies by app_id; launched with `uwsm-app`, and the window opens on a panel (wire v8 APPS /
         LAUNCH). Verified on the headset 2026-10-28 with a native app and an Omarchy web app. No icons yet
+  - [x] Status line (clock, battery, Wi-Fi, volume, now playing) and Wi-Fi, Bluetooth, Sound pages: zr-host polls
+        UPower, NetworkManager, BlueZ, MPRIS (D-Bus) and wpctl once a second, sends changes (wire v9 STATUS) and
+        acts on ACTION; `hide_modules` in the policy keeps a module off the headset. One poll of all five ≈ 28 ms
+        of a 1 s period (`zr-host probe`, whole run). Verified on the headset 2026-10-29: volume, mute, media
+        keys, Bluetooth disconnect. Not yet exercised there: Wi-Fi toggle/connect, Bluetooth connect/power.
+        Joining an unsaved network waits for text input in VR
+  - [ ] Bar mirror (feasibility first): stream zr-0's own Omarchy bar, and the panels it opens, as a VR strip with
+        input through zr-hypr, so every bar plugin (first- and third-party, added later too) works in VR unchanged.
+        Unknowns: capturing layer surfaces (zr-0 output crop, or zr-hypr), zr-hypr input to layer surfaces, where
+        popups go. If it works, it replaces the native tray below
 - [ ] Hand menu on the left controller, operated with the right ray (later hands), replacing the console's own
       toggle: View (debug console on/off), Theme (switch and edit panel themes, from `ZrPanelTheme` assets). Theme
       switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
@@ -254,7 +264,12 @@ Goal: replace Quickshell's role inside VR, under user control.
 - [ ] Omarchy theme → VR UI theme sync
 
 Order: policy file → hand menu + window switcher (show listed windows) → launcher → status (clock, battery,
-network), volume, media → notifications → tray → theme sync → exit test.
+Wi-Fi, Bluetooth), volume, media → bar mirror test → notifications → tray (unless the bar mirror covers it) → theme
+sync → exit test.
+
+Later, with the VR UI polish: the hand menu's main page as a dashboard the user arranges, a futuristic wrist hub.
+Modules (status, media, windows, bar-mirror widgets) as tiles dragged into place with the ray, layout kept by
+zr-host like panel layouts.
 
 **Exit:** a full session works without taking the headset off to use the desktop shell. Denied windows
 never leave the host (verified).

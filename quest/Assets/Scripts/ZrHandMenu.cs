@@ -3,11 +3,15 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// The hand menu above the left controller, opened and closed with a tap on the left menu button and operated with
-/// the right controller's ray and trigger. The main page has the debug console on or off and leads to two lists,
-/// scrolled with the right stick while the ray is on the menu:
+/// the right controller's ray and trigger. The main page starts with a status line (clock, battery, Wi-Fi, volume)
+/// and has the debug console on or off; it leads to:
 /// - Windows: every window the host offers, those on panels marked; trigger shows a window on a panel or takes it
 ///   off.
 /// - Apps: the launcher; trigger starts the app, its window opens on a panel, and the menu closes.
+/// - Wi-Fi, Bluetooth: on or off, and the saved networks in range or the paired devices to connect to.
+/// - Sound: volume (right stick left and right on its row), mute, and the media player's controls.
+/// Long lists scroll with the right stick while the ray is on the menu. The host's status modules feed these
+/// (proto/wire.md, STATUS); a page whose module is unavailable isn't offered.
 ///
 /// An overlay layer like the console (ZrLayerCanvas), in front of the panels and behind the pointer, so the dot
 /// shows where the ray is. While the ray is on the menu, panels behind it get no input ([Covers]).
@@ -24,6 +28,9 @@ public class ZrHandMenu : MonoBehaviour
     const int MaxLabel = 44;
     // List rows scrolled per second at full stick deflection.
     const float RowsPerSecond = 12f;
+    // Volume change at full stick deflection, in percent per second, and the fastest the host is asked to follow.
+    const float VolumePerSecond = 60f;
+    const float VolumeSendSeconds = 0.1f;
     static readonly Color Background = new Color(0.05f, 0.05f, 0.08f, 1);
     static readonly Color Hover = new Color(0.25f, 0.3f, 0.45f, 1);
     static readonly Color Header = new Color(0.6f, 0.6f, 0.7f, 1);
@@ -35,11 +42,16 @@ public class ZrHandMenu : MonoBehaviour
     Transform aim;
     readonly List<Image> rowBackgrounds = new List<Image>();
     readonly List<Text> rowTexts = new List<Text>();
-    // What each row does when picked; null for a header.
+    // What each row does when picked, and every frame the ray is on it; both null for a header.
     readonly List<System.Action> actions = new List<System.Action>();
+    readonly List<System.Action> hovers = new List<System.Action>();
     int hovered = -1;
+    // The volume while the stick is changing it, ahead of the host's answer; -1 when not.
+    float volume = -1;
+    float volumeChangedAt, volumeSentAt;
+    int volumeSent = -1;
 
-    enum Page { Main, Windows, Apps }
+    enum Page { Main, Windows, Apps, Wifi, Bluetooth, Sound }
     Page page = Page.Main;
     float scroll; // first list row shown, in rows
 
@@ -110,11 +122,25 @@ public class ZrHandMenu : MonoBehaviour
         if (on)
         {
             ZrPointer.Show(point, layer.Quad.rotation, Vector3.Distance(aim.position, point));
-            if (row < actions.Count && actions[row] != null)
+            if (row < actions.Count && (actions[row] != null || hovers[row] != null))
                 hovered = row;
         }
-        if (hovered >= 0 && OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, OVRInput.Controller.RTouch))
-            actions[hovered]();
+        if (hovered >= 0)
+        {
+            hovers[hovered]?.Invoke();
+            if (actions[hovered] != null && OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, OVRInput.Controller.RTouch))
+                actions[hovered]();
+        }
+        // Here rather than while the stick moves, so the value it stops at is sent too.
+        if (volume >= 0 && (int)volume != volumeSent && Time.time - volumeSentAt >= VolumeSendSeconds)
+        {
+            volumeSent = (int)volume;
+            volumeSentAt = Time.time;
+            desktop.Act("volume", "set", volumeSent.ToString());
+        }
+        // The host's volume again once the user has let go of it.
+        if (volume >= 0 && Time.time - volumeChangedAt > 1)
+            volume = -1;
         for (int i = 0; i < MaxRows; i++)
             rowBackgrounds[i].color = i == hovered ? Hover : Background;
     }
@@ -136,40 +162,71 @@ public class ZrHandMenu : MonoBehaviour
     void Build()
     {
         actions.Clear();
+        hovers.Clear();
         int n = 0;
-        void Row(string label, System.Action action)
+        void Row(string label, System.Action action, System.Action hover = null)
         {
             if (n >= MaxRows)
                 return;
             if (label.Length > MaxLabel)
                 label = label.Substring(0, MaxLabel - 1) + "…";
             rowTexts[n].text = label;
-            rowTexts[n].color = action != null ? Color.white : Header;
+            rowTexts[n].color = action != null || hover != null ? Color.white : Header;
             actions.Add(action);
+            hovers.Add(hover);
             n++;
         }
-        // A list below a back row, from the scroll position.
-        void List(string title, int count, System.Action<int> row)
+        // A list below a back row, from the scroll position, after `fixedRows` rows that don't scroll.
+        void List(string title, int count, System.Action<int> row, System.Action fixedRows = null, int fixedCount = 0)
         {
-            int visible = MaxRows - 1;
+            Row($"‹ {title}", () => Go(Page.Main));
+            fixedRows?.Invoke();
+            int visible = MaxRows - 1 - fixedCount;
             scroll = Mathf.Clamp(scroll, 0, Mathf.Max(0, count - visible));
             int first = (int)scroll;
             int last = Mathf.Min(count, first + visible);
-            Row(count > visible ? $"‹ {title}   {first + 1}–{last} of {count}" : $"‹ {title}", () => Go(Page.Main));
+            if (count > visible)
+                rowTexts[0].text = $"‹ {title}   {first + 1}–{last} of {count}";
             for (int i = first; i < last; i++)
                 row(i);
         }
 
+        if (desktop == null)
+        {
+            Row($"Console: {(ZrConsole.Shown ? "on" : "off")}", () => ZrConsole.Shown = !ZrConsole.Shown);
+            Clear(n);
+            return;
+        }
+        var battery = Module("battery");
+        var wifi = Module("wifi");
+        var bluetooth = Module("bluetooth");
+        var sound = Module("volume");
+        var media = Module("media");
         switch (page)
         {
             case Page.Main:
+            {
+                var status = new List<string> { System.DateTime.Now.ToString("HH:mm") };
+                if (battery != null)
+                    status.Add($"{battery[0][0]}%{(battery[0][1] == "charging" ? " ↑" : "")}");
+                if (wifi != null)
+                    status.Add(wifi[0][0] != "1" ? "Wi-Fi off" : wifi[0][1] != "" ? wifi[0][1] : "no Wi-Fi");
+                if (sound != null)
+                    status.Add(sound[0][1] == "1" ? "muted" : $"vol {sound[0][0]}%");
+                Row(string.Join("   ", status), null);
+                if (media != null && media[0][2] != "")
+                    Row($"{(media[0][1] == "Playing" ? "►" : "||")} {media[0][2]}", null);
+                Row($"Windows ({desktop.Windows.Count})  ›", () => Go(Page.Windows));
+                Row($"Apps ({desktop.Apps.Count})  ›", () => Go(Page.Apps));
+                if (wifi != null)
+                    Row("Wi-Fi  ›", () => Go(Page.Wifi));
+                if (bluetooth != null)
+                    Row("Bluetooth  ›", () => Go(Page.Bluetooth));
+                if (sound != null || media != null)
+                    Row("Sound  ›", () => Go(Page.Sound));
                 Row($"Console: {(ZrConsole.Shown ? "on" : "off")}", () => ZrConsole.Shown = !ZrConsole.Shown);
-                if (desktop != null)
-                {
-                    Row($"Windows ({desktop.Windows.Count})  ›", () => Go(Page.Windows));
-                    Row($"Apps ({desktop.Apps.Count})  ›", () => Go(Page.Apps));
-                }
                 break;
+            }
             case Page.Windows:
                 var windows = new List<KeyValuePair<int, ZrDesktop.Window>>(desktop.Windows);
                 List("Windows", windows.Count, i =>
@@ -190,9 +247,87 @@ public class ZrHandMenu : MonoBehaviour
                     });
                 });
                 break;
+            case Page.Wifi:
+                if (wifi == null)
+                {
+                    Go(Page.Main);
+                    break;
+                }
+                bool wifiOn = wifi[0][0] == "1";
+                // Saved networks in range, after the summary line; a filled dot marks the one connected.
+                List("Wi-Fi", wifi.Length - 1, i =>
+                {
+                    var net = wifi[i + 1];
+                    bool current = net[1] == wifi[0][1];
+                    Row($"{(current ? "●" : "○")} {net[1]}   {net[2]}%", current ? null : () => desktop.Act("wifi", "connect", net[0]));
+                }, () => Row($"Wi-Fi: {(wifiOn ? "on" : "off")}", () => desktop.Act("wifi", "enable", wifiOn ? "0" : "1")), 1);
+                break;
+            case Page.Bluetooth:
+                if (bluetooth == null)
+                {
+                    Go(Page.Main);
+                    break;
+                }
+                bool btOn = bluetooth[0][0] == "1";
+                // Paired devices; a filled dot marks the connected ones, and trigger connects or disconnects.
+                List("Bluetooth", bluetooth.Length - 1, i =>
+                {
+                    var d = bluetooth[i + 1];
+                    bool connected = d[1] == "1";
+                    Row($"{(connected ? "●" : "○")} {d[2]}", () => desktop.Act("bluetooth", connected ? "disconnect" : "connect", d[0]));
+                }, () => Row($"Bluetooth: {(btOn ? "on" : "off")}", () => desktop.Act("bluetooth", "power", btOn ? "0" : "1")), 1);
+                break;
+            case Page.Sound:
+                Row("‹ Sound", () => Go(Page.Main));
+                if (sound != null)
+                {
+                    int host = int.Parse(sound[0][0]);
+                    Row($"Volume: {(volume >= 0 ? (int)volume : host)}%   ‹ stick ›", null, () => ChangeVolume(host));
+                    Row($"Mute: {(sound[0][1] == "1" ? "on" : "off")}", () => desktop.Act("volume", "mute"));
+                }
+                if (media != null)
+                {
+                    Row($"{media[0][0]}: {media[0][1]}", null);
+                    if (media[0][2] != "")
+                        Row(media[0][3] != "" ? $"{media[0][2]} — {media[0][3]}" : media[0][2], null);
+                    Row(media[0][1] == "Playing" ? "Pause" : "Play", () => desktop.Act("media", "play-pause"));
+                    Row("Next", () => desktop.Act("media", "next"));
+                    Row("Previous", () => desktop.Act("media", "previous"));
+                }
+                break;
         }
-        for (int i = n; i < MaxRows; i++)
+        Clear(n);
+    }
+
+    void Clear(int from)
+    {
+        for (int i = from; i < MaxRows; i++)
             rowTexts[i].text = "";
+    }
+
+    /// A status module's lines, each split into fields; null when the host has it unavailable.
+    string[][] Module(string name)
+    {
+        if (!desktop.Status.TryGetValue(name, out var state) || state == "")
+            return null;
+        var lines = state.Split('\n');
+        var fields = new string[lines.Length][];
+        for (int i = 0; i < lines.Length; i++)
+            fields[i] = lines[i].Split('\t');
+        return fields;
+    }
+
+    /// While the ray is on the volume row: the right stick's left and right change the volume, shown at once; Update
+    /// sends it to the host at most every VolumeSendSeconds.
+    void ChangeVolume(int host)
+    {
+        float x = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, OVRInput.Controller.RTouch).x;
+        if (Mathf.Abs(x) <= 0.2f)
+            return;
+        if (volume < 0)
+            volume = host;
+        volume = Mathf.Clamp(volume + x * VolumePerSecond * Time.deltaTime, 0, 100);
+        volumeChangedAt = Time.time;
     }
 
     /// Where the ray meets the open menu, and the row there (rows count from the top, past the padding).

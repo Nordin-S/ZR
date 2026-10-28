@@ -1,4 +1,4 @@
-# zr wire protocol v8
+# zr wire protocol v9
 
 The host listens on `127.0.0.1:7600`; over USB the headset reaches it through `adb reverse tcp:7600 tcp:7600`.
 The headset opens one connection for the window list and one per window it shows. Separate connections keep
@@ -17,7 +17,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | HELLO | host → headset | `u16 version` (8), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
+| 1 | HELLO | host → headset | `u16 version` (9), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
 | 3 | PING | headset → host | `u64 t0 hs_ns` |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
@@ -34,6 +34,8 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 15 | SHOW | headset → host | `u32 window`, `u8 shown` (1 show on a panel, 0 take off its panel): the user picked the window in the switcher |
 | 16 | APPS | host → headset | `u16 count`, then per app `str id` (desktop entry id), `str name`: the launcher's apps, sorted by name; sent once on the window-list connection, after the initial windows |
 | 17 | LAUNCH | headset → host | `str id`: start this app (one APPS offered); its window opens shown |
+| 18 | STATUS | host → headset | `str module`, `str state`: a status module's state (below); on the window-list connection after APPS, then whenever it changes |
+| 19 | ACTION | headset → host | `str module`, `str action`, `str arg`: act on a status module (below) |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes).
 ## Flow
@@ -52,6 +54,18 @@ Launcher: after the initial windows the host sends APPS: the desktop entries a l
 whose windows the policy denies by app_id. LAUNCH starts one (`uwsm-app`, as the desktop does). The next new window
 whose app_id the entry names (StartupWMClass, entry id, Exec program) is shown; failing that, the first new window
 within 15 s of the launch, since web and terminal apps get app_ids no entry names.
+
+Status modules: the host polls them once a second (and right after an ACTION) and sends a module's state when it
+changes. A state is lines of tab-separated fields: a summary line, then list items. Empty means unavailable, or
+hidden by the policy's `hide_modules`.
+
+| Module | State | Actions (`action arg`) |
+|---|---|---|
+| battery | `percent, charging\|discharging\|full\|empty\|unknown, minutes left` (empty if unknown) | none |
+| wifi | `enabled 0\|1, ssid connected to, signal %`; per saved network in range, strongest first: `connection, ssid, signal %` | `enable 0\|1`, `connect <connection>` |
+| bluetooth | `powered 0\|1`; per paired device, connected first: `device, connected 0\|1, name` | `power 0\|1`, `connect <device>`, `disconnect <device>` |
+| volume | `percent, muted 0\|1` (default output) | `set <percent>`, `mute` (toggles) |
+| media | `player, Playing\|Paused\|Stopped, title, artist` (the playing player, else the first) | `play-pause`, `next`, `previous` |
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or
@@ -106,7 +120,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 

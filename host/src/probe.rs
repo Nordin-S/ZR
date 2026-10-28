@@ -4,6 +4,7 @@
 use crate::apps;
 use crate::hyprland;
 use crate::policy::Policy;
+use crate::status;
 use crate::wl::Client;
 
 /// Globals the P1 capture path depends on, with the minimum version we use.
@@ -51,6 +52,8 @@ pub fn run() -> anyhow::Result<()> {
         }
         println!("✗ = denied: never listed or captured for the headset");
     }
+    println!("\nstatus modules:");
+    status::print(|m| policy.shows_module(m));
     let apps = apps::scan(&policy);
     println!("\n{} apps in the launcher:", apps.len());
     for a in &apps {

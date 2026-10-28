@@ -32,6 +32,16 @@ public class ZrDesktop : MonoBehaviour
     /// The launcher's apps from the host, by name: (desktop entry id, name).
     public readonly List<(string Id, string Name)> Apps = new List<(string, string)>();
 
+    /// Status modules by name (battery, wifi, ...): their state as the host sent it (proto/wire.md, STATUS).
+    public readonly Dictionary<string, string> Status = new Dictionary<string, string>();
+
+    /// Act on a status module (proto/wire.md, ACTION); the new state follows from the host.
+    public void Act(string module, string action, string arg = "")
+    {
+        windows?.Call("action", module, action, arg);
+        Debug.Log($"zr: {module} {action} {arg}");
+    }
+
     /// Ask the host to start an app; its window opens on a panel.
     public void Launch(string id)
     {
@@ -81,6 +91,7 @@ public class ZrDesktop : MonoBehaviour
                 foreach (var id in new List<int>(panels.Keys))
                     Close(id);
                 Windows.Clear();
+                Status.Clear();
                 break;
             case "open":
             case "list":
@@ -95,6 +106,13 @@ public class ZrDesktop : MonoBehaviour
                 else
                     // No longer shown (or never was): its stream ends on the host, and its panel goes.
                     Close(id);
+                break;
+            }
+            case "status":
+            {
+                // The state keeps its own tabs and newlines.
+                string[] g = e.Split(new[] { '\t' }, 3);
+                Status[g[1]] = g.Length > 2 ? g[2] : "";
                 break;
             }
             case "apps":

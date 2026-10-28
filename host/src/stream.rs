@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ use crate::input::{self, Pointer, Run, Runs, SharedRuns};
 use crate::layout::{self, Layout, Pose};
 use crate::policy::Policy;
 use crate::stats::Samples;
+use crate::status;
 use crate::windows::{self, Change};
 use crate::wire::{self, Fields, Message};
 use crate::wl::monotonic_ns;
@@ -63,6 +64,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     let exits = catch_exit_signals()?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     println!("policy: {}", policy.source);
+    let status = status::watch(|m| policy.shows_module(m));
     let windows = windows::watch(policy, targets)?;
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
@@ -80,7 +82,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     }
     spawn_exit(exits, headless.clone());
     println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
-    let result = accept(listener, windows, headless.clone(), layout);
+    let result = accept(listener, windows, status, headless.clone(), layout);
     if let Some(h) = headless {
         h.release();
     }
@@ -90,12 +92,14 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
 fn accept(
     listener: TcpListener,
     windows: windows::Shared,
+    status: status::Shared,
     headless: Option<Arc<Headless>>,
     layout: layout::Shared,
 ) -> anyhow::Result<()> {
     loop {
         let (sock, peer) = listener.accept()?;
         let windows = windows.clone();
+        let status = status.clone();
         let headless = headless.clone();
         let layout = layout.clone();
         // A failed session (headset gone, window closed) never stops the server or the other windows.
@@ -106,7 +110,7 @@ fn accept(
             };
             let name = what.to_string();
             println!("{name}: started");
-            match what.serve(&windows, headless, &layout) {
+            match what.serve(&windows, &status, headless, &layout) {
                 Ok(()) => println!("{name}: ended"),
                 Err(e) => println!("{name}: ended: {e:#}"),
             }
@@ -228,11 +232,12 @@ impl Session {
     fn serve(
         self,
         windows: &windows::Shared,
+        status: &status::Shared,
         headless: Option<Arc<Headless>>,
         layout: &layout::Shared,
     ) -> anyhow::Result<()> {
         match self {
-            Session::List(sock) => list(windows, layout, sock),
+            Session::List(sock) => list(windows, status, layout, sock),
             Session::Window(id, identifier, sock) => {
                 serve(windows, id, &identifier, sock, headless)
             }
@@ -266,9 +271,11 @@ fn open(windows: &windows::Shared, mut sock: TcpStream) -> anyhow::Result<Sessio
 
 /// Send the window list and the launcher's apps, then every window change, until the headset hangs up. A new
 /// window's WINDOW is followed by PLACE when a pose was saved for it; the headset answers each finished move or
-/// resize with PLACED, and sends SHOW and LAUNCH when the user picks a window or an app.
+/// resize with PLACED, and sends SHOW and LAUNCH when the user picks a window or an app. The status modules follow
+/// as STATUS, and ACTION acts on them.
 fn list(
     windows: &windows::Shared,
+    status: &status::Shared,
     layout: &layout::Shared,
     mut sock: TcpStream,
 ) -> anyhow::Result<()> {
@@ -302,9 +309,23 @@ fn list(
     let policy = windows.lock().unwrap().policy().clone();
     let apps = apps::scan(&policy);
     apps_message(&apps).send(&mut sock)?;
+    let (modules, module_changes) = status.lock().unwrap().subscribe();
+    for (module, state) in modules {
+        status_message(&module, &state).send(&mut sock)?;
+    }
+    // One queue for both, so neither waits on the other.
+    let (tx, out) = mpsc::channel();
+    forward(changes, tx.clone(), Out::Window);
+    forward(module_changes, tx, |(m, s)| Out::Status(m, s));
+
     let gone = Arc::new(AtomicBool::new(false));
     let mut reader = sock.try_clone()?;
-    let (flag, windows, layout) = (gone.clone(), windows.clone(), layout.clone());
+    let (flag, windows, status, layout) = (
+        gone.clone(),
+        windows.clone(),
+        status.clone(),
+        layout.clone(),
+    );
     std::thread::spawn(move || {
         // Ends with the connection: a read error is the headset going away.
         while let Ok((kind, payload)) = wire::read(&mut reader) {
@@ -312,6 +333,7 @@ fn list(
                 wire::PLACED => save_placed(&windows, &layout, &payload),
                 wire::SHOW => show(&windows, &payload),
                 wire::LAUNCH => launch(&windows, &apps, &payload),
+                wire::ACTION => action(&status, &payload),
                 other => Err(anyhow::anyhow!(
                     "unexpected message type {other} on the window list"
                 )),
@@ -323,13 +345,46 @@ fn list(
         flag.store(true, Ordering::Relaxed);
     });
     while !gone.load(Ordering::Relaxed) {
-        match changes.recv_timeout(Duration::from_secs(1)) {
-            Ok(change) => send(&mut sock, change)?,
+        match out.recv_timeout(Duration::from_secs(1)) {
+            Ok(Out::Window(change)) => send(&mut sock, change)?,
+            Ok(Out::Status(module, state)) => status_message(&module, &state).send(&mut sock)?,
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => bail!("window registry gone"),
+            Err(RecvTimeoutError::Disconnected) => bail!("window registry and status gone"),
         }
     }
     Ok(())
+}
+
+/// What the window-list connection sends after the initial list.
+enum Out {
+    Window(Change),
+    Status(String, String),
+}
+
+/// Ends when either side does: the source dropping its subscribers, or the connection its queue.
+fn forward<T: Send + 'static>(
+    from: Receiver<T>,
+    to: Sender<Out>,
+    wrap: impl Fn(T) -> Out + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        for v in from {
+            if to.send(wrap(v)).is_err() {
+                return;
+            }
+        }
+    });
+}
+
+fn status_message(module: &str, state: &str) -> Message {
+    Message::new(wire::STATUS).str(module).str(state)
+}
+
+/// ACTION: the user did something to a status module on the headset (a toggle, the volume, a media key).
+fn action(status: &status::Shared, payload: &[u8]) -> anyhow::Result<()> {
+    let mut f = Fields::new(payload);
+    let (module, action, arg) = (f.str()?, f.str()?, f.str()?);
+    status::act(status, &module, &action, &arg)
 }
 
 /// SHOW: the user picked a window on the headset to show on a panel, or took one off its panel.
@@ -865,6 +920,7 @@ mod tests {
             let (sock, _) = listener.accept().unwrap();
             let _ = open(&shared, sock).unwrap().serve(
                 &shared,
+                &status::none(),
                 None,
                 &Arc::new(Mutex::new(Layout::empty(None))),
             );
@@ -945,7 +1001,9 @@ mod tests {
         let (shared, kept) = (registry.clone(), layout.clone());
         std::thread::spawn(move || {
             let (sock, _) = listener.accept().unwrap();
-            let _ = open(&shared, sock).unwrap().serve(&shared, None, &kept);
+            let _ = open(&shared, sock)
+                .unwrap()
+                .serve(&shared, &status::none(), None, &kept);
         });
 
         let mut headset = TcpStream::connect(addr).unwrap();
