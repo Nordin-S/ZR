@@ -9,7 +9,7 @@ headset-rendered 3D space.
 |---|---|---|
 | Rendering topology | **Headset renders the scene (Option B)**; host streams individual windows | Head tracking is native/local; only window *content* crosses the network |
 | Headset app | **Unity 6 LTS + Meta XR SDK** + native Android plugin for video | See "Engine choice" |
-| Window capture | **Start:** `ext-image-copy-capture-v1` (foreign-toplevel source) → dmabuf. **Target:** Hyprland plugin (`zr-hypr`) with direct client-buffer access | Capture path stays as fallback when the plugin ABI breaks |
+| Window capture | `ext-image-copy-capture-v1` (foreign-toplevel source) → dmabuf | Changed 2026-10-28: the target was direct client-buffer access through `zr-hypr`. Measured, Hyprland's copy costs p50 0.15 ms GPU per 1250x750 frame and 0.25 ms at 4K (~1-1.5% GPU per window at 60 fps), and most of its ~1 ms latency is waiting, not copying. That doesn't pay for explicit sync with every client and redoing what the copy composes (subsurfaces, popups, cursor). Parked in the roadmap's polish pass |
 | Encode | NVENC **HEVC** low-latency, per window | Turing: no AV1 encode; Quest 2: no AV1 decode |
 | Input | **Start:** uinput (absolute tablet + keyboard). **Target:** plugin injects per-surface (no cursor/focus stealing) | P5 per-surface pointer done 2026-10-28; uinput stays as the fallback (see Inbound pipeline) |
 | Pointer feedback | **Headset draws the pointer** (a dot overlay layer at the ray hit, in front of the panels) | Changed 2026-10-28: was "no separate pointer on the headset; the captured cursor is the feedback". With P5 input the desktop cursor doesn't move, so frames carry none. The dot also tracks the current ray instead of lagging by a stream round trip |
@@ -36,7 +36,7 @@ headset-rendered 3D space.
 ```
 zr/
 ├─ host/        zr-host   Rust daemon: capture, encode, transport, input, scene-state authority, shell bridge
-├─ hypr/        zr-hypr   Hyprland plugin (C++): zero-copy buffers, per-surface input, offscreen control
+├─ hypr/        zr-hypr   Hyprland plugin (C++): per-surface input, offscreen control, frame pacing
 ├─ ctl/         zr-ctl    CLI for Hyprland keybinds / scripting (talks to zr-host over a unix socket)
 ├─ proto/                 Wire schema shared by Rust and C# (protobuf for control; raw NAL units for video)
 ├─ quest/       Unity project (zr-quest)
@@ -47,7 +47,7 @@ zr/
 ## Outbound pipeline (window → headset)
 
 ```
-client wl_buffer ──(compositor blit, P1 | direct import, P5)──▶ dmabuf (NVIDIA, GBM)
+client wl_buffer ──(Hyprland re-renders the window into our buffer)──▶ dmabuf (NVIDIA, GBM)
    ──▶ CUDA external-memory import ──▶ NVENC HEVC (low-latency, intra-refresh, no B-frames)
    ──▶ framed NAL units + {frame_id, capture_ts} on the window's own connection (geometry per HELLO)
    ──▶ adb-reverse TCP (USB) | UDP+FEC (Wi-Fi)

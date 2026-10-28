@@ -151,7 +151,6 @@ user judged it enough to move on).
 ## P5 — Hyprland plugin `zr-hypr`
 Goal: maximum control and minimum overhead. Developed in nested Hyprland, then loaded at runtime.
 
-- [ ] Direct client-buffer access (skip the compositor blit) with explicit sync
 - [x] Per-surface input injection: no cursor movement or focus stealing on the physical desktop
       (`zr pointer` / `zr scroll` on Hyprland's IPC socket; the headset draws its own pointer dot. Tested
       2026-10-28 on zr-0 with the headset, two GTK test windows logging what they get (`logs/p5-input/`):
@@ -161,11 +160,17 @@ Goal: maximum control and minimum overhead. Developed in nested Hyprland, then l
       position lookup P3 made per event, so input needs no channel of its own. Unloading the plugin mid-session
       switched both windows to uinput on their next event, with zr-host running on)
 - [ ] Offscreen/unmapped window control; frame-callback pacing tied to headset refresh
-- [ ] Version handshake with `zr-host`; automatic fallback to P1/P3 paths
+      (Headset wait measured 2026-10-28, `logs/p5-wait/`: one 60 fps mpv window, headset at 72 Hz (13.91 ms),
+      13 reports of 5 s from `Stream.kt`. Decoded → next display refresh p50 6.8, p95 13.2 ms: spread evenly over
+      the refresh period, as expected with no pacing. Decoded → rendered, the codec's own report of when the
+      overlay's consumer took the frame: p50 15.8, p95 22.1 ms, against presented → decoded p50 8.1 ms on the
+      host. Pacing frames to just before the compositor takes them could win up to ~6 ms p50 and ~12 ms p95;
+      apps that draw on frame callbacks (browsers, terminals) can follow it, fixed-rate video can't)
+- [x] Version handshake with `zr-host`; automatic fallback to P1/P3 paths
       (handshake done: `zr version` on Hyprland's IPC socket, checked at `zr-host stream` and `probe` start.
       Tested in nested Hyprland 0.56.2: no plugin, plugin loaded, plugin unloaded, and a plugin speaking
       protocol 2 each give the right answer. Input falls back to uinput when the plugin goes away mid-session
-      (tested live); direct buffer access needs the same fallback when it lands)
+      (tested live))
 
 P1 baseline (2026-10-28, `logs/p5-baseline/`): GPU-rendered 60 fps test windows (mpv testsrc2) streamed to the
 headset at ~59.5 fps; `zr-host capture` of one of them alongside for the host stages; GPU load from nvidia-smi.
@@ -200,7 +205,10 @@ Open: zr-host crashed once (SIGSEGV in a thread of NVIDIA's `libnvcuvid`, no zr-
 right after a panel was resized twice within a second (1047x651 → 1730x997 → 1730x998), each resize
 recreating the encoder. First crash on record; not reproduced yet. Core dump of 2026-10-28 21:02.
 
-**Exit:** measured latency/GPU-time improvement over P1. Physical cursor unaffected by VR input.
+Direct client-buffer access (skip Hyprland's copy) was a P5 item until 2026-10-28; moved to the polish pass, since
+the copy measured above leaves it little to win (see ARCHITECTURE.md, Window capture).
+
+**Exit:** measured latency improvement over P1 (from frame pacing). Physical cursor unaffected by VR input.
 A plugin failure leaves the session usable (falls back automatically).
 
 ## P6 — VR shell & policy
@@ -246,7 +254,10 @@ A pet/avatar reacts to scene and desktop events.
 ## Polish pass (after the roadmap)
 Once the phases are through, go back over every part and refine it. Collected as they come up:
 
-- No drawn ray or hit dot on the headset; the streamed cursor is the only aiming feedback
+- No drawn ray on the headset; the hit dot (P5) is the only aiming feedback
+- Direct client-buffer access, moved out of P5: worth it only if ~0.15-0.25 ms GPU per frame or up to ~1 ms of
+  latency comes to matter (many windows, the Wi-Fi budget). Needs explicit sync with each client, its own
+  composition of subsurfaces and popups, and the capture fallback
 - Ray uses the controller's grip pose, not a dedicated pointer pose
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
 - Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
