@@ -241,6 +241,12 @@ frames still wait for zr-0's timer. mpv 0.41 does this on every frame; Chromium 
 barrier. For those apps the lever is zr-0's own refresh timing, which stage 2 has to take on: pacing frame
 callbacks alone doesn't move a FIFO barrier.
 
+**Stage 2 deferred (2026-10-28).** It needs the moment the Quest's compositor takes a panel's frame, and nothing
+available shows it. Choreographer gives the display refreshes; the decoder's rendered report
+(`setOnFrameRenderedListener`) came ~15 ms after decode whatever the refresh phase, so it marks the next frame's
+arrival, not the latch. Pacing to a guessed latch would cost a whole refresh per frame if the guess is late,
+against at most ~6 ms p50 to win. Parked in the roadmap's polish pass with a way to measure the latch.
+
 ## Shell bridge (VR replacement for Quickshell surfaces)
 
 Omarchy's shell runs from `/usr/share/omarchy/shell` and owns `org.freedesktop.Notifications` and the

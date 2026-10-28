@@ -296,7 +296,6 @@ class Stream(private val host: String, private val port: Int, private val window
             format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             codec.configure(format, target, null, 0)
-            codec.setOnFrameRenderedListener({ _, ptsUs, renderedAt -> waits.rendered((ptsUs / FRAME_US).toInt(), renderedAt) }, FrameTiming.handler)
             codec.start()
             logLoad(codec, w, h, active.incrementAndGet(), activePixels.addAndGet(pixels))
             drainer = thread(name = "zr-decode-out") { drain(codec, out, received, alive, shown) }
@@ -333,7 +332,7 @@ class Stream(private val host: String, private val port: Int, private val window
                 framesDecoded++
                 val frameId = (info.presentationTimeUs / FRAME_US).toInt()
                 shownFrame = frameId.toLong() and 0xffffffffL
-                waits.decoded(frameId, decoded)
+                waits.decoded(decoded)
                 val offset = clock.offset ?: continue
                 send(out, REPORT, 20) {
                     it.putInt(frameId)
@@ -417,7 +416,7 @@ private fun logLoad(codec: MediaCodec, w: Int, h: Int, decoders: Int, pixels: Lo
  * headset's display; its callbacks run on a thread of their own so Unity's frames never delay them.
  */
 private object FrameTiming {
-    val handler: Handler = HandlerThread("zr-frame-timing").apply { start() }.let { Handler(it.looper) }
+    private val handler: Handler = HandlerThread("zr-frame-timing").apply { start() }.let { Handler(it.looper) }
     private val vsyncs = LongArray(1024) // the last ~11 s at 90 Hz
     private var count = 0L
 
@@ -443,29 +442,17 @@ private object FrameTiming {
 }
 
 /**
- * Per window, every 5 s: decoded → rendered (the codec's own report, when the overlay's consumer gives one) and
- * decoded → next display refresh. A frame that waits most of a refresh is what pacing frames to the headset wins.
+ * Per window, every 5 s: decoded → next display refresh. A frame that waits most of a refresh is what pacing frames
+ * to the headset could win. The codec's own rendered report (`setOnFrameRenderedListener`) is no help here: it came
+ * ~15 ms after decode whatever the refresh phase, about when the next frame arrived, so it isn't the compositor's
+ * latch (2026-10-28, `logs/p5-deadline/`).
  */
 private class Waits(private val window: Int) {
-    private val decodedAt = LongArray(256)
     private val decodedTimes = ArrayList<Long>()
-    private val rendered = ArrayList<Long>()
     private var since = System.nanoTime()
 
-    @Synchronized fun decoded(frameId: Int, t: Long) {
-        decodedAt[frameId and 255] = t
+    @Synchronized fun decoded(t: Long) {
         decodedTimes.add(t)
-        report()
-    }
-
-    // Not every consumer reports rendering; reports also come from [decoded], so they don't depend on it.
-    @Synchronized fun rendered(frameId: Int, t: Long) {
-        val d = decodedAt[frameId and 255]
-        if (d != 0L && t >= d) rendered.add(t - d)
-        report()
-    }
-
-    private fun report() {
         val now = System.nanoTime()
         if (now - since < 5_000_000_000L) return
         since = now
@@ -475,9 +462,7 @@ private class Waits(private val window: Int) {
         val toVsync = ArrayList<Long>()
         var period = 0L
         for (d in ready) FrameTiming.nextVsync(d)?.let { (v, p) -> toVsync.add(v - d); period = p }
-        Log.i(TAG, "window $window waits: decoded -> rendered ${stats(rendered)}; decoded -> next refresh " +
-            "${stats(toVsync)}; refresh period ${"%.2f".format(period / 1e6)} ms")
-        rendered.clear()
+        Log.i(TAG, "window $window waits: decoded -> next refresh ${stats(toVsync)}; refresh period ${"%.2f".format(period / 1e6)} ms")
     }
 
     private fun stats(v: List<Long>): String {
