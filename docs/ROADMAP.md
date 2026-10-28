@@ -88,7 +88,12 @@ Goal: a usable desktop.
       per window. Works on the Quest 2: panels open and close with their windows, two side by side. App icons
       not yet)
 - [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
-      (one connection, capture and NVENC session per window. Budget/atlas not yet)
+      (one connection, capture and NVENC session per window. Measured with `./dev.sh multi 6 120` (3 ffplay
+      testsrc2 at 60 fps, 3 busy terminals): every window ~58 fps on 60 Hz zr-0, overlapping windows included;
+      p95 presented→sent median 8.5 ms (worst 12.6), presented→decoded median 15 ms (worst 21.8), against
+      3.3 / 6.6 ms for one window; NVENC 23% avg (28% max), GPU 42%, zr-host 35% of a core avg (70% max).
+      NVENC isn't the limit, so the extra host time is contention elsewhere, not yet located. Budget/atlas
+      deferred until more than the ~8 NVENC sessions this GPU allows are needed)
 - [x] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
       (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
       chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner
@@ -113,7 +118,9 @@ Goal: a usable desktop.
 - [ ] Captured mode (input mode v2) for games/drawing apps
 - [ ] Send a window back to a physical monitor and pull it in again
 
-**Exit:** 6+ windows open simultaneously at stable headset frame rate. Daily-drivable for an hour of
+**Exit (first half met 2026-10-28):** 6 windows streaming, headset at 72/72 fps throughout (min 72), 11 stale
+frames in 130 s, app GPU time p50 1.6 ms. Hour of daily use: not yet.
+Criteria: 6+ windows open simultaneously at stable headset frame rate. Daily-drivable for an hour of
 browsing, terminal and editor use.
 
 ## P5 — Hyprland plugin `zr-hypr`

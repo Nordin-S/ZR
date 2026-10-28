@@ -22,3 +22,6 @@
 *.aab
 /quest/.utmp/
 /host/target/
+
+# Test logs (./dev.sh multi)
+/logs/
