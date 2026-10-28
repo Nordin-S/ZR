@@ -159,13 +159,17 @@ Goal: maximum control and minimum overhead. Developed in nested Hyprland, then l
       anything near it. A request takes p50 0.021 / p95 0.028 ms, against p50 0.156 / p95 0.189 ms for the
       position lookup P3 made per event, so input needs no channel of its own. Unloading the plugin mid-session
       switched both windows to uinput on their next event, with zr-host running on)
-- [ ] Offscreen/unmapped window control; frame-callback pacing tied to headset refresh
+- [ ] Frame pacing (design: ARCHITECTURE.md, Frame pacing). A window's frame waits p50 14.9 ms in Hyprland
+      between its commit and the copy (zr-0's frame timer), before any latency zr-host reports
+  - [ ] Stage 1: copy on commit in zr-hypr; commit → copy under 0.5 ms
+  - [ ] Stage 2: frame callbacks paced to the headset's refresh and latch
       (Headset wait measured 2026-10-28, `logs/p5-wait/`: one 60 fps mpv window, headset at 72 Hz (13.91 ms),
       13 reports of 5 s from `Stream.kt`. Decoded → next display refresh p50 6.8, p95 13.2 ms: spread evenly over
       the refresh period, as expected with no pacing. Decoded → rendered, the codec's own report of when the
       overlay's consumer took the frame: p50 15.8, p95 22.1 ms, against presented → decoded p50 8.1 ms on the
       host. Pacing frames to just before the compositor takes them could win up to ~6 ms p50 and ~12 ms p95;
       apps that draw on frame callbacks (browsers, terminals) can follow it, fixed-rate video can't)
+- [ ] Offscreen/unmapped window control
 - [x] Version handshake with `zr-host`; automatic fallback to P1/P3 paths
       (handshake done: `zr version` on Hyprland's IPC socket, checked at `zr-host stream` and `probe` start.
       Tested in nested Hyprland 0.56.2: no plugin, plugin loaded, plugin unloaded, and a plugin speaking
