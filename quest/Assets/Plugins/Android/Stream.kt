@@ -32,7 +32,8 @@ private const val WINDOW = 11
 private const val RESIZE = 12
 private const val PLACE = 13
 private const val PLACED = 14
-private const val VERSION = 6
+private const val SHOW = 15
+private const val VERSION = 7
 /**
  * Presentation time per frame id, in µs: the host's encode rate (90 fps). The decoder carries the frame id through as
  * the timestamp, and the Quest's driver admits a new decoder only if every decoder's macroblocks times its frame rate,
@@ -506,6 +507,17 @@ class Windows(private val host: String, private val port: Int) {
         val b = ByteBuffer.allocate(5 + 32).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 32).put(PLACED.toByte()).putInt(window)
         for (v in floatArrayOf(px, py, pz, qx, qy, qz, qw)) b.putFloat(v)
+        try {
+            synchronized(o) { o.write(b.array()) }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** The user picked a window in the switcher: show it on a panel, or take it off its panel. */
+    fun show(window: Int, shown: Boolean) {
+        val o = out ?: return
+        val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(1 + 5).put(SHOW.toByte()).putInt(window).put((if (shown) 1 else 0).toByte())
         try {
             synchronized(o) { o.write(b.array()) }
         } catch (_: Exception) {

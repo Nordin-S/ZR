@@ -5,7 +5,7 @@ using UnityEngine;
 /// the stream: it moves with this frame's ray, not with a frame that went through the host and the encoder.
 ///
 /// Like the console it is an overlay layer, since the panels' layers cover all scene geometry: in front of the
-/// panels and behind the console.
+/// panels and the hand menu, behind the console.
 public class ZrPointer : MonoBehaviour
 {
     public const int CompositionDepth = ZrConsole.CompositionDepth + 1;

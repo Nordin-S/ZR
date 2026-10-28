@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 
-/// One panel per window the host shows; windows it only lists get none. The host's window list arrives through the native plugin
+/// One panel per window the host shows; windows it only lists get none, but the hand menu offers them all. The host's window list arrives through the native plugin
 /// (dev.zr.Windows); each window gets a clone of the template panel, which then streams it on its own connection.
 /// The host also keeps where panels were left (PLACE / PLACED): poses go both ways in tracking space, which stays
 /// put across runs while the world positions of the rig don't.
@@ -19,6 +19,22 @@ public class ZrDesktop : MonoBehaviour
     OVRCameraRig rig;
     readonly Dictionary<int, ZrStream> panels = new Dictionary<int, ZrStream>();
     readonly Dictionary<int, int> slots = new Dictionary<int, int>(); // window id → slot
+
+    public struct Window
+    {
+        public string App, Title;
+        public bool Shown;
+    }
+
+    /// Every window the host offers, by id: the hand menu's list.
+    public readonly SortedDictionary<int, Window> Windows = new SortedDictionary<int, Window>();
+
+    /// Ask the host to show a window on a panel, or take it off; the panel follows the host's answer.
+    public void Show(int id, bool shown)
+    {
+        windows?.Call("show", id, shown);
+        Debug.Log($"zr: window {id}: {(shown ? "show" : "hide")} asked");
+    }
 
     void Awake()
     {
@@ -54,14 +70,25 @@ public class ZrDesktop : MonoBehaviour
             case "reset":
                 foreach (var id in new List<int>(panels.Keys))
                     Close(id);
+                Windows.Clear();
                 break;
             case "open":
-                // A title may hold tabs; everything after the app_id is the title.
-                Open(int.Parse(f[1]), f[2], string.Join("\t", f, 3, f.Length - 3));
-                break;
             case "list":
-                // No longer shown (or never was): its stream ends on the host, and its panel goes.
+            {
+                int id = int.Parse(f[1]);
+                bool shown = f[0] == "open";
+                // A title may hold tabs; everything after the app_id is the title.
+                string title = string.Join("\t", f, 3, f.Length - 3);
+                Windows[id] = new Window { App = f[2], Title = title, Shown = shown };
+                if (shown)
+                    Open(id, f[2], title);
+                else
+                    // No longer shown (or never was): its stream ends on the host, and its panel goes.
+                    Close(id);
+                break;
+            }
             case "close":
+                Windows.Remove(int.Parse(f[1]));
                 Close(int.Parse(f[1]));
                 break;
         }

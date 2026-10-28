@@ -1,6 +1,6 @@
 //! The windows offered to the headset, followed as they open, close and change title: every window the policy
-//! allows. Those matching the targets given on the command line are also shown, as panels; the rest are only
-//! listed (app_id and title, nothing captured) for the headset to pick from.
+//! allows. Some are also shown, as panels: those matching the targets given on the command line, and those the
+//! user picks on the headset. The rest are only listed (app_id and title, nothing captured) to pick from.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -77,6 +77,21 @@ impl Registry {
             .map(|w| w.app_id.clone())
     }
 
+    /// Show a listed window on a panel, or take a shown one off its panel (it stays listed).
+    pub fn set_shown(&mut self, id: u32, shown: bool) -> anyhow::Result<()> {
+        let w = self
+            .windows
+            .iter_mut()
+            .find(|w| w.id == id)
+            .ok_or_else(|| anyhow::anyhow!("no window {id} (closed or denied?)"))?;
+        if w.shown != shown {
+            w.shown = shown;
+            let change = Change::Open(w.clone());
+            self.notify(vec![change]);
+        }
+        Ok(())
+    }
+
     /// Bring the list in line with the compositor's toplevels, given as (identifier, app_id, title).
     pub fn sync<'a>(&mut self, toplevels: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) {
         let mut changes = Vec::new();
@@ -88,17 +103,17 @@ impl Registry {
             if identifier.is_empty() || !self.policy.allows(app_id, title) {
                 continue;
             }
-            let shown = self.targets.iter().any(|t| t == identifier || t == app_id);
             seen.push(identifier.to_string());
             match self.windows.iter_mut().find(|w| w.identifier == identifier) {
-                Some(w) if w.app_id == app_id && w.title == title && w.shown == shown => {}
+                Some(w) if w.app_id == app_id && w.title == title => {}
                 Some(w) => {
                     w.app_id = app_id.to_string();
                     w.title = title.to_string();
-                    w.shown = shown;
                     changes.push(Change::Open(w.clone()));
                 }
                 None => {
+                    // The command line decides only at first sight; after that the headset does (SHOW).
+                    let shown = self.targets.iter().any(|t| t == identifier || t == app_id);
                     let w = Window {
                         id: self.next_id,
                         identifier: identifier.to_string(),
@@ -119,6 +134,10 @@ impl Registry {
             }
             open
         });
+        self.notify(changes);
+    }
+
+    fn notify(&mut self, changes: Vec<Change>) {
         for change in changes {
             match &change {
                 Change::Open(w) => println!(
@@ -236,6 +255,32 @@ mod tests {
         // A late subscriber gets the current list.
         let (initial, _) = r.subscribe();
         assert_eq!(initial.len(), 2);
+    }
+
+    #[test]
+    fn the_headset_shows_and_hides_windows() {
+        let mut r = registry(&["zr-test"]);
+        let (_, rx) = r.subscribe();
+        r.sync([("1f", "zr-test", "a"), ("2a", "kitty", "b")]);
+        rx.try_iter().count();
+
+        r.set_shown(2, true).unwrap();
+        let Change::Open(w) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!((w.id, w.shown), (2, true));
+        assert_eq!(r.shown(2).as_deref(), Some("2a"));
+        r.set_shown(2, true).unwrap();
+        assert!(rx.try_recv().is_err(), "no change, nothing sent");
+
+        // The command line only decides at first sight: a title change keeps what the headset chose.
+        r.set_shown(1, false).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), opened(1, "1f", "a", false));
+        r.sync([("1f", "zr-test", "a2"), ("2a", "kitty", "b")]);
+        assert_eq!(rx.try_recv().unwrap(), opened(1, "1f", "a2", false));
+        assert_eq!(r.shown(1), None);
+
+        assert!(r.set_shown(9, true).is_err());
     }
 
     #[test]

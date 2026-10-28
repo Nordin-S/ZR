@@ -272,7 +272,7 @@ fn list(
 ) -> anyhow::Result<()> {
     let (current, changes) = windows.lock().unwrap().subscribe();
     // Only a newly shown window is placed: WINDOW also announces a title change, which mustn't pull its panel back.
-    // A listed window has no panel to place until it's shown.
+    // A listed window has no panel to place until it's shown, and is placed again each time it is.
     let mut placed = HashSet::new();
     let mut send = |sock: &mut TcpStream, change: Change| -> anyhow::Result<()> {
         window_message(&change).send(sock)?;
@@ -281,6 +281,9 @@ fn list(
                 if let Some(saved) = layout.lock().unwrap().saved(w.id, &w.app_id) {
                     place_message(w.id, saved.pose).send(sock)?;
                 }
+            }
+            Change::Open(w) if !w.shown => {
+                placed.remove(&w.id);
             }
             Change::Open(_) => {}
             Change::Closed(id) => {
@@ -301,6 +304,7 @@ fn list(
         while let Ok((kind, payload)) = wire::read(&mut reader) {
             let result = match kind {
                 wire::PLACED => save_placed(&windows, &layout, &payload),
+                wire::SHOW => show(&windows, &payload),
                 other => Err(anyhow::anyhow!(
                     "unexpected message type {other} on the window list"
                 )),
@@ -319,6 +323,14 @@ fn list(
         }
     }
     Ok(())
+}
+
+/// SHOW: the user picked a window on the headset to show on a panel, or took one off its panel.
+fn show(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
+    let mut f = Fields::new(payload);
+    let id = f.u32()?;
+    let shown = f.u8()? != 0;
+    windows.lock().unwrap().set_shown(id, shown)
 }
 
 fn place_message(id: u32, pose: Pose) -> Message {
@@ -835,6 +847,7 @@ mod tests {
             .u16(wire::VERSION)
             .send(&mut headset)
             .unwrap();
+        let mut to_host = headset.try_clone().unwrap();
         let mut expect = |id: u32, open: u8, app: &str, title: &str| {
             let mut len = [0u8; 4];
             headset.read_exact(&mut len).unwrap();
@@ -856,6 +869,13 @@ mod tests {
             .unwrap()
             .sync([("1f", "zr-test", "a"), ("2a", "kitty", "ö")]);
         expect(2, wire::LISTED, "kitty", "ö");
+        // The user picks it on the headset: it comes back shown.
+        Message::new(wire::SHOW)
+            .u32(2)
+            .u8(1)
+            .send(&mut to_host)
+            .unwrap();
+        expect(2, wire::SHOWN, "kitty", "ö");
         registry.lock().unwrap().sync([("2a", "kitty", "ö")]);
         expect(1, wire::CLOSED, "", "");
     }
