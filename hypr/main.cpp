@@ -1,9 +1,12 @@
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
+#include <hyprland/src/desktop/state/LayerState.hpp>
 #include <hyprland/src/desktop/state/ViewHitTester.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
+#include <hyprland/src/desktop/view/LayerSurface.hpp>
 #include <hyprland/src/desktop/view/Popup.hpp>
+#include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/desktop/view/Window.hpp>
 #include <hyprland/src/helpers/time/Time.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
@@ -51,6 +54,8 @@ static void focusPointer(SP<CWLSurfaceResource> surface, const Vector2D& local) 
         g_pSeatManager->setPointerFocus(surface, local);
 }
 
+static void send(SP<CWLSurfaceResource> surface, const Vector2D& local, uint8_t buttons);
+
 // `zr pointer <stableid hex> <x> <y> <buttons>`: x and y in the window's logical px from its top-left.
 static std::string pointer(std::istringstream& args) {
     uint64_t id = 0;
@@ -84,7 +89,12 @@ static std::string pointer(std::istringstream& args) {
     // events: focusing can move pointer focus back to whatever is under the real cursor.
     if (vr.buttons == 0 && buttons != 0)
         Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_CLICK, surface);
+    send(surface, local, buttons);
+    return "ok";
+}
 
+// The headset's pointer events to a surface: motion, then whichever buttons changed.
+static void send(SP<CWLSurfaceResource> surface, const Vector2D& local, uint8_t buttons) {
     const auto now = Time::millis(Time::steadyNow());
     focusPointer(surface, local);
     g_pSeatManager->sendPointerMotion(now, local);
@@ -95,7 +105,125 @@ static std::string pointer(std::istringstream& args) {
     g_pSeatManager->sendPointerFrame();
     vr.buttons = buttons;
     vr.local   = local;
-    return "ok";
+}
+
+// `zr pointer-at <monitor> <x> <y> <buttons>`: x and y in the monitor's logical px from its top-left. For the
+// desktop shell on zr-0 (bar, panels): goes to the overlay or top layer surface there that takes input, without the
+// cursor, as `zr pointer` does for windows.
+static std::string pointerAt(std::istringstream& args) {
+    std::string name;
+    double      x = 0, y = 0;
+    int         buttons = 0;
+    if (!(args >> name >> x >> y >> buttons))
+        return "zr: usage: zr pointer-at <monitor> <x> <y> <buttons>";
+    PHLMONITOR monitor;
+    for (const auto& ls : Desktop::layerState()->layers()) {
+        if (const auto m = ls->m_monitor.lock(); m && m->m_name == name) {
+            monitor = m;
+            break;
+        }
+    }
+    if (!monitor)
+        return std::format("zr: no layer surfaces on {}", name);
+
+    const Vector2D         at = monitor->m_position + Vector2D{x, y};
+    SP<CWLSurfaceResource> surface;
+    Vector2D               local;
+    if (vr.buttons != 0 && (surface = vr.surface.lock())) {
+        local = at - vr.origin;
+    } else {
+        for (const int level : {3, 2}) {
+            PHLLS found;
+            surface = Desktop::viewState()->hitTest().layerSurfaceAt(at, &monitor->m_layerSurfaceLayers[level], &local, &found);
+            if (surface)
+                break;
+        }
+        if (!surface) {
+            if (const auto last = vr.surface.lock(); last && g_pSeatManager->m_state.pointerFocus == last)
+                g_pSeatManager->setPointerFocus(nullptr, {});
+            vr.surface.reset();
+            return "ok: nothing there";
+        }
+        vr.surface = surface;
+        vr.origin  = at - local;
+    }
+    send(surface, local, buttons);
+    return std::format("ok: surface-local {:.0f},{:.0f}", local.x, local.y);
+}
+
+// The box of a texture's pixels that aren't fully transparent, in buffer px from its top-left, or nothing if all are.
+// A whole read-back: a few ms at 4K, fine for a query, too slow per frame.
+static std::optional<CBox> alphaBox(const SP<Render::ITexture>& tex) {
+    if (!tex || tex->m_type != Render::TEXTURE_RGBA || !tex->m_texID)
+        return std::nullopt;
+    const int w = tex->m_size.x, h = tex->m_size.y;
+    Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+    GLint previous = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex->m_texID, 0);
+    std::vector<uint8_t> px;
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        px.resize((size_t)w * h * 4);
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, previous);
+    glDeleteFramebuffers(1, &fbo);
+    if (px.empty())
+        return std::nullopt;
+    int x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (px[((size_t)y * w + x) * 4 + 3]) {
+                x0 = std::min(x0, x);
+                x1 = std::max(x1, x);
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y);
+            }
+    if (x1 < 0)
+        return std::nullopt;
+    return CBox{(double)x0, (double)y0, (double)(x1 - x0 + 1), (double)(y1 - y0 + 1)};
+}
+
+// `zr layers <monitor>`: the layer surfaces on a monitor, one per line: namespace, layer (0 background .. 3 overlay),
+// mapped, geometry in layout px, the input and opaque regions' boxes (surface-local), and the texture's size and the
+// box of its visible pixels (buffer px). A shell drawing its panels inside one full-monitor layer (Quickshell) leaves
+// the rest transparent, so the visible box says where the panel is.
+static std::string layers(std::istringstream& args) {
+    std::string monitor;
+    if (!(args >> monitor))
+        return "zr: usage: zr layers <monitor>";
+    std::string out;
+    for (const auto& ls : Desktop::layerState()->layers()) {
+        const auto m = ls->m_monitor.lock();
+        if (!m || m->m_name != monitor)
+            continue;
+        const auto& g = ls->m_geometry;
+        out += std::format("{} {} {} {:.0f},{:.0f} {:.0f}x{:.0f} input", ls->m_namespace, ls->m_layer, ls->m_mapped ? "mapped" : "unmapped", g.x, g.y, g.w, g.h);
+        const auto surface = ls->resource();
+        if (!surface)
+            out += " (no surface)";
+        else {
+            for (const auto& r : surface->m_current.input.getRects())
+                out += std::format(" {},{} {}x{}", r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+            out += " opaque";
+            for (const auto& r : surface->m_current.opaque.getRects())
+                out += std::format(" {},{} {}x{}", r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+            const auto& tex = surface->m_current.texture;
+            if (!tex)
+                out += " texture none";
+            else {
+                out += std::format(" texture {:.0f}x{:.0f} type {}{}", tex->m_size.x, tex->m_size.y, (int)tex->m_type, tex->isDMA() ? " dma" : "");
+                if (ls->m_layer >= 2) // the background is opaque everywhere; reading it back would only cost time
+                    if (const auto b = alphaBox(tex))
+                        out += std::format(" visible {:.0f},{:.0f} {:.0f}x{:.0f}", b->x, b->y, b->w, b->h);
+            }
+        }
+        out += "\n";
+    }
+    return out.empty() ? std::format("zr: no layer surfaces on {}", monitor) : out;
 }
 
 // `zr scroll <stableid hex> <vertical> <horizontal>`: wheel units of 1/120 notch, positive up / right (as uinput).
@@ -537,6 +665,10 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                                                     return pointer(args);
                                                 if (verb == "scroll")
                                                     return scroll(args);
+                                                if (verb == "layers")
+                                                    return layers(args);
+                                                if (verb == "pointer-at")
+                                                    return pointerAt(args);
                                                 if (verb == "copy-times")
                                                     return copyTimes::request();
                                                 if (verb == "commit-copy")

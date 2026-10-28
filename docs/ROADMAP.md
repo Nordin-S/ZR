@@ -247,10 +247,25 @@ Goal: replace Quickshell's role inside VR, under user control.
         of a 1 s period (`zr-host probe`, whole run). Verified on the headset 2026-10-29: volume, mute, media
         keys, Bluetooth disconnect. Not yet exercised there: Wi-Fi toggle/connect, Bluetooth connect/power.
         Joining an unsaved network waits for text input in VR
-  - [ ] Bar mirror (feasibility first): stream zr-0's own Omarchy bar, and the panels it opens, as a VR strip with
-        input through zr-hypr, so every bar plugin (first- and third-party, added later too) works in VR unchanged.
-        Unknowns: capturing layer surfaces (zr-0 output crop, or zr-hypr), zr-hypr input to layer surfaces, where
-        popups go. If it works, it replaces the native tray below
+  - [ ] Bar mirror: stream zr-0's own Omarchy bar, and the panels it opens, as VR strips with input through
+        zr-hypr, so every bar plugin (first- and third-party, added later too) works in VR unchanged. Replaces the
+        native tray below.
+    - [x] Feasibility, 2026-10-29, on the live session (zr-hypr loaded by hand, unloaded after):
+      - omarchy-shell runs a full bar on zr-0 (`omarchy-bar`, 3072x30 logical, 3840x38 px at scale 1.25), live,
+        with all widgets, tray and indicators. A screencopy region of it (`grim`) gives exactly the strip; Hyprland
+        also offers ext-image-copy-capture of outputs and wlr-screencopy regions
+      - A click on zr-0's bar opens that bar's panel on zr-0, under the widget. Hotkey/IPC summons go to the
+        focused monitor instead, so the mirror must click
+      - Omarchy draws every panel inside one transparent full-monitor layer (`omarchy-keyboard-panel`) that takes
+        input everywhere (a click outside closes the panel), so neither layer geometry nor input region locates it.
+        Its pixels do: `zr layers zr-0` reads the layer's texture back and reports the visible box, `1570,52
+        700x240` px for the weather panel, matching the screen. 17 ms per query (full 4K read-back): the real thing
+        reads back downsampled, and only when that layer commits
+      - `zr pointer-at zr-0 <x> <y> <buttons>` opens and closes the panel (click on the widget, then outside it)
+        through layer hit-testing, without moving the user's cursor
+    - [ ] Implement: zr-host captures the bar region and, while a panel is open, the panel's visible box (zr-hypr
+          reports it on change); two headset strips above the hand or the panels; ray input through `pointer-at`
+          (protocol 3), uinput as the fallback
 - [ ] Hand menu on the left controller, operated with the right ray (later hands), replacing the console's own
       toggle: View (debug console on/off), Theme (switch and edit panel themes, from `ZrPanelTheme` assets). Theme
       switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
