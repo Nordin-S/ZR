@@ -89,15 +89,16 @@ Goal: a usable desktop.
       not yet)
 - [ ] Per-window streams; session budget (focused/gazed windows dedicated, rest atlased at low rate)
       (one connection, capture and NVENC session per window. Budget/atlas not yet)
-- [ ] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
+- [x] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
       (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
       chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner
       flares, Edit (grabbed) marching dashes. Values in `Resources/ZrPanelTheme`. Checked on the Quest; the frame
       then got a wider gap, deeper chamfers and open top/bottom edges.
       Slice 2: Edit mode of its own (tap grip): diamond handles on corners and edge middles grow and burn white
       under the ray; trigger-dragging one resizes the window with the opposite side fixed, dragging the window
-      moves the panel. Not yet run on the Quest. Physical panel scale stays out: resizing the window plus depth
-      covers it with text at one physical size. Rotation beyond facing the user: not yet)
+      moves the panel. Works on the Quest 2. Physical panel scale stays out: resizing the window plus depth
+      covers it with text at one physical size. Rotation is facing the user; free rotation and curved panels
+      (optional) not done)
 - [x] Streamed windows live on `zr-0`, so hidden ones keep updating
       (`zr-host stream` creates zr-0, moves offered windows there floating, restores them on exit. Needs
       hyprmoncfg's "disable displays outside the profile" off and a profile that gives zr-0 its mode. Checked on
