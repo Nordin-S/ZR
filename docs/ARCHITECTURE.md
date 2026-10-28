@@ -128,9 +128,12 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
   in logical px, so text keeps its physical size and the window shows more or less of its content). The headset
   sends RESIZE; the host dispatches `hl.dsp.window.resize` with exact layout px; the app's new buffer brings a
   HELLO, and only then does the panel change size. So the headset never shows a size the app hasn't drawn, and
-  min-size limits or rounding in the app are reflected without the headset knowing about them. Sizes are sent at
-  most every 0.1 s because each one costs a renegotiation (HELLO, READY, fresh encoder). Only windows on zr-0
-  are resized: resizing a tiled window on a physical monitor would rearrange the user's layout.
+  min-size limits or rounding in the app are reflected without the headset knowing about them. The size goes out
+  once, when the gesture ends, and the panel's frame previews it meanwhile (anchored like the panel will be).
+  Changed 2026-10-28 from a send every 0.1 s: each size costs a window resize, a renegotiation (HELLO, READY, fresh
+  encoder) and a new headset decoder, and after fast drags the Quest's decoder refused new instances
+  (OMX_ErrorInsufficientResources) while steady load of the same panels decoded fine. Only windows on zr-0 are
+  resized: resizing a tiled window on a physical monitor would rearrange the user's layout.
 - Physical monitors remain usable; user can pull a window back to a physical monitor at any time.
 - **hyprmoncfgd conflict:** the monitor-profile daemon (hyprmoncfg) re-applies the matching profile on every
   monitor change. A profile with `disable_unknown_outputs: true` ("disable displays outside the profile", U in

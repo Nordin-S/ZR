@@ -19,7 +19,8 @@ public class ZrPanelFrame : MonoBehaviour
     Transform frame;
     Mesh borderMesh, glassMesh;
     Material border, glass;
-    Vector2 size; // the panel's size in metres, 0 until known
+    Vector2 size; // the size the frame is drawn at, in metres: the panel's, or a resize being previewed; 0 until known
+    Vector2 panelSize; // the panel's size in metres, as its transform is scaled
     float builtFrom; // shape inputs the meshes were built for, to rebuild when the theme changes
 
     Mesh diamond;
@@ -156,10 +157,33 @@ public class ZrPanelFrame : MonoBehaviour
     /// metres whatever the panel's aspect.
     public void SetSize(float width, float height)
     {
-        size = new Vector2(width, height);
+        size = panelSize = new Vector2(width, height);
         frame.localScale = new Vector3(1 / width, 1 / height, 1);
+        frame.localPosition = Vector3.zero;
         builtFrom = float.NaN;
         frame.gameObject.SetActive(enabled);
+    }
+
+    /// Draw the frame at a size the window is being resized to, its centre `offset` metres from the panel's (along
+    /// the panel's right and up), while the video keeps its current size inside.
+    public void Preview(float width, float height, Vector2 offset)
+    {
+        if (panelSize == Vector2.zero)
+            return;
+        // The frame's parent is scaled to the panel's size, so its position is in fractions of it.
+        var position = new Vector3(offset.x / panelSize.x, offset.y / panelSize.y, 0);
+        if (size == new Vector2(width, height) && frame.localPosition == position)
+            return;
+        size = new Vector2(width, height);
+        frame.localPosition = position;
+        builtFrom = float.NaN;
+    }
+
+    /// Back to the panel's own size, after a previewed resize didn't arrive.
+    public void EndPreview()
+    {
+        if (size != panelSize && panelSize != Vector2.zero)
+            SetSize(panelSize.x, panelSize.y);
     }
 
     void Update()

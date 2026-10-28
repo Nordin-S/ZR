@@ -101,7 +101,8 @@ Goal: a usable desktop.
       2875x1875 plus a 1600x900 panel decode side by side under every setting tried (default, 60 fps declared,
       non-realtime; p95 decode 15-19 ms, no setting clearly better), so steady load isn't the limit. Every
       failure followed fast handle resizes, which create a decoder per size step (max 16 instances): suspected
-      churn, not yet confirmed)
+      churn. Resizes now go out once per gesture, previewed on the frame meanwhile, so a drag costs one decoder;
+      not yet run on the Quest)
 - [x] 360° placement, depth (z) control, grab/move/rotate/scale, optional curved panels
       (Slice 1: carrying keeps the panel upright facing the head, the left stick pushes and pulls it, and a
       chamfered frame shows the panel's state: Inactive cyan, Active (Pointer) amber with a flash and corner
@@ -192,7 +193,7 @@ Once the phases are through, go back over every part and refine it. Collected as
 - Ray uses the controller's grip pose, not a dedicated pointer pose
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
 - Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
-- Resize speed (600 px/s) and send interval (0.1 s) are guesses; the headset's resize cap copies zr-0's size by hand
+- Resize speed (600 px/s) is a guess; the headset's resize cap copies zr-0's size by hand
 
 ---
 
