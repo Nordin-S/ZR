@@ -231,6 +231,49 @@ fn scale_of(monitors: &Value, id: i64) -> anyhow::Result<f64> {
     }
 }
 
+/// The protocol zr-host speaks with the zr-hypr plugin (`PROTOCOL` in hypr/main.cpp).
+pub const PLUGIN_PROTOCOL: u64 = 1;
+
+/// Whether the zr-hypr plugin is loaded and speaks [`PLUGIN_PROTOCOL`]. Anything else, including no answer, means
+/// the capture/uinput paths, so a missing or stale plugin never takes zr down. Says which on stdout.
+pub fn plugin() -> bool {
+    match request("zr version").and_then(|reply| plugin_protocol(&reply)) {
+        Ok(Some(PLUGIN_PROTOCOL)) => {
+            println!("zr-hypr plugin loaded, protocol {PLUGIN_PROTOCOL}");
+            true
+        }
+        Ok(Some(p)) => {
+            println!(
+                "zr-hypr plugin speaks protocol {p}, zr-host {PLUGIN_PROTOCOL}: not used (rebuild and reload it)"
+            );
+            false
+        }
+        Ok(None) => {
+            println!("no zr-hypr plugin: capture and uinput paths");
+            false
+        }
+        Err(e) => {
+            println!("zr-hypr plugin check failed ({e:#}): capture and uinput paths");
+            false
+        }
+    }
+}
+
+/// The plugin's protocol from its `zr version` reply; `None` if Hyprland doesn't know the command.
+fn plugin_protocol(reply: &[u8]) -> anyhow::Result<Option<u64>> {
+    if reply.trim_ascii() == b"unknown request" {
+        return Ok(None);
+    }
+    let v = parse(reply)?;
+    if v["plugin"] != "zr-hypr" {
+        bail!("`zr version` answered by something else: {v}");
+    }
+    v["protocol"]
+        .as_u64()
+        .map(Some)
+        .with_context(|| format!("`zr version` reply has no protocol: {v}"))
+}
+
 fn list<'a>(v: &'a Value, what: &str) -> anyhow::Result<&'a Vec<Value>> {
     v.as_array()
         .with_context(|| format!("`{what}` reply is not a list"))
@@ -255,6 +298,18 @@ fn request(command: &str) -> anyhow::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_protocol_from_the_replies_hyprland_gives() {
+        // As answered by a nested Hyprland 0.56 without and with the plugin loaded.
+        assert_eq!(plugin_protocol(b"unknown request").unwrap(), None);
+        assert_eq!(
+            plugin_protocol(br#"{"plugin": "zr-hypr", "protocol": 1}"#).unwrap(),
+            Some(1)
+        );
+        assert!(plugin_protocol(br#"{"plugin": "other", "protocol": 1}"#).is_err());
+        assert!(plugin_protocol(b"zr: unknown request (try: zr version)").is_err());
+    }
 
     // Trimmed `hyprctl clients -j` / `monitors -j` output, fields as Hyprland formats them.
     const CLIENTS: &str = r#"[{

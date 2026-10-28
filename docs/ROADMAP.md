@@ -155,6 +155,10 @@ Goal: maximum control and minimum overhead. Developed in nested Hyprland, then l
 - [ ] Per-surface input injection: no cursor movement or focus stealing on the physical desktop
 - [ ] Offscreen/unmapped window control; frame-callback pacing tied to headset refresh
 - [ ] Version handshake with `zr-host`; automatic fallback to P1/P3 paths
+      (handshake done: `zr version` on Hyprland's IPC socket, checked at `zr-host stream` and `probe` start.
+      Tested in nested Hyprland 0.56.2: no plugin, plugin loaded, plugin unloaded, and a plugin speaking
+      protocol 2 each give the right answer. Fallback is the default for now, since no P5 path exists yet; a
+      plugin that fails while in use is handled with the first one)
 
 P1 baseline (2026-10-28, `logs/p5-baseline/`): GPU-rendered 60 fps test windows (mpv testsrc2) streamed to the
 headset at ~59.5 fps; `zr-host capture` of one of them alongside for the host stages; GPU load from nvidia-smi.

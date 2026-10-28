@@ -75,6 +75,8 @@ pub fn run(targets: Vec<String>, port: u16) -> anyhow::Result<()> {
         spawn_adopter(windows.clone(), h.clone(), layout.clone());
     }
     spawn_exit(exits, headless.clone());
+    // Nothing uses the plugin yet; the P5 paths will ask this before they do.
+    hyprland::plugin();
     println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
     let result = accept(listener, windows, headless.clone(), layout);
     if let Some(h) = headless {

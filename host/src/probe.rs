@@ -1,5 +1,6 @@
 //! `zr-host probe`: check the compositor offers what the capture path needs, and list windows.
 
+use crate::hyprland;
 use crate::wl::Client;
 
 /// Globals the P1 capture path depends on, with the minimum version we use.
@@ -27,6 +28,8 @@ pub fn run() -> anyhow::Result<()> {
             }
         }
     }
+
+    hyprland::plugin();
 
     if client.list_toplevels().is_ok() {
         println!("\n{} windows:", client.state.toplevels.len());
