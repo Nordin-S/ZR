@@ -161,7 +161,13 @@ Goal: maximum control and minimum overhead. Developed in nested Hyprland, then l
       switched both windows to uinput on their next event, with zr-host running on)
 - [ ] Frame pacing (design: ARCHITECTURE.md, Frame pacing). A window's frame waits p50 14.9 ms in Hyprland
       between its commit and the copy (zr-0's frame timer), before any latency zr-host reports
-  - [ ] Stage 1: copy on commit in zr-hypr; commit → copy under 0.5 ms
+  - [x] Stage 1: copy on commit in zr-hypr; commit → copy under 0.5 ms
+        (2026-10-28, live on zr-0, `logs/p5-copy-on-commit/`. Chromium, 60 fps canvas animation: commit request →
+        copy p50 16.32 / p95 16.56 ms with Hyprland's copy, p50 0.05 / p95 0.15 ms with the plugin's, 296 of 298
+        commits copied as they applied, 59–60 fps either way. mpv gains nothing: it uses `wp_fifo_v1`, so Hyprland
+        applies its commits only at zr-0's next refresh (left to stage 2). A static window next to a moving one gets
+        ~10 stale frames a second instead of one per zr-0 frame. Menus (popups) checked on the headset: open and
+        follow the ray without lag)
   - [ ] Stage 2: frame callbacks paced to the headset's refresh and latch
       (Headset wait measured 2026-10-28, `logs/p5-wait/`: one 60 fps mpv window, headset at 72 Hz (13.91 ms),
       13 reports of 5 s from `Stream.kt`. Decoded → next display refresh p50 6.8, p95 13.2 ms: spread evenly over

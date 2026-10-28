@@ -3,6 +3,7 @@
 #include <hyprland/src/desktop/state/ViewHitTester.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
+#include <hyprland/src/desktop/view/Popup.hpp>
 #include <hyprland/src/desktop/view/Window.hpp>
 #include <hyprland/src/helpers/time/Time.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
@@ -135,8 +136,18 @@ struct SSessionWindow {
     using type = PHLWINDOWREF Screenshare::CScreenshareSession::*;
     friend type get(SSessionWindow);
 };
+struct SPendingFrames {
+    using type = std::vector<WP<Screenshare::CScreenshareFrame>> Screenshare::CScreenshareManager::*;
+    friend type get(SPendingFrames);
+};
+struct SFrameShared {
+    using type = bool Screenshare::CScreenshareFrame::*;
+    friend type get(SFrameShared);
+};
 template struct SPrivate<SFrameSession, &Screenshare::CScreenshareFrame::m_session>;
 template struct SPrivate<SSessionWindow, &Screenshare::CScreenshareSession::m_window>;
+template struct SPrivate<SPendingFrames, &Screenshare::CScreenshareManager::m_pendingFrames>;
+template struct SPrivate<SFrameShared, &Screenshare::CScreenshareFrame::m_shared>;
 
 static PHLWINDOW windowOf(Screenshare::CScreenshareFrame* frame) {
     // The manager owns sessions through unique pointers, whose weak pointers can't be locked (Hyprland asserts).
@@ -153,20 +164,21 @@ namespace copyTimes {
         Vector2D size;
         uint64_t cpuNs = 0;
         uint64_t window = 0;
-        int64_t  commitWaitNs = -1, precommitWaitNs = -1;
+        int64_t  requestWaitNs = -1;
     };
     struct SSample {
         Vector2D size;
         uint64_t gpuNs = 0, cpuNs = 0;
         uint64_t window = 0;
-        int64_t  commitWaitNs = -1, precommitWaitNs = -1;
+        int64_t  requestWaitNs = -1;
     };
-    // The latest commit of each copied window's surface not yet followed by a copy. A window's copy waits for its
-    // monitor's next frame (`CScreenshareManager::onOutputCommit`), so commit -> copy is time the frame sits in
-    // Hyprland before capture: what pacing zr-0's frames can remove.
+    // The latest commit request of each copied window's surface not yet followed by a copy: how long a frame the
+    // app has sent waits in Hyprland before capture. `precommit` fires as the request arrives, before Hyprland
+    // applies it (a FIFO barrier can hold that until the monitor's next refresh) and before any commit listener,
+    // copy on commit's included, so it's the one point every path starts from.
     struct SCommits {
-        CHyprSignalListener                   listener, preListener;
-        std::optional<Time::steady_tp>        last, lastPre; // `precommit` comes as the request arrives, `commit` once applied
+        CHyprSignalListener            listener;
+        std::optional<Time::steady_tp> last;
     };
     std::unordered_map<uint64_t, SCommits> commits;
 
@@ -208,7 +220,7 @@ namespace copyTimes {
             getQueryObjectui64v(p.end, GL_QUERY_RESULT_EXT, &end);
             if (samples.size() == MAX_SAMPLES)
                 samples.erase(samples.begin());
-            samples.push_back({p.size, end - start, p.cpuNs, p.window, p.commitWaitNs, p.precommitWaitNs});
+            samples.push_back({p.size, end - start, p.cpuNs, p.window, p.requestWaitNs});
             GLuint ids[] = {p.start, p.end};
             deleteQueries(2, ids);
             pending.pop_front();
@@ -239,18 +251,16 @@ namespace copyTimes {
         if (const auto w = windowOf(frame)) {
             p.window = w->m_stableID;
             auto& c  = commits[p.window];
-            if (!c.listener && w->wlSurface() && w->wlSurface()->resource()) {
-                c.listener    = w->wlSurface()->resource()->m_events.commit.listen([id = p.window] { commits[id].last = Time::steadyNow(); });
-                c.preListener = w->wlSurface()->resource()->m_events.precommit.listen([id = p.window] { commits[id].lastPre = Time::steadyNow(); });
+            if (!c.listener && w->wlSurface() && w->wlSurface()->resource())
+                c.listener = w->wlSurface()->resource()->m_events.precommit.listen([id = p.window] {
+                    auto& last = commits[id].last;
+                    if (!last) // the first request since the last copy: the one that has waited longest
+                        last = Time::steadyNow();
+                });
+            if (c.last) {
+                p.requestWaitNs = std::chrono::duration_cast<std::chrono::nanoseconds>(Time::steadyNow() - *c.last).count();
+                c.last.reset();
             }
-            const auto now   = Time::steadyNow();
-            const auto since = [&](std::optional<Time::steady_tp>& t) -> int64_t {
-                const auto ns = t ? std::chrono::duration_cast<std::chrono::nanoseconds>(now - *t).count() : -1;
-                t.reset();
-                return ns;
-            };
-            p.commitWaitNs    = since(c.last);
-            p.precommitWaitNs = since(c.lastPre);
         }
         GLuint   ids[2];
         genQueries(2, ids);
@@ -318,8 +328,8 @@ namespace copyTimes {
     }
 
     // `zr copy-times`: the copies since the last request, as
-    // {"disjoint": bool, "pending": n, "copies": [[w, h, gpu_us, cpu_us, "stable id", commit_wait_us, precommit_wait_us], ...]},
-    // where a wait is -1 for a copy with no new (pre)commit since the last; pending ones come with a later request.
+    // {"disjoint": bool, "pending": n, "copies": [[w, h, gpu_us, cpu_us, "stable id", request_wait_us], ...]},
+    // where request_wait_us (commit request -> copy) is -1 for a copy with no request since the last; pending ones come with a later request.
     std::string request() {
         if (const auto e = arm(); !e.empty())
             return e;
@@ -328,12 +338,174 @@ namespace copyTimes {
         std::string out = std::format(R"({{"disjoint": {}, "pending": {}, "copies": [)", disjoint, pending.size());
         for (size_t i = 0; i < samples.size(); i++) {
             const auto& s = samples[i];
-            out += std::format("{}[{:.0f}, {:.0f}, {:.1f}, {:.1f}, \"{:x}\", {:.1f}, {:.1f}]", i ? ", " : "", s.size.x, s.size.y, s.gpuNs / 1000.0, s.cpuNs / 1000.0,
-                               s.window, s.commitWaitNs < 0 ? -1.0 : s.commitWaitNs / 1000.0, s.precommitWaitNs < 0 ? -1.0 : s.precommitWaitNs / 1000.0);
+            out += std::format("{}[{:.0f}, {:.0f}, {:.1f}, {:.1f}, \"{:x}\", {:.1f}]", i ? ", " : "", s.size.x, s.size.y, s.gpuNs / 1000.0, s.cpuNs / 1000.0, s.window,
+                               s.requestWaitNs < 0 ? -1.0 : s.requestWaitNs / 1000.0);
         }
         samples.clear();
         disjoint = false;
         return out + "]}";
+    }
+}
+
+// Copy on commit (P5 frame pacing, stage 1). Hyprland copies a window capture only when the window's monitor commits,
+// and zr-0 renders at most once per refresh after damage: an app's frame waited p50 14.9 ms for it. For windows on
+// zr-0 the plugin copies when the window commits instead, and holds back Hyprland's own copies of them unless
+// something changed: those would hand zr-host a stale frame and leave the next commit without a frame to copy into.
+namespace commitCopy {
+#ifndef ZR_OUTPUT
+#define ZR_OUTPUT "zr-0" // zr-host's headless output (host/src/zr0.rs); nested tests build with their monitor's name
+#endif
+    constexpr auto ZR0 = ZR_OUTPUT;
+    // Hyprland's copy still goes ahead after this long without one of ours, so changes that come without a commit
+    // (the window's border on a focus change) reach the headset.
+    constexpr auto STALE_AFTER = std::chrono::milliseconds(100);
+
+    struct SWindow {
+        bool                                                    dirty = true; // a surface committed since the last copy
+        Time::steady_tp                                         lastCopy;
+        std::unordered_map<CWLSurfaceResource*, CHyprSignalListener> listeners;
+    };
+
+    CFunctionHook*                          copyHook  = nullptr;
+    CFunctionHook*                          shareHook = nullptr;
+    std::unordered_map<uint64_t, SWindow> windows;
+    bool                                    ours = false; // the copy running is the plugin's, not Hyprland's
+    // What the copies did since the last `zr commit-copy` request.
+    struct {
+        uint64_t commits = 0, copiedAtCommit = 0, shares = 0, copiedAtShare = 0, hyprlandCopies = 0, heldBack = 0;
+    } counts;
+
+    using FCopy = void (*)(Screenshare::CScreenshareFrame*);
+    using FShare = Screenshare::eScreenshareError (*)(Screenshare::CScreenshareFrame*, SP<IHLBuffer>, const CRegion&, Screenshare::FScreenshareCallback);
+
+    static bool onZr0(const PHLWINDOW& w) {
+        const auto m = w->m_monitor.lock();
+        return m && m->m_name == ZR0;
+    }
+
+    static void copyNow(Screenshare::CScreenshareFrame* frame, SWindow& state) {
+        ours = true;
+        ((FCopy)copyHook->m_original)(frame);
+        ours = false;
+        state.dirty    = false;
+        state.lastCopy = Time::steadyNow();
+    }
+
+    static void onCommit(uint64_t id);
+
+    // Every surface Hyprland draws into the window's capture: the window's own, its subsurfaces, and popups (menus)
+    // with theirs. Any of them can commit alone, so each gets a listener; refreshed on each commit of the window.
+    static void listen(const PHLWINDOW& w, SWindow& state) {
+        std::unordered_map<CWLSurfaceResource*, CHyprSignalListener> next;
+        const auto add = [&](SP<CWLSurfaceResource> s, const Vector2D&, void*) {
+            const auto it = state.listeners.find(s.get());
+            next[s.get()] = it != state.listeners.end() ? std::move(it->second) : s->m_events.commit.listen([id = w->m_stableID] { onCommit(id); });
+        };
+        if (w->wlSurface() && w->wlSurface()->resource())
+            w->wlSurface()->resource()->breadthfirst(add, nullptr);
+        if (w->m_popupHead)
+            w->m_popupHead->breadthfirst(
+                [&](SP<Desktop::View::CPopup> popup, void*) {
+                    if (popup->wlSurface() && popup->wlSurface()->resource())
+                        popup->wlSurface()->resource()->breadthfirst(add, nullptr);
+                },
+                nullptr);
+        state.listeners = std::move(next);
+    }
+
+    // The window's frame zr-host has handed over and is waiting for, if any.
+    static Screenshare::CScreenshareFrame* pendingFrame(uint64_t id) {
+        for (const auto& weak : Screenshare::mgr().get()->*get(SPendingFrames{})) {
+            if (!weak || weak.expired())
+                continue;
+            const auto frame = weak.get();
+            if (frame->*get(SFrameShared{}) && !frame->done() && windowOf(frame) && windowOf(frame)->m_stableID == id)
+                return frame;
+        }
+        return nullptr;
+    }
+
+    static void onCommit(uint64_t id) {
+        const auto w  = windowByStableID(id);
+        auto       it = windows.find(id);
+        if (it == windows.end())
+            return;
+        if (!w || !onZr0(w)) {
+            windows.erase(it); // Hyprland's own copies again, wherever the window went
+            return;
+        }
+        auto& state = it->second;
+        state.dirty = true;
+        counts.commits++;
+        listen(w, state);
+        if (const auto frame = pendingFrame(id)) {
+            counts.copiedAtCommit++;
+            copyNow(frame, state);
+        }
+    }
+
+    // Hyprland's copy, from its monitor commit (and the plugin's, through copyNow).
+    static void onCopy(Screenshare::CScreenshareFrame* frame) {
+        const auto original = (FCopy)copyHook->m_original;
+        const auto w        = windowOf(frame);
+        if (ours || !w)
+            return original(frame);
+        const auto it = windows.find(w->m_stableID);
+        if (it == windows.end())
+            return original(frame);
+        auto& state = it->second;
+        if (!state.dirty && Time::steadyNow() - state.lastCopy < STALE_AFTER) {
+            counts.heldBack++;
+            return; // nothing new: the frame stays pending for the window's next commit
+        }
+        counts.hyprlandCopies++;
+        copyNow(frame, state);
+    }
+
+    // zr-host handing over a buffer for the window's next frame. A commit that came while it had none is copied now.
+    static Screenshare::eScreenshareError onShare(Screenshare::CScreenshareFrame* frame, SP<IHLBuffer> buffer, const CRegion& damage, Screenshare::FScreenshareCallback callback) {
+        const auto result = ((FShare)shareHook->m_original)(frame, buffer, damage, callback);
+        const auto w      = windowOf(frame);
+        if (result != Screenshare::ERROR_NONE || !w || !onZr0(w))
+            return result;
+        auto [it, added] = windows.try_emplace(w->m_stableID);
+        if (added)
+            listen(w, it->second);
+        counts.shares++;
+        if (it->second.dirty) {
+            counts.copiedAtShare++;
+            copyNow(frame, it->second);
+        }
+        return result;
+    }
+
+    static CFunctionHook* hook(const std::string& name, const std::string& demangled, void* to) {
+        for (const auto& f : HyprlandAPI::findFunctionsByName(PHANDLE, name)) {
+            if (!f.demangled.starts_with(demangled))
+                continue;
+            const auto h = HyprlandAPI::createFunctionHook(PHANDLE, f.address, to);
+            return h && h->hook() ? h : nullptr;
+        }
+        return nullptr;
+    }
+
+    // `zr commit-copy`: the counts since the last request.
+    std::string request() {
+        const auto c = counts;
+        counts       = {};
+        return std::format(R"({{"hooked": {}, "windows": {}, "commits": {}, "copied_at_commit": {}, "shares": {}, "copied_at_share": {}, "hyprland_copies": {}, "held_back": {}}})",
+                           shareHook != nullptr, windows.size(), c.commits, c.copiedAtCommit, c.shares, c.copiedAtShare, c.hyprlandCopies, c.heldBack);
+    }
+
+    // Fails soft: without both hooks Hyprland copies as before.
+    bool init() {
+        copyHook  = hook("copy", "Screenshare::CScreenshareFrame::copy()", (void*)&onCopy);
+        shareHook = copyHook ? hook("share", "Screenshare::CScreenshareFrame::share(", (void*)&onShare) : nullptr;
+        if (!shareHook && copyHook) {
+            copyHook->unhook();
+            copyHook = nullptr;
+        }
+        return shareHook;
     }
 }
 
@@ -367,12 +539,16 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                                                     return scroll(args);
                                                 if (verb == "copy-times")
                                                     return copyTimes::request();
+                                                if (verb == "commit-copy")
+                                                    return commitCopy::request();
                                                 if (verb == "timeline")
                                                     return copyTimes::timeline(args);
                                                 return "zr: unknown request (try: zr version)";
                                             },
                                         });
 
+    if (!commitCopy::init())
+        HyprlandAPI::addNotification(PHANDLE, "[zr] can't hook Hyprland's capture copy: windows on zr-0 wait for its frames", CHyprColor{1.0, 0.6, 0.2, 1.0}, 5000);
     HyprlandAPI::addNotification(PHANDLE, "[zr] loaded", CHyprColor{0.2, 1.0, 0.2, 1.0}, 3000);
     return {"zr", "XR desktop bridge", "zr", "0.1.0"};
 }
