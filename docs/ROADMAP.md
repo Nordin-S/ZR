@@ -17,7 +17,8 @@ Goal: remove the biggest unknowns (Unity on this Linux box, building for Quest) 
 - [x] Unity project `quest/`: Android/OpenXR/Meta Quest settings, `Hello.unity`, APK builds and launches
       (OpenXR session created on the Quest 2)
 - [x] Nested Hyprland dev session runs; build an empty `zr-hypr` plugin skeleton and load it **there**
-- [ ] Add `hyprland` to `IgnorePkg` (only once plugin work starts)
+- [x] Add `hyprland` to `IgnorePkg` (only once plugin work starts)
+      (2026-10-28, Hyprland 0.56.2, after snapshot 2026-10-28 20:36:27)
 
 **Exit (met 2026-10-25):** a Unity "hello cube" APK built on this laptop runs on the Quest 2. The nested Hyprland loads the
 empty plugin. No changes to the live session.
@@ -154,6 +155,21 @@ Goal: maximum control and minimum overhead. Developed in nested Hyprland, then l
 - [ ] Per-surface input injection: no cursor movement or focus stealing on the physical desktop
 - [ ] Offscreen/unmapped window control; frame-callback pacing tied to headset refresh
 - [ ] Version handshake with `zr-host`; automatic fallback to P1/P3 paths
+
+P1 baseline (2026-10-28, `logs/p5-baseline/`): GPU-rendered 60 fps test windows (mpv testsrc2) streamed to the
+headset at ~59.5 fps; `zr-host capture` of one of them alongside for the host stages; GPU load from nvidia-smi.
+
+| | 3 windows, 1250x750 each | 1 window fullscreen, 3840x2160 |
+|---|---|---|
+| presented → ready (Hyprland's copy; what direct buffer access removes) | p50 1.26, p95 2.15 ms | p50 1.03, p95 1.17 ms |
+| encode | p50 5.45, p95 6.20 ms | p50 11.06, p95 12.42 ms |
+| stream presented → sent | p50 5.31, p95 6.84 ms | p50 10.02, p95 13.62 ms |
+| stream presented → decoded (headset) | p50 9.99, p95 12.73 ms | p50 18.80, p95 22.92 ms |
+| GPU util / NVENC util (avg) | 32% / 20% | 26% / 57% |
+
+The compositor copy is ~1 ms of the ~10-19 ms to the headset, so direct buffer access can win at most that much
+latency; encode is the larger share. GPU time of the copy itself isn't isolated yet (utilization includes mpv and
+Hyprland drawing).
 
 **Exit:** measured latency/GPU-time improvement over P1. Physical cursor unaffected by VR input.
 A plugin failure leaves the session usable (falls back automatically).
