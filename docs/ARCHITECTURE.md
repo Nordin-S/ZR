@@ -15,7 +15,7 @@ headset-rendered 3D space.
 | Pointer feedback | **Headset draws the pointer** (a dot overlay layer at the ray hit, in front of the panels) | Changed 2026-10-28: was "no separate pointer on the headset; the captured cursor is the feedback". With P5 input the desktop cursor doesn't move, so frames carry none. The dot also tracks the current ray instead of lagging by a stream round trip |
 | Hidden-window throttling | Dedicated **headless output** hosts VR windows | Clients keep receiving frame callbacks; arbitrary resolution |
 | Transport | USB first (`adb reverse`, TCP), Wi-Fi/UDP later | One TCP connection per window plus one for the window list (2026-10-26), instead of multiplexing windows on one: no head-of-line blocking between windows, and each window keeps the single-window flow |
-| Windows offered | Only those named on `zr-host stream` (identifier or app_id), followed as they open and close | Until the P6 policy file exists; keeps "privacy by default" without a policy system |
+| Windows offered | **Every window unless a policy deny rule matches** (`~/.config/zr/policy.toml`; built-in rules for password managers and auth prompts when there is no file). Offered windows are *listed* (app_id and title to the headset, nothing captured); only *shown* ones (named on `zr-host stream`, later picked in VR) move to zr-0 and stream | Changed 2026-10-28 (P6): was "only those named on `zr-host stream`". The user chose offered-unless-denied so the VR switcher and launcher can reach any window without editing a file first. Privacy by default now rests on listed ≠ shown (no pixels leave the host until the user shows a window) and on deny rules, which drop a window before its title is kept or sent |
 | Frame geometry | Sent in HELLO per size change, not per frame; window position stays on the host | Changed 2026-10-25: was "each frame carries geometry". Size changes always come with a new buffer, hence a HELLO, and only the host uses position |
 | Shell | VR-native shell fed by a host **shell bridge**; Omarchy's Quickshell left untouched | Policy file controls what is exposed |
 | Panel frame | Chamfered frame + smoked glass drawn in the scene **around** each overlay panel; hand-written URP unlit shaders; glow is geometry (additive strip with a soft falloff, whitening core), no bloom | 2026-10-28. The Quest pipeline has no HDR and full-screen bloom costs VR fill rate. The overlay covers anything drawn behind or over the window, so the frame can't shape the window itself. Values in one ScriptableObject (`ZrPanelTheme`) that frames read every frame; a runtime theme system waits for P6/P8 |
@@ -179,7 +179,7 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 - **Why windows must be on zr-0:** Hyprland copies a window capture only when the window's monitor commits a
   frame with the window on it. A window covered by a fullscreen one, or on a hidden workspace, of a physical
   monitor gets no frames until that changes.
-- `zr-host stream` creates zr-0 if needed, floats each offered window and moves it there, and on exit
+- `zr-host stream` creates zr-0 if needed, floats each shown window and moves it there, and on exit
   (Ctrl+C, SIGTERM, SIGHUP) moves each back to its workspace (and position, or tiled state) and removes a zr-0
   it created. If zr-host dies without that, `hyprctl output remove zr-0` returns the windows.
 - A disabled headless output can't be removed (`output remove` says "not found"). Enable it, then remove it.
@@ -264,9 +264,17 @@ StatusNotifier watcher. We do **not** modify it (it is overwritten by updates). 
 | Theme | Omarchy current theme colors → VR UI theme |
 | Omarchy actions | `omarchy-*` commands (allowlisted) |
 
-`~/.config/zr/policy.toml` controls exposure: app/window allow- and deny-lists (by class/title regex),
-which shell modules appear in VR, never-stream rules (e.g. password managers), and per-window AI
-visibility defaults.
+`~/.config/zr/policy.toml` controls exposure. Done (P6): `[[deny]]` rules with `app_id` and/or `title`
+regexes (all present fields must match). A denied window is never listed, never captured, and its title is never
+kept or sent; `zr-host probe` marks denied windows. Without a file, built-in rules deny password managers
+(1Password, Bitwarden, KeePass, Proton Pass) and auth prompts (pinentry, polkit, gcr); a file replaces them
+entirely. A file that doesn't parse is an error, never a fallback to fewer rules. Still to come as the shell
+modules land: which modules appear in VR, and per-window AI visibility defaults (P9).
+
+Limits of title rules: a window denied by a title change (a browser tab switching to a bank) stops streaming at
+the next captured frame after zr-host sees the new title, and its panel closes. Whatever the window showed before
+the title changed, or in the moment between the content and the title changing, may already have gone out. Deny
+such apps by `app_id` when that matters.
 
 ## Scene graph & AI (later)
 

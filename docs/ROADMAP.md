@@ -239,8 +239,15 @@ Goal: replace Quickshell's role inside VR, under user control.
 - [ ] Hand menu on the left controller, operated with the right ray (later hands), replacing the console's own
       toggle: View (debug console on/off), Theme (switch and edit panel themes, from `ZrPanelTheme` assets). Theme
       switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
-- [ ] `~/.config/zr/policy.toml`: exposed apps/windows, shell modules, never-stream rules
+- [x] `~/.config/zr/policy.toml`: deny rules by app_id/title regex, built-in rules without a file; every other
+      window listed, only shown ones streamed (wire v6: WINDOW state closed / listed / shown). Shell-module
+      exposure follows with the modules. Denied windows verified 2026-10-28 with a scripted headset against the
+      live session: never listed, OPEN refused for listed ones, a title turning denied closed the window and ended
+      its stream with no further frame, and the window went back to its workspace
 - [ ] Omarchy theme → VR UI theme sync
+
+Order: policy file → hand menu + window switcher (show listed windows) → launcher → status (clock, battery,
+network), volume, media → notifications → tray → theme sync → exit test.
 
 **Exit:** a full session works without taking the headset off to use the desktop shell. Denied windows
 never leave the host (verified).

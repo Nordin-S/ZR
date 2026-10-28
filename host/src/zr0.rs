@@ -102,9 +102,18 @@ impl Headless {
         self.moved.lock().unwrap().contains_key(identifier)
     }
 
-    /// A closed window has nothing to go back to.
-    pub fn forget(&self, identifier: &str) {
-        self.moved.lock().unwrap().remove(identifier);
+    /// Put a window back where it came from if it still exists: it isn't shown any more. A closed window has
+    /// nothing to go back to.
+    pub fn restore(&self, identifier: &str) {
+        let Some(origin) = self.moved.lock().unwrap().remove(identifier) else {
+            return;
+        };
+        if hyprland::origin(identifier).is_err() {
+            return;
+        }
+        if let Err(e) = put_back(identifier, &origin) {
+            println!("couldn't put [{identifier}] back: {e:#}");
+        }
     }
 
     /// Put every adopted window back, then remove the output if zr-host made it. Best effort: one window

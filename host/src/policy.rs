@@ -1,0 +1,166 @@
+//! Which windows may reach the headset: `~/.config/zr/policy.toml`.
+//!
+//! Every window is offered unless a deny rule matches it. A denied window is never listed, never captured, and its
+//! title never leaves zr-host. Without a policy file the built-in rules below apply; a policy file replaces them
+//! entirely, so copy the ones you want to keep.
+
+use std::path::PathBuf;
+
+use anyhow::Context;
+use regex::Regex;
+use serde::Deserialize;
+
+/// Used when there's no policy file: the windows that show secrets or ask for them. Broad and case-insensitive,
+/// because a missed password prompt is worse than an over-matched window.
+pub const BUILT_IN: &str = r#"
+[[deny]]
+app_id = "(?i)1password|onepassword|bitwarden|keepass|proton-?pass"
+
+[[deny]]
+app_id = "(?i)pinentry|polkit|gcr-prompter"
+"#;
+
+pub struct Policy {
+    /// Where the rules came from, to say so.
+    pub source: String,
+    deny: Vec<Rule>,
+}
+
+/// Matches a window when every field it has matches (a regex searched anywhere in the value; `^...$` anchors it).
+struct Rule {
+    app_id: Option<Regex>,
+    title: Option<Regex>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default)]
+    deny: Vec<RuleFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleFile {
+    app_id: Option<String>,
+    title: Option<String>,
+}
+
+impl Policy {
+    /// The user's policy file, or the built-in rules if there is none. A file that doesn't parse is an error:
+    /// silently falling back would offer windows the user meant to deny.
+    pub fn load() -> anyhow::Result<Self> {
+        let path = path()?;
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Self::parse(&text, path.display().to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Self::parse(BUILT_IN, format!("built-in rules (no {})", path.display()))
+            }
+            Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+        }
+    }
+
+    pub fn parse(text: &str, source: String) -> anyhow::Result<Self> {
+        let file: File = toml::from_str(text).with_context(|| format!("parsing {source}"))?;
+        let regex = |field: &str, value: Option<String>| {
+            value
+                .map(|v| {
+                    Regex::new(&v).with_context(|| format!("{source}: deny rule {field} `{v}`"))
+                })
+                .transpose()
+        };
+        let deny = file
+            .deny
+            .into_iter()
+            .map(|r| {
+                anyhow::ensure!(
+                    r.app_id.is_some() || r.title.is_some(),
+                    "{source}: a deny rule needs app_id or title (an empty rule would deny every window)"
+                );
+                Ok(Rule {
+                    app_id: regex("app_id", r.app_id)?,
+                    title: regex("title", r.title)?,
+                })
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(Self { source, deny })
+    }
+
+    #[cfg(test)]
+    pub fn allow_all() -> Self {
+        Self::parse("", "test".into()).unwrap()
+    }
+
+    pub fn allows(&self, app_id: &str, title: &str) -> bool {
+        !self.deny.iter().any(|r| {
+            r.app_id.as_ref().is_none_or(|re| re.is_match(app_id))
+                && r.title.as_ref().is_none_or(|re| re.is_match(title))
+        })
+    }
+}
+
+fn path() -> anyhow::Result<PathBuf> {
+    let config = match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".config"),
+    };
+    Ok(config.join("zr/policy.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_rules_deny_secrets_and_nothing_else() {
+        let p = Policy::parse(BUILT_IN, "built-in".into()).unwrap();
+        for app_id in [
+            "1Password",
+            "com.onepassword.OnePassword",
+            "Bitwarden",
+            "org.keepassxc.KeePassXC",
+            "org.gnupg.pinentry-qt",
+            "hyprpolkitagent",
+            "gcr-prompter",
+        ] {
+            assert!(!p.allows(app_id, ""), "{app_id} should be denied");
+        }
+        for app_id in [
+            "chromium",
+            "brave-browser",
+            "kitty",
+            "org.gnome.Nautilus",
+            "mpv",
+        ] {
+            assert!(
+                p.allows(app_id, "Bitwarden — vault"),
+                "{app_id} should be offered"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_needs_all_its_fields() {
+        let p = Policy::parse(
+            "[[deny]]\napp_id = \"^brave-browser$\"\ntitle = \"(?i)bank\"\n",
+            "test".into(),
+        )
+        .unwrap();
+        assert!(!p.allows("brave-browser", "My Bank — login"));
+        assert!(p.allows("brave-browser", "News"));
+        assert!(p.allows("chromium", "My Bank — login"));
+    }
+
+    #[test]
+    fn mistakes_are_errors_not_open_doors() {
+        assert!(Policy::parse("[[deny]]\n", "t".into()).is_err());
+        assert!(Policy::parse("[[deny]]\napp_id = \"(\"\n", "t".into()).is_err());
+        assert!(Policy::parse("[[deny]]\nclass = \"kitty\"\n", "t".into()).is_err());
+        assert!(Policy::parse("deny = 3\n", "t".into()).is_err());
+        assert!(
+            Policy::parse("", "t".into())
+                .unwrap()
+                .allows("anything", "at all")
+        );
+    }
+}
