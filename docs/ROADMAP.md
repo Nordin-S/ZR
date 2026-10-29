@@ -308,7 +308,8 @@ desktop shell. Denied windows never leave the host (verified).
 **Exit:** P2/P3 latency targets within +15 ms over Wi-Fi. No visible artifacts at normal motion.
 
 ## P8 — Environments & content pipeline
-- [ ] Install Blender (repo) + blender-mcp; install a Unity MCP server (pick one at that time)
+- [x] Install Blender (repo) + blender-mcp; install a Unity MCP server (pick one at that time). Blender 5.2.1 with
+      Blender Lab's MCP; Unity's `unity mcp` (ARCHITECTURE decisions, Content tools). Both answer, 2026-10-30
 - [ ] Quest 2 performance budget doc (draw calls, tris, baked lighting, texture memory)
 - [ ] Environment/theme system (swappable scenes, skyboxes, passthrough mode)
 - [ ] Underlay + hole-punch panel mode so 3D objects can appear in front of panels
