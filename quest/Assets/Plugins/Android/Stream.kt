@@ -38,6 +38,8 @@ private const val LAUNCH = 17
 private const val STATUS = 18
 private const val ACTION = 19
 private const val VERSION = 9
+/** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
+private const val MIN_CODED = 128
 /**
  * Presentation time per frame id, in µs: the host's encode rate (90 fps). The decoder carries the frame id through as
  * the timestamp, and the Quest's driver admits a new decoder only if every decoder's macroblocks times its frame rate,
@@ -221,7 +223,7 @@ class Stream(private val host: String, private val port: Int, private val window
                         val packed = (w.toLong() shl 48) or (h.toLong() shl 32) or
                             (logicalW.toLong() shl 16) or logicalH.toLong()
                         val target = awaitSurface(packed) ?: return
-                        decoder = Decoder(target, w, h, out, received)
+                        decoder = Decoder(target, maxOf(w, MIN_CODED), maxOf(h, MIN_CODED), out, received)
                         send(out, READY, 0) {}
                     }
                     VIDEO -> {
@@ -353,8 +355,12 @@ class Stream(private val host: String, private val port: Int, private val window
     private fun publishCrop(f: MediaFormat) {
         val bufW = f.getInteger(MediaFormat.KEY_WIDTH)
         val bufH = f.getInteger(MediaFormat.KEY_HEIGHT)
-        val picW = if (f.containsKey("crop-right")) f.getInteger("crop-right") - f.getInteger("crop-left") + 1 else bufW
-        val picH = if (f.containsKey("crop-bottom")) f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1 else bufH
+        var picW = if (f.containsKey("crop-right")) f.getInteger("crop-right") - f.getInteger("crop-left") + 1 else bufW
+        var picH = if (f.containsKey("crop-bottom")) f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1 else bufH
+        // Without the host's padding (MIN_CODED): the stream's own size.
+        val s = size
+        picW = minOf(picW, ((s shr 48) and 0xffff).toInt())
+        picH = minOf(picH, ((s shr 32) and 0xffff).toInt())
         Log.i(TAG, "decoder output: buffer ${bufW}x$bufH, picture ${picW}x$picH ($f)")
         crop = (bufW.toLong() shl 48) or (bufH.toLong() shl 32) or (picW.toLong() shl 16) or picH.toLong()
     }

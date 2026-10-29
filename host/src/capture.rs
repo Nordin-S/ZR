@@ -176,13 +176,15 @@ impl Capture {
             stride: b.bo.stride_for_plane(0),
         };
         let captured = gpu.import(b.width, b.height, b.format as u32, b.modifier, plane)?;
-        let staging = gpu.staging_texture(b.width, b.height)?;
+        // The picture fills the top-left; the headset shows only that (proto/wire.md, Geometry).
+        let (coded_w, coded_h) = (b.width.max(MIN_CODED), b.height.max(MIN_CODED));
+        let staging = gpu.staging_texture(coded_w, coded_h)?;
         gpu.setup_copy(captured, staging)?;
         let encoder = Encoder::new(
             staging,
             Settings {
-                width: b.width,
-                height: b.height,
+                width: coded_w,
+                height: coded_h,
                 fps,
                 bitrate,
             },
@@ -195,6 +197,10 @@ impl Capture {
         })
     }
 }
+
+/// The smallest picture side the Quest 2's HEVC decoder accepts (its media_codecs.xml: 128x128); smaller windows
+/// are padded to it.
+const MIN_CODED: u32 = 128;
 
 pub struct Encoding {
     // Field order matters: the encoder must be dropped while the GL context still exists.

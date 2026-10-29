@@ -116,6 +116,10 @@ change also changes the buffer, which triggers a new HELLO, so geometry never ne
 window's position on the desktop stays on the host, which is where input gets mapped to global
 coordinates (P3).
 
+The Quest 2's HEVC decoder takes no picture side under 128 px, so the host pads a smaller window with black on the
+right and below. HELLO's buffer size is the window's own; the headset configures its decoder for the padded size and
+shows only the top-left.
+
 The host computes the logical size as buffer size ÷ the window's monitor scale (from Hyprland IPC), so it
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
