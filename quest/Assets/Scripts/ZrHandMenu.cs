@@ -33,9 +33,6 @@ public class ZrHandMenu : MonoBehaviour
     // Volume change at full stick deflection, in percent per second, and the fastest the host is asked to follow.
     const float VolumePerSecond = 60f;
     const float VolumeSendSeconds = 0.1f;
-    static readonly Color Background = new Color(0.05f, 0.05f, 0.08f, 1);
-    static readonly Color Hover = new Color(0.25f, 0.3f, 0.45f, 1);
-    static readonly Color Header = new Color(0.6f, 0.6f, 0.7f, 1);
 
     static ZrHandMenu instance;
 
@@ -76,7 +73,7 @@ public class ZrHandMenu : MonoBehaviour
         aim = rig.rightControllerAnchor;
         desktop = FindFirstObjectByType<ZrDesktop>();
 
-        layer = new ZrLayerCanvas("zr hand menu", 1, TextureSize, TextureSize, CompositionDepth, Background, rig.leftControllerAnchor);
+        layer = new ZrLayerCanvas("zr hand menu", 1, TextureSize, TextureSize, CompositionDepth, ZrTheme.Background, rig.leftControllerAnchor);
         // Tilted back toward the eyes, like a wrist display.
         layer.Quad.localPosition = Position;
         layer.Quad.localRotation = Quaternion.Euler(45, 0, 0);
@@ -144,8 +141,9 @@ public class ZrHandMenu : MonoBehaviour
         // The host's volume again once the user has let go of it.
         if (volume >= 0 && Time.time - volumeChangedAt > 1)
             volume = -1;
+        layer.Background = ZrTheme.Background;
         for (int i = 0; i < MaxRows; i++)
-            rowBackgrounds[i].color = i == hovered ? Hover : Background;
+            rowBackgrounds[i].color = i == hovered ? ZrTheme.Hover : ZrTheme.Background;
     }
 
     /// Opening always starts on the main page.
@@ -174,7 +172,7 @@ public class ZrHandMenu : MonoBehaviour
             if (label.Length > MaxLabel)
                 label = label.Substring(0, MaxLabel - 1) + "…";
             rowTexts[n].text = label;
-            rowTexts[n].color = action != null || hover != null ? Color.white : Header;
+            rowTexts[n].color = action != null || hover != null ? ZrTheme.Text : ZrTheme.Dim;
             actions.Add(action);
             hovers.Add(hover);
             n++;
@@ -233,6 +231,8 @@ public class ZrHandMenu : MonoBehaviour
                     Row("Bluetooth  ›", () => Go(Page.Bluetooth));
                 if (sound != null || media != null)
                     Row("Sound  ›", () => Go(Page.Sound));
+                if (ZrTheme.DesktopTheme != null)
+                    Row($"Theme: {(ZrTheme.Omarchy ? ZrTheme.DesktopTheme : "zr")}", () => ZrTheme.Omarchy = !ZrTheme.Omarchy);
                 Row($"Console: {(ZrConsole.Shown ? "on" : "off")}", () => ZrConsole.Shown = !ZrConsole.Shown);
                 break;
             }

@@ -1,4 +1,4 @@
-//! The VR shell's status modules (battery, Wi-Fi, Bluetooth, volume, media, tray, notifications): read from the desktop's own services,
+//! The VR shell's status modules (battery, Wi-Fi, Bluetooth, volume, media, tray, theme, notifications): read from the desktop's own services,
 //! sent to the headset when they change, and acted on when the user asks there.
 //!
 //! Each module's state is one string (proto/wire.md, STATUS): lines of tab-separated fields, the first line a
@@ -17,6 +17,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::notifications;
 use crate::policy::Policy;
+use crate::theme;
 use crate::tray;
 
 pub const MODULES: &[&str] = &[
@@ -26,6 +27,7 @@ pub const MODULES: &[&str] = &[
     "volume",
     "media",
     tray::MODULE,
+    theme::MODULE,
     notifications::MODULE,
 ];
 /// The modules read by polling; notifications arrive as they happen (notifications.rs).
@@ -36,6 +38,7 @@ const POLLED: &[&str] = &[
     "volume",
     "media",
     tray::MODULE,
+    theme::MODULE,
 ];
 const POLL: Duration = Duration::from_secs(1);
 
@@ -232,6 +235,7 @@ fn read(buses: &Buses, policy: &Policy, module: &str) -> anyhow::Result<String> 
         "volume" => volume(),
         "media" => media(session(buses)?).map(|m| m.map(|m| m.state).unwrap_or_default()),
         tray::MODULE => tray::read(session(buses)?, policy),
+        theme::MODULE => theme::read(),
         _ => unreachable!(),
     }
 }

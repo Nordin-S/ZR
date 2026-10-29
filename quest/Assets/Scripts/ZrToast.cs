@@ -16,8 +16,6 @@ public class ZrToast : MonoBehaviour
     const float WidthMeters = 0.48f;
     // How fast it catches up with the head: the share of the distance it covers per second.
     const float Follow = 3f;
-    static readonly Color Background = new Color(0.08f, 0.08f, 0.13f, 1);
-    static readonly Color Dim = new Color(0.7f, 0.7f, 0.8f, 1);
 
     ZrLayerCanvas layer;
     ZrDesktop desktop;
@@ -42,11 +40,10 @@ public class ZrToast : MonoBehaviour
         }
         head = rig.centerEyeAnchor;
         // Over the panels, like the hand menu; the two don't meet.
-        layer = new ZrLayerCanvas("zr toast", 2, Width, Height, ZrHandMenu.CompositionDepth, Background, null);
+        layer = new ZrLayerCanvas("zr toast", 2, Width, Height, ZrHandMenu.CompositionDepth, ZrTheme.Raised, null);
         layer.Quad.localScale = new Vector3(WidthMeters, WidthMeters * Height / Width, 1);
         title = Line("title", 0);
         body = Line("body", 1);
-        body.color = Dim;
     }
 
     Text Line(string name, int i)
@@ -88,6 +85,9 @@ public class ZrToast : MonoBehaviour
 
         if (!layer.Visible)
             return;
+        layer.Background = ZrTheme.Raised;
+        title.color = ZrTheme.Text;
+        body.color = ZrTheme.Dim;
         if (Time.time > hideAt)
         {
             layer.Visible = false;

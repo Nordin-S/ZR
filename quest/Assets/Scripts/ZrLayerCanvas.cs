@@ -57,6 +57,13 @@ public class ZrLayerCanvas
         quad.SetActive(true);
     }
 
+    /// What the canvas is drawn on: the colour behind its UI.
+    public Color Background
+    {
+        get => view.backgroundColor;
+        set => view.backgroundColor = value;
+    }
+
     public bool Visible
     {
         get => overlay.enabled;

@@ -276,17 +276,22 @@ Goal: replace Quickshell's role inside VR, under user control.
       exposure follows with the modules. Denied windows verified 2026-10-28 with a scripted headset against the
       live session: never listed, OPEN refused for listed ones, a title turning denied closed the window and ended
       its stream with no further frame, and the window went back to its workspace
-- [ ] Omarchy theme → VR UI theme sync
+- [x] Omarchy theme → VR UI theme sync: zr-host sends the current theme's palette (`omarchy-theme-color --all`,
+      re-read only when the theme's name or colors.toml changes) as the `theme` status module; the hand menu,
+      toast and panel frames take their colours from it, and the hand menu's Theme row switches between the
+      desktop's theme and zr's own look (kept across runs). Verified on the headset 2026-10-29, including following a
+      theme switch on the desktop
 
 Order: policy file → hand menu + window switcher (show listed windows) → launcher → status (clock, battery,
-Wi-Fi, Bluetooth), volume, media → (bar mirror test: dropped) → notifications → tray → theme sync → exit test.
+Wi-Fi, Bluetooth), volume, media → (bar mirror test: dropped) → notifications → tray → theme sync. The exit
+test moved to the final checks at the end of the roadmap (user's call, 2026-10-29).
 
 Later, with the VR UI polish: the hand menu's main page as a dashboard the user arranges, a futuristic wrist hub.
 Modules (status, media, windows, tray, notifications) as tiles dragged into place with the ray, layout kept by
 zr-host like panel layouts.
 
-**Exit:** a full session works without taking the headset off to use the desktop shell. Denied windows
-never leave the host (verified).
+**Exit (deferred to the final checks, below):** a full session works without taking the headset off to use the
+desktop shell. Denied windows never leave the host (verified).
 
 ## P7 — Wireless
 - [ ] UDP transport, FEC, adaptive bitrate per window, jitter buffer tuning
@@ -331,6 +336,16 @@ Once the phases are through, go back over every part and refine it. Collected as
 - Resize speed (600 px/s) is a guess; the headset's resize cap copies zr-0's size by hand
 - Hand menu and console look like a first draft (flat rows, legacy font, size and tilt guessed): take the VR UI
   to a high-end, AAA look once the P6 modules are in, together with theme sync
+
+## Final checks (end of the roadmap)
+Exit tests moved here to run once, together, on the finished system:
+
+- [ ] P6: a full session in VR without taking the headset off to use the desktop shell: launcher, window switcher,
+      Wi-Fi, Bluetooth, sound, media, notifications, tray, theme. Wi-Fi toggle/connect and Bluetooth
+      connect/power haven't been exercised on the headset yet
+- [ ] P6: denied windows never leave the host, scripted against the live session: a test window matching a deny
+      rule is never listed, never captured, and OPEN for it is refused (as verified for the policy slice
+      2026-10-28, again on the finished system)
 
 ---
 

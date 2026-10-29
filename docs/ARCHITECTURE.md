@@ -288,6 +288,14 @@ item's name (its tooltip title, else Title, else Id) and its dbusmenu tree, flat
 an item's Id and to the name of the process owning it, since a password manager's menu can list vault entries.
 Passive items, which trays hide, are left out. Icons wait for the VR UI polish.
 
+Theme (P6): the palette comes from Omarchy's own resolver, `omarchy-theme-color --all`, so its aliases and
+fallbacks match every other themed app; zr-host runs it only when `~/.local/state/omarchy/current/theme.name` or
+the theme's `colors.toml` changes. On the headset (`ZrTheme`), the hand menu and toast take background, raised
+surface, hover (`muted`), text and dim text from it; panel frames get a copy of the `ZrPanelTheme` asset with
+accent as the idle glow, orange as the active one, bright foreground for edit, and the darker background as glass
+tint, so only colours follow the desktop and the frames' shape and motion stay zr's. zr's own look stays one hand
+menu row away.
+
 Notifications (P6): omarchy-shell stays the notification daemon. zr-host watches the session bus as a monitor
 (`BecomeMonitor`, read-only, with match rules for Notify calls, the daemon's replies, which carry the id, and its
 NotificationClosed), keeps the last 20 and sends them as the `notifications` module the moment they change. A

@@ -11,6 +11,7 @@ mod probe;
 mod stats;
 mod status;
 mod stream;
+mod theme;
 mod tray;
 mod windows;
 mod wire;
