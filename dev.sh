@@ -315,6 +315,72 @@ multi_summary() {
     awk '{ n++; s += $1; if ($1 > m) m = $1 } END { if (n) printf "zr-host CPU: avg %.0f%%, max %d%% of one core\n", s / n, m }' "$out/cpu.log"
 }
 
+# P8 performance budget (docs/QUEST-BUDGET.md): the app's budget probe steps through draw call, triangle and
+# shading loads at 90 Hz; this lines its step markers up with VrApi's per-second stats. Run `./dev.sh multi 6`
+# alongside for the panels the P8 exit test has open.
+budget() {
+    local secs="${1:-15}" out
+    out="$root/logs/budget-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$out"
+    # Refresh rate, then <seconds> <draws> <triangles per draw> <unlit|simple|lit|shadows> <wall|size in m>.
+    # Draw calls: 2 cm quads, next to no pixels. Shading: a wall covering the view once. Triangles: that wall, unlit.
+    # The first step also covers the panels connecting, so it runs longer.
+    {
+        echo 90
+        echo "$((secs + 10)) 0 0 lit 0.02"
+        for d in 200 500 1000 2000; do echo "$secs $d 2 lit 0.02"; done
+        for m in unlit simple lit shadows; do echo "$secs 50 200 $m wall"; done
+        for t in 2000 5000 10000 20000 30000; do echo "$secs 50 $t unlit wall"; done
+        echo "$secs 0 0 lit 0.02"
+    } >"$out/steps"
+    adb push "$out/steps" "$files/budget" >/dev/null
+    adb shell am force-stop "$package"
+    adb logcat -c
+    adb logcat -v time -s VrApi:I Unity:I >"$out/logcat.log" 2>&1 &
+    local logcat=$!
+    launch
+    local total=$((($(wc -l <"$out/steps") - 1) * secs + 25))
+    echo "probing for ${total}s; keep the headset on and still, looking ahead"
+    sleep "$total"
+    kill "$logcat" 2>/dev/null || true
+    # Without the file the app is back to normal on its next start.
+    adb shell rm -f "$files/budget"
+    budget_summary "$out"
+}
+
+# Per step, skipping its first 5 s while clocks and the compositor settle: headset fps (min), stale frames, app GPU
+# time and GPU% (VrApi), GPU clock level, and Unity's CPU main thread and frame times (p50/p95).
+budget_summary() {
+    local out="$1"
+    echo "== logs in $out"
+    awk '
+        function secs(t,   a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
+        function pct(list, q,   a, k, i, j, t) {
+            k = split(list, a, " ")
+            for (i = 2; i <= k; i++) for (j = i; j > 1 && a[j - 1] + 0 > a[j] + 0; j--) { t = a[j]; a[j] = a[j - 1]; a[j - 1] = t }
+            return k ? a[int((k - 1) * q) + 1] : 0
+        }
+        function val(key,   r) { if (match($0, key "=[0-9.]+")) { r = substr($0, RSTART + length(key) + 1, RLENGTH - length(key) - 1); return r + 0 } return "" }
+        /zr budget: step / { step = $0; sub(/.*zr budget: step /, "", step); n++; label[n] = step; start[n] = secs($2); next }
+        /zr budget: done/ { stop = 1; next }
+        stop || !n || secs($2) < start[n] + 5 { next }
+        /zr budget: cpu / { main[n] = main[n] " " val("main"); frame[n] = frame[n] " " val("frame"); next }
+        /VrApi/ {
+            if (match($0, /FPS=[0-9]+/)) { f = substr($0, RSTART + 4, RLENGTH - 4) + 0; fps[n] += f; secs_n[n]++; if (!(n in low) || f < low[n]) low[n] = f }
+            stale[n] += val("Stale"); app[n] = app[n] " " val("App"); gpu[n] += val("GPU%")
+            if (match($0, /CPU4\/GPU=[0-9]+\/[0-9]+/)) { split(substr($0, RSTART + 9, RLENGTH - 9), lv, "/"); if (lv[2] > lvl[n]) lvl[n] = lv[2] }
+        }
+        END {
+            printf "%-58s %9s %5s %15s %5s %4s %15s %15s\n", "step", "fps(min)", "stale", "app GPU p50/95", "GPU%", "lvl", "main p50/95", "frame p50/95"
+            for (i = 1; i <= n; i++) {
+                if (!secs_n[i]) { printf "%-58s no VrApi lines\n", label[i]; continue }
+                printf "%-58s %4.1f(%2d) %5d %7.2f/%5.2f ms %4.0f%% %4d %7.2f/%5.2f %7.2f/%5.2f\n", label[i], fps[i] / secs_n[i], low[i],
+                    stale[i], pct(app[i], 0.5), pct(app[i], 0.95), 100 * gpu[i] / secs_n[i], lvl[i],
+                    pct(main[i], 0.5), pct(main[i], 0.95), pct(frame[i], 0.5), pct(frame[i], 0.95)
+            }
+        }' "$out/logcat.log"
+}
+
 # Cloudflare WARP (the user's own) routes and firewalls the home network into its tunnel, so the laptop can't reach
 # the Quest over Wi-Fi while it's connected. Off for Wi-Fi sessions, on again after.
 warp() {
@@ -342,6 +408,8 @@ case "${1:-help}" in
     stream) shift && stream "$@" ;;
     multi) shift && multi "$@" ;;
     multi-report) multi_summary "${2:?usage: ./dev.sh multi-report logs/multi-<time>}" ;;
+    budget) budget "${2:-15}" ;;
+    budget-report) budget_summary "${2:?usage: ./dev.sh budget-report logs/budget-<time>}" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
     logs) adb logcat -s zr Unity ;;
     warp) warp "${2:-status}" ;;
@@ -367,6 +435,10 @@ usage: ./dev.sh <command>
                   (default 120), then summarise headset fps, per-window fps/latency, NVENC and CPU (logs/)
   multi-report <dir>
                   the summary again, from a multi run's logs
+  budget [secs]   P8 performance budget: the app steps through draw call, triangle and shading loads at 90 Hz
+                  (secs per step, default 15); per-step headset fps, GPU and CPU times (logs/). Run multi 6 alongside
+  budget-report <dir>
+                  the summary again, from a budget run's logs
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)

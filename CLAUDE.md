@@ -57,7 +57,9 @@ This is the user's daily-driver laptop (Omarchy + Hyprland + NVIDIA).
 - Dev loop: `./dev.sh <command>` (`./dev.sh help`): `host`, `apk`, `install`, `launch`, `deploy`, `all`,
   `stream <win>...`, `point <win> <u> <v> [click]`, `logs`, `multi [n] [secs] [win...]` (P4 exit test: n test
   windows streamed, summary of headset fps, per-window fps/latency, NVENC and CPU; logs in `logs/`),
-  `multi-report <dir>` (that summary again). Prefer it over retyping the commands below.
+  `multi-report <dir>` (that summary again), `budget [secs]` (P8 performance budget: the app steps through draw
+  call, triangle and shading loads at 90 Hz; run `multi 6` alongside; see `docs/QUEST-BUDGET.md`),
+  `budget-report <dir>`. Prefer it over retyping the commands below.
 
 - Build plugin: `make -C hypr` → `hypr/build/zr-hypr.so` (headers come from hyprpm's cache and must
   match the running Hyprland. Run `hyprpm update` after a Hyprland upgrade.)
