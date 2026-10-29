@@ -53,7 +53,7 @@ pub fn run() -> anyhow::Result<()> {
         println!("✗ = denied: never listed or captured for the headset");
     }
     println!("\nstatus modules:");
-    status::print(|m| policy.shows_module(m));
+    status::print(&policy);
     let apps = apps::scan(&policy);
     println!("\n{} apps in the launcher:", apps.len());
     for a in &apps {

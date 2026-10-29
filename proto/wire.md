@@ -37,7 +37,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 18 | STATUS | host → headset | `str module`, `str state`: a status module's state (below); on the window-list connection after APPS, then whenever it changes |
 | 19 | ACTION | headset → host | `str module`, `str action`, `str arg`: act on a status module (below) |
 
-`str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes).
+`str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes, never a STATUS state).
 ## Flow
 
 Window list: the headset connects and sends LIST. The host answers with a WINDOW for each window it offers, then
@@ -66,6 +66,7 @@ hidden by the policy's `hide_modules`.
 | bluetooth | `powered 0\|1`; per paired device, connected first: `device, connected 0\|1, name` | `power 0\|1`, `connect <device>`, `disconnect <device>` |
 | volume | `percent, muted 0\|1` (default output) | `set <percent>`, `mute` (toggles) |
 | media | `player, Playing\|Paused\|Stopped, title, artist` (the playing player, else the first) | `play-pause`, `next`, `previous` |
+| tray | `count`; per tray item `item, key, name` (key: its watcher entry, D-Bus name and path), each followed by its menu's entries `entry, menu id, depth, enabled 0\|1, label` in menu order, submenus beneath their parent one deeper, separators left out | `activate <key>` (the icon's click), `menu <key> <menu id>` |
 | notifications | `count`; per notification, newest first (at most 20): `id, app, summary, body, unix seconds` (body as plain text). A notification that expires on the desktop stays; one closed there goes | `dismiss <id>`, `clear` |
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only

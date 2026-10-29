@@ -251,6 +251,11 @@ Goal: replace Quickshell's role inside VR, under user control.
         the `notifications` status module; the policy's app_id rules drop denied apps' notifications. A toast low
         in view for 6 s per new one, and a Notifications page in the hand menu (dismiss one, clear all). Verified
         against the live bus 2026-10-29 (notify-send arrived with its id and markup stripped; dismiss closed it); toast, list and dismiss verified on the headset the same day
+  - [x] Tray: zr-host reads the StatusNotifierItems and their dbusmenu menus once a second (p50 2.0 / p95 3.7 ms
+        for two items) as the `tray` status module; a Tray page in the hand menu, one page per item with Open
+        (the icon's click) and its menu, submenus indented. Policy app_id rules match the item's Id and its
+        process name. Text only; icons with the VR UI polish. Verified on the headset 2026-10-29 (Claude's
+        Show App and Open)
   - [x] ~~Bar mirror~~, dropped 2026-10-29: stream zr-0's own Omarchy bar, and the panels it opens, so every bar
         plugin would work in VR unchanged. It did work (omarchy-shell runs a full bar on zr-0; `zr pointer-at`
         opened its panels by layer hit-testing without the cursor; the bar strip streamed at p50 0.9 / p95 2.9 ms

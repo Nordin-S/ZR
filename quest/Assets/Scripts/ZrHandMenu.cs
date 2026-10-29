@@ -11,6 +11,7 @@ using UnityEngine.UI;
 /// - Wi-Fi, Bluetooth: on or off, and the saved networks in range or the paired devices to connect to.
 /// - Sound: volume (right stick left and right on its row), mute, and the media player's controls.
 /// - Notifications: the desktop's, newest first; trigger dismisses one, or all (ZrToast shows new ones briefly).
+/// - Tray: the desktop's tray items; one leads to Open (the icon's click) and its menu, submenus indented.
 /// Long lists scroll with the right stick while the ray is on the menu. The host's status modules feed these
 /// (proto/wire.md, STATUS); a page whose module is unavailable isn't offered.
 ///
@@ -52,8 +53,9 @@ public class ZrHandMenu : MonoBehaviour
     float volumeChangedAt, volumeSentAt;
     int volumeSent = -1;
 
-    enum Page { Main, Windows, Apps, Wifi, Bluetooth, Sound, Notifications }
+    enum Page { Main, Windows, Apps, Wifi, Bluetooth, Sound, Notifications, Tray, TrayItem }
     Page page = Page.Main;
+    string trayItem; // the tray item's key on the TrayItem page
     float scroll; // first list row shown, in rows
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -178,9 +180,9 @@ public class ZrHandMenu : MonoBehaviour
             n++;
         }
         // A list below a back row, from the scroll position, after `fixedRows` rows that don't scroll.
-        void List(string title, int count, System.Action<int> row, System.Action fixedRows = null, int fixedCount = 0)
+        void List(string title, int count, System.Action<int> row, System.Action fixedRows = null, int fixedCount = 0, Page back = Page.Main)
         {
-            Row($"‹ {title}", () => Go(Page.Main));
+            Row($"‹ {title}", () => Go(back));
             fixedRows?.Invoke();
             int visible = MaxRows - 1 - fixedCount;
             scroll = Mathf.Clamp(scroll, 0, Mathf.Max(0, count - visible));
@@ -204,6 +206,7 @@ public class ZrHandMenu : MonoBehaviour
         var sound = Module("volume");
         var media = Module("media");
         var notifications = Module("notifications");
+        var tray = Module("tray");
         switch (page)
         {
             case Page.Main:
@@ -220,6 +223,8 @@ public class ZrHandMenu : MonoBehaviour
                     Row($"{(media[0][1] == "Playing" ? "►" : "||")} {media[0][2]}", null);
                 if (notifications != null)
                     Row($"Notifications ({notifications[0][0]})  ›", () => Go(Page.Notifications));
+                if (tray != null && tray[0][0] != "0")
+                    Row($"Tray ({tray[0][0]})  ›", () => Go(Page.Tray));
                 Row($"Windows ({desktop.Windows.Count})  ›", () => Go(Page.Windows));
                 Row($"Apps ({desktop.Apps.Count})  ›", () => Go(Page.Apps));
                 if (wifi != null)
@@ -312,6 +317,49 @@ public class ZrHandMenu : MonoBehaviour
                     Row(f[1] != "" ? $"{f[1]}: {text}" : text, () => desktop.Act("notifications", "dismiss", f[0]));
                 }, () => Row("Clear all", notifications.Length > 1 ? () => desktop.Act("notifications", "clear") : null), 1);
                 break;
+            case Page.Tray:
+            {
+                if (tray == null)
+                {
+                    Go(Page.Main);
+                    break;
+                }
+                var items = new List<string[]>();
+                foreach (var f in tray)
+                    if (f[0] == "item" && f.Length >= 3)
+                        items.Add(f);
+                List("Tray", items.Count, i =>
+                {
+                    string key = items[i][1];
+                    Row($"{items[i][2]}  ›", () =>
+                    {
+                        Go(Page.TrayItem);
+                        trayItem = key;
+                    });
+                });
+                break;
+            }
+            case Page.TrayItem:
+            {
+                // Its lines: the item, then its menu's entries up to the next item. Gone (the app quit): back.
+                int at = tray == null ? -1 : System.Array.FindIndex(tray, f => f[0] == "item" && f.Length >= 3 && f[1] == trayItem);
+                if (at < 0)
+                {
+                    Go(Page.Tray);
+                    break;
+                }
+                var entries = new List<string[]>();
+                for (int i = at + 1; i < tray.Length && tray[i][0] == "entry" && tray[i].Length >= 5; i++)
+                    entries.Add(tray[i]);
+                string key = trayItem;
+                List(tray[at][2], entries.Count, i =>
+                {
+                    var e = entries[i];
+                    string label = new string(' ', 3 * int.Parse(e[2])) + e[4];
+                    Row(label, e[3] == "1" ? () => desktop.Act("tray", "menu", $"{key} {e[1]}") : null);
+                }, () => Row("Open", () => desktop.Act("tray", "activate", key)), 1, Page.Tray);
+                break;
+            }
         }
         Clear(n);
     }
