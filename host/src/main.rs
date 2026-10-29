@@ -4,6 +4,7 @@ mod gpu;
 mod hyprland;
 mod input;
 mod layout;
+mod notifications;
 mod nvenc;
 mod policy;
 mod probe;

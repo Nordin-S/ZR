@@ -281,6 +281,14 @@ action, and sends a module only when its state changes; signals would cut the po
 cost. Actions are limited to what the headset was offered (a paired device, a saved network). Native, as every
 shell feature is, so each can be built for VR interaction.
 
+Notifications (P6): omarchy-shell stays the notification daemon. zr-host watches the session bus as a monitor
+(`BecomeMonitor`, read-only, with match rules for Notify calls, the daemon's replies, which carry the id, and its
+NotificationClosed), keeps the last 20 and sends them as the `notifications` module the moment they change. A
+notification whose app name or `desktop-entry` hint a policy app_id rule denies is dropped before anything of it
+is kept. Expired on the desktop it stays in the VR list, as in a notification centre; dismissed on either side it
+goes, and a dismiss in VR asks the daemon to `CloseNotification`. Notification actions (buttons) aren't offered:
+only the daemon can invoke them.
+
 `~/.config/zr/policy.toml` controls exposure. Done (P6): `[[deny]]` rules with `app_id` and/or `title`
 regexes (all present fields must match). A denied window is never listed, never captured, and its title is never
 kept or sent; `zr-host probe` marks denied windows. Without a file, built-in rules deny password managers

@@ -247,6 +247,10 @@ Goal: replace Quickshell's role inside VR, under user control.
         of a 1 s period (`zr-host probe`, whole run). Verified on the headset 2026-10-29: volume, mute, media
         keys, Bluetooth disconnect. Not yet exercised there: Wi-Fi toggle/connect, Bluetooth connect/power.
         Joining an unsaved network waits for text input in VR
+  - [x] Notifications: zr-host monitors the session bus (omarchy-shell stays the daemon) and sends the last 20 as
+        the `notifications` status module; the policy's app_id rules drop denied apps' notifications. A toast low
+        in view for 6 s per new one, and a Notifications page in the hand menu (dismiss one, clear all). Verified
+        against the live bus 2026-10-29 (notify-send arrived with its id and markup stripped; dismiss closed it); toast, list and dismiss verified on the headset the same day
   - [x] ~~Bar mirror~~, dropped 2026-10-29: stream zr-0's own Omarchy bar, and the panels it opens, so every bar
         plugin would work in VR unchanged. It did work (omarchy-shell runs a full bar on zr-0; `zr pointer-at`
         opened its panels by layer hit-testing without the cursor; the bar strip streamed at p50 0.9 / p95 2.9 ms

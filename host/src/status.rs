@@ -1,4 +1,4 @@
-//! The VR shell's status modules (battery, Wi-Fi, Bluetooth, volume, media): read from the desktop's own services,
+//! The VR shell's status modules (battery, Wi-Fi, Bluetooth, volume, media, notifications): read from the desktop's own services,
 //! sent to the headset when they change, and acted on when the user asks there.
 //!
 //! Each module's state is one string (proto/wire.md, STATUS): lines of tab-separated fields, the first line a
@@ -15,7 +15,19 @@ use anyhow::{Context, bail};
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-pub const MODULES: &[&str] = &["battery", "wifi", "bluetooth", "volume", "media"];
+use crate::notifications;
+use crate::policy::Policy;
+
+pub const MODULES: &[&str] = &[
+    "battery",
+    "wifi",
+    "bluetooth",
+    "volume",
+    "media",
+    notifications::MODULE,
+];
+/// The modules read by polling; notifications arrive as they happen (notifications.rs).
+const POLLED: &[&str] = &["battery", "wifi", "bluetooth", "volume", "media"];
 const POLL: Duration = Duration::from_secs(1);
 
 pub type Shared = Arc<Mutex<Status>>;
@@ -29,6 +41,7 @@ pub struct Status {
     wake: Sender<()>,
     buses: Buses,
     shown: Vec<&'static str>,
+    pub(crate) notifications: notifications::List,
 }
 
 #[derive(Clone)]
@@ -50,7 +63,7 @@ impl Status {
         (current, rx)
     }
 
-    fn set(&mut self, module: &'static str, state: String) {
+    pub(crate) fn set(&mut self, module: &'static str, state: String) {
         if self.states.get(module) == Some(&state) {
             return;
         }
@@ -60,8 +73,8 @@ impl Status {
     }
 }
 
-/// Start polling the modules `shown` allows. Without D-Bus the D-Bus modules stay unavailable; the rest still work.
-pub fn watch(shown: impl Fn(&str) -> bool) -> Shared {
+/// Start the modules the policy shows. Without D-Bus the D-Bus modules stay unavailable; the rest still work.
+pub fn watch(policy: &Policy) -> Shared {
     let buses = Buses {
         system: Connection::system()
             .inspect_err(|e| println!("status: no system bus: {e}"))
@@ -76,14 +89,29 @@ pub fn watch(shown: impl Fn(&str) -> bool) -> Shared {
         subscribers: Vec::new(),
         wake,
         buses: buses.clone(),
-        shown: MODULES.iter().copied().filter(|m| shown(m)).collect(),
+        shown: MODULES
+            .iter()
+            .copied()
+            .filter(|m| policy.shows_module(m))
+            .collect(),
+        notifications: notifications::List::default(),
     }));
+    {
+        let mut s = status.lock().unwrap();
+        let state = if s.shown.contains(&notifications::MODULE) {
+            notifications::watch(status.clone(), policy.clone());
+            s.notifications.state()
+        } else {
+            String::new()
+        };
+        s.set(notifications::MODULE, state);
+    }
     let shared = status.clone();
     std::thread::spawn(move || {
         let mut errors: HashMap<&str, String> = HashMap::new();
         loop {
             let shown = shared.lock().unwrap().shown.clone();
-            for module in MODULES {
+            for module in POLLED {
                 let state = if shown.contains(module) {
                     read(&buses, module).unwrap_or_else(|e| {
                         // Once per distinct error: a missing service would otherwise log every second.
@@ -119,6 +147,10 @@ pub fn print(shown: impl Fn(&str) -> bool) {
             println!("  {module}: hidden by the policy");
             continue;
         }
+        if *module == notifications::MODULE {
+            println!("  {module}: watched while streaming");
+            continue;
+        }
         match read(&buses, module) {
             Ok(s) if s.is_empty() => println!("  {module}: not available"),
             Ok(s) => println!(
@@ -142,6 +174,7 @@ pub fn none() -> Shared {
             session: None,
         },
         shown: Vec::new(),
+        notifications: notifications::List::default(),
     }))
 }
 
@@ -155,8 +188,14 @@ pub fn act(status: &Shared, module: &str, action: &str, arg: &str) -> anyhow::Re
         bail!("{module} isn't a status module shown on the headset");
     }
     let (module, action, arg) = (module.to_string(), action.to_string(), arg.to_string());
+    let status = status.clone();
     std::thread::spawn(move || {
-        match perform(&buses, &module, &action, &arg) {
+        let done = if module == notifications::MODULE {
+            session(&buses).and_then(|bus| notifications::act(&status, bus, &action, &arg))
+        } else {
+            perform(&buses, &module, &action, &arg)
+        };
+        match done {
             Ok(()) => println!("status: {module} {action} {arg}"),
             Err(e) => println!("status: {module} {action} {arg} failed: {e:#}"),
         }
@@ -302,7 +341,7 @@ fn set(
 }
 
 /// Fields of one line: tabs and newlines in values (a song title) would break the format, so they become spaces.
-fn line(fields: &[&str]) -> String {
+pub(crate) fn line(fields: &[&str]) -> String {
     fields
         .iter()
         .map(|f| f.replace(['\t', '\n'], " "))

@@ -64,7 +64,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     let exits = catch_exit_signals()?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     println!("policy: {}", policy.source);
-    let status = status::watch(|m| policy.shows_module(m));
+    let status = status::watch(&policy);
     let windows = windows::watch(policy, targets)?;
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
