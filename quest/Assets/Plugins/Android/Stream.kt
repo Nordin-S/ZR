@@ -52,7 +52,7 @@ private const val FRAME_US = 11_111L
  * Wire client (proto/wire.md): receives one window's HEVC stream and decodes it straight into a Surface.
  * The video path never touches C#; Unity only reads the stream size and hands over the panel's surface.
  */
-class Stream(private val host: String, private val port: Int, private val window: Int) {
+class Stream(private val host: String, private val port: Int, private val window: Int, private val key: String) {
     /**
      * Stream size from HELLO as `bufW shl 48 or bufH shl 32 or logicalW shl 16 or logicalH`, 0 before the first
      * one. Packed so Unity never reads half an update.
@@ -189,8 +189,9 @@ class Stream(private val host: String, private val port: Int, private val window
         socket = sock
         sock.tcpNoDelay = true
         sock.connect(InetSocketAddress(host, port), 2000)
-        val input = DataInputStream(BufferedInputStream(sock.getInputStream(), 1 shl 16))
-        val out = sock.getOutputStream()
+        val secure = Secure.connect(sock, key)
+        val input = DataInputStream(BufferedInputStream(secure.input, 1 shl 16))
+        val out = secure.output
         send(out, OPEN, 6) {
             it.putShort(VERSION.toShort())
             it.putInt(window)
@@ -507,7 +508,7 @@ private class Clock {
  * for the launcher `apps` (a new app list starts) followed by `app\t<id>\t<name>` per app, and
  * `status\t<module>\t<state>` for a status module (the state keeps its own tabs and newlines).
  */
-class Windows(private val host: String, private val port: Int) {
+class Windows(private val host: String, private val port: Int, private val key: String) {
     private val events = java.util.concurrent.ConcurrentLinkedQueue<String>()
     @Volatile private var running = true
     @Volatile private var socket: Socket? = null
@@ -587,10 +588,11 @@ class Windows(private val host: String, private val port: Int) {
             socket = sock
             sock.tcpNoDelay = true
             sock.connect(InetSocketAddress(host, port), 2000)
-            val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
+            val secure = Secure.connect(sock, key)
+            val input = DataInputStream(BufferedInputStream(secure.input))
             val hello = ByteBuffer.allocate(7).order(ByteOrder.LITTLE_ENDIAN)
             hello.putInt(3).put(LIST.toByte()).putShort(VERSION.toShort())
-            val o = sock.getOutputStream()
+            val o = secure.output
             synchronized(o) { o.write(hello.array()) }
             out = o
             events.add("reset")

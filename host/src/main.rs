@@ -8,6 +8,7 @@ mod notifications;
 mod nvenc;
 mod policy;
 mod probe;
+mod secure;
 mod stats;
 mod status;
 mod stream;
@@ -34,11 +35,17 @@ fn main() -> anyhow::Result<()> {
             let (targets, port) = stream::parse_args(rest)?;
             stream::run(policy::Policy::load()?, targets, port)
         }
+        // The pairing key's file, made if there's none yet: what `dev.sh pair` pushes to the headset.
+        ["pair"] => {
+            secure::key()?;
+            println!("{}", secure::key_path()?.display());
+            Ok(())
+        }
         ["point", target, u, v] => input::point(target, u.parse()?, v.parse()?, false),
         ["point", target, u, v, "click"] => input::point(target, u.parse()?, v.parse()?, true),
         _ => {
             eprintln!(
-                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream [<identifier|app_id>...] [--port N]\n       zr-host point <identifier|app_id> <u> <v> [click]"
+                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream [<identifier|app_id>...] [--port N]\n       zr-host point <identifier|app_id> <u> <v> [click]\n       zr-host pair"
             );
             std::process::exit(2);
         }

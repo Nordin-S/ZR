@@ -7,7 +7,8 @@ using UnityEngine;
 [RequireComponent(typeof(OVROverlay))]
 public class ZrStream : MonoBehaviour
 {
-    public string host = "127.0.0.1"; // reached over USB through `adb reverse`
+    public string host = "127.0.0.1"; // ZrDesktop sets it, and the key, when it clones this panel for a window
+    [HideInInspector] public string key;
     public int port = 7600;
     [HideInInspector] public int windowId; // set by ZrDesktop when it clones this panel for a window
     // Called when the user has finished moving or resizing the panel, so its pose can be kept for next time.
@@ -62,7 +63,7 @@ public class ZrStream : MonoBehaviour
         overlay.enabled = false;
         rig = FindFirstObjectByType<OVRCameraRig>();
 #if UNITY_ANDROID && !UNITY_EDITOR
-        stream = new AndroidJavaObject("dev.zr.Stream", host, port, windowId);
+        stream = new AndroidJavaObject("dev.zr.Stream", host, port, windowId, key);
         stream.Call("start");
 #endif
     }

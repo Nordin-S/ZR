@@ -122,6 +122,34 @@ install() {
     [[ -f "$apk" ]] || { echo "no APK yet: ./dev.sh apk" >&2; return 1; }
     adb install -r "$apk"
     reverse
+    pair
+}
+
+# The app's files folder on the Quest (Application.persistentDataPath), where it reads the pairing key and the host.
+files=/sdcard/Android/data/$package/files
+
+# Give the headset the pairing key (made on first use); every connection must prove it (proto/wire.md, Security).
+pair() {
+    host
+    adb push "$("$root/host/target/release/zr-host" pair)" "$files/pair.key" >/dev/null
+    echo "pairing key on the Quest"
+}
+
+# Point the headset at this laptop's address on the Quest's Wi-Fi network; `usb` goes back to adb reverse.
+wifi() {
+    local quest laptop
+    quest="$(adb shell ip -4 -o addr show wlan0 | awk '{ split($4, a, "/"); print a[1] }')"
+    [[ -n "$quest" ]] || { echo "the Quest has no Wi-Fi address" >&2; return 1; }
+    laptop="$(ip route get "$quest" | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')"
+    [[ "$(ip route get "$quest")" != *CloudflareWARP* ]] || { echo "WARP routes the Quest's network: ./dev.sh warp off" >&2; return 1; }
+    echo "$laptop" | adb shell "cat > $files/host"
+    echo "headset will connect to $laptop:$port (Quest at $quest); restart the app: ./dev.sh launch"
+}
+
+usb() {
+    adb shell rm -f "$files/host"
+    reverse
+    echo "headset will connect over USB (adb reverse); restart the app: ./dev.sh launch"
 }
 
 reverse() {
@@ -139,7 +167,12 @@ stream() {
     [[ $# -ge 1 ]] || { echo "usage: ./dev.sh stream <identifier|app_id>... (see ./dev.sh probe)" >&2; return 1; }
     # The host is useful without the headset (zr-0, window handling), and the tunnel can follow later.
     reverse || echo "no headset over USB yet; plug it in and run ./dev.sh reverse" >&2
-    "$root/host/target/release/zr-host" stream "$@" --port "$port"
+    # Also kept in logs/, so the per-window reports (fps, latency p50/p95) can be read back after a run. tee ignores
+    # Ctrl+C (-i) and outlives zr-host: its exit messages, while it puts windows back, must not hit a closed pipe.
+    mkdir -p "$root/logs"
+    local log="$root/logs/stream-$(date +%Y%m%d-%H%M%S).log"
+    echo "logging to $log"
+    "$root/host/target/release/zr-host" stream "$@" --port "$port" 2>&1 | tee -i "$log"
 }
 
 # P4 exit test: N windows streamed at once. Opens test windows with classes of their own (half full-motion
@@ -282,6 +315,20 @@ multi_summary() {
     awk '{ n++; s += $1; if ($1 > m) m = $1 } END { if (n) printf "zr-host CPU: avg %.0f%%, max %d%% of one core\n", s / n, m }' "$out/cpu.log"
 }
 
+# Cloudflare WARP (the user's own) routes and firewalls the home network into its tunnel, so the laptop can't reach
+# the Quest over Wi-Fi while it's connected. Off for Wi-Fi sessions, on again after.
+warp() {
+    case "${1:-status}" in
+        off) warp-cli --accept-tos disconnect ;;
+        on) warp-cli --accept-tos connect ;;
+        status) ;;
+        *) echo "usage: ./dev.sh warp [off|on|status]" >&2; return 1 ;;
+    esac
+    # The client applies a change asynchronously; report where it ended up.
+    sleep 2
+    warp-cli --accept-tos status | head -1
+}
+
 case "${1:-help}" in
     host) host ;;
     apk) apk ;;
@@ -297,13 +344,17 @@ case "${1:-help}" in
     multi-report) multi_summary "${2:?usage: ./dev.sh multi-report logs/multi-<time>}" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
     logs) adb logcat -s zr Unity ;;
+    warp) warp "${2:-status}" ;;
+    pair) pair ;;
+    wifi) wifi ;;
+    usb) usb ;;
     *)
         cat <<EOF
 usage: ./dev.sh <command>
 
   host            cargo build --release in host/
   apk             build quest/Builds/zr.apk with the open Unity editor
-  install         install the APK on the Quest and set up adb reverse
+  install         install the APK on the Quest, set up adb reverse and push the pairing key
   launch          start the app on the Quest
   reverse         redo adb reverse tcp:$port (after a USB reconnect)
   build           host + apk
@@ -319,6 +370,10 @@ usage: ./dev.sh <command>
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)
+  pair            push the pairing key to the Quest (install does this too)
+  wifi            make the headset connect to this laptop over Wi-Fi (needs WARP off); then ./dev.sh launch
+  usb             back to USB (adb reverse); then ./dev.sh launch
+  warp [off|on]   disconnect Cloudflare WARP for a Wi-Fi session (it blocks the home network), reconnect after
 EOF
         ;;
 esac

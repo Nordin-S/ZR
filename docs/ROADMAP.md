@@ -294,7 +294,15 @@ zr-host like panel layouts.
 desktop shell. Denied windows never leave the host (verified).
 
 ## P7 — Wireless
+- [x] Link security: every connection paired (key pushed over USB, `dev.sh pair`) and AES-256-GCM encrypted;
+      zr-host listens on all interfaces (proto/wire.md, Security). Streaming over Wi-Fi works, 2026-10-29
+- [ ] Measure TCP over Wi-Fi against USB (presented → decoded p50/p95, `logs/stream-*.log`) before building
+      anything bigger; UDP/FEC only if TCP misses the +15 ms
 - [ ] UDP transport, FEC, adaptive bitrate per window, jitter buffer tuning
+- Findings 2026-10-29: the laptop's Intel card can't host an AP on 5 GHz ("No IR"), so no concurrent hotspot.
+  The user's own Cloudflare WARP routes and firewalls the home network: `./dev.sh warp off` for Wi-Fi sessions,
+  `on` after. Bare link laptop ↔ Quest via the router: ping p50 3.5 / p95 8.2 / p99 10.8 ms. ufw allows TCP 7600
+  from the Quest (192.168.50.78) only
 - [ ] Wi-Fi setup guidance (dedicated 5 GHz / 6 GHz, laptop hotspot option), link monitor in VR
 
 **Exit:** P2/P3 latency targets within +15 ms over Wi-Fi. No visible artifacts at normal motion.
