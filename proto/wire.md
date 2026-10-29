@@ -67,6 +67,7 @@ hidden by the policy's `hide_modules`.
 | volume | `percent, muted 0\|1` (default output) | `set <percent>`, `mute` (toggles) |
 | media | `player, Playing\|Paused\|Stopped, title, artist` (the playing player, else the first) | `play-pause`, `next`, `previous` |
 | tray | `count`; per tray item `item, key, name` (key: its watcher entry, D-Bus name and path), each followed by its menu's entries `entry, menu id, depth, enabled 0\|1, label` in menu order, submenus beneath their parent one deeper, separators left out | `activate <key>` (the icon's click), `menu <key> <menu id>` |
+| theme | `name, dark\|light` (the current Omarchy theme); per palette key `key, #rrggbb`, as `omarchy-theme-color --all` resolves them | none |
 | notifications | `count`; per notification, newest first (at most 20): `id, app, summary, body, unix seconds` (body as plain text). A notification that expires on the desktop stays; one closed there goes | `dismiss <id>`, `clear` |
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
