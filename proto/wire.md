@@ -56,7 +56,7 @@ whose app_id the entry names (StartupWMClass, entry id, Exec program) is shown; 
 within 15 s of the launch, since web and terminal apps get app_ids no entry names.
 
 Status modules: the host polls them once a second (and right after an ACTION) and sends a module's state when it
-changes. A state is lines of tab-separated fields: a summary line, then list items. Empty means unavailable, or
+changes; notifications are sent as they arrive. A state is lines of tab-separated fields: a summary line, then list items. Empty means unavailable, or
 hidden by the policy's `hide_modules`.
 
 | Module | State | Actions (`action arg`) |
@@ -66,6 +66,7 @@ hidden by the policy's `hide_modules`.
 | bluetooth | `powered 0\|1`; per paired device, connected first: `device, connected 0\|1, name` | `power 0\|1`, `connect <device>`, `disconnect <device>` |
 | volume | `percent, muted 0\|1` (default output) | `set <percent>`, `mute` (toggles) |
 | media | `player, Playing\|Paused\|Stopped, title, artist` (the playing player, else the first) | `play-pause`, `next`, `previous` |
+| notifications | `count`; per notification, newest first (at most 20): `id, app, summary, body, unix seconds` (body as plain text). A notification that expires on the desktop stays; one closed there goes | `dismiss <id>`, `clear` |
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or

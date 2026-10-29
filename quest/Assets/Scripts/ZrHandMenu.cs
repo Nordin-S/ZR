@@ -10,6 +10,7 @@ using UnityEngine.UI;
 /// - Apps: the launcher; trigger starts the app, its window opens on a panel, and the menu closes.
 /// - Wi-Fi, Bluetooth: on or off, and the saved networks in range or the paired devices to connect to.
 /// - Sound: volume (right stick left and right on its row), mute, and the media player's controls.
+/// - Notifications: the desktop's, newest first; trigger dismisses one, or all (ZrToast shows new ones briefly).
 /// Long lists scroll with the right stick while the ray is on the menu. The host's status modules feed these
 /// (proto/wire.md, STATUS); a page whose module is unavailable isn't offered.
 ///
@@ -51,7 +52,7 @@ public class ZrHandMenu : MonoBehaviour
     float volumeChangedAt, volumeSentAt;
     int volumeSent = -1;
 
-    enum Page { Main, Windows, Apps, Wifi, Bluetooth, Sound }
+    enum Page { Main, Windows, Apps, Wifi, Bluetooth, Sound, Notifications }
     Page page = Page.Main;
     float scroll; // first list row shown, in rows
 
@@ -202,6 +203,7 @@ public class ZrHandMenu : MonoBehaviour
         var bluetooth = Module("bluetooth");
         var sound = Module("volume");
         var media = Module("media");
+        var notifications = Module("notifications");
         switch (page)
         {
             case Page.Main:
@@ -216,6 +218,8 @@ public class ZrHandMenu : MonoBehaviour
                 Row(string.Join("   ", status), null);
                 if (media != null && media[0][2] != "")
                     Row($"{(media[0][1] == "Playing" ? "►" : "||")} {media[0][2]}", null);
+                if (notifications != null)
+                    Row($"Notifications ({notifications[0][0]})  ›", () => Go(Page.Notifications));
                 Row($"Windows ({desktop.Windows.Count})  ›", () => Go(Page.Windows));
                 Row($"Apps ({desktop.Apps.Count})  ›", () => Go(Page.Apps));
                 if (wifi != null)
@@ -294,6 +298,19 @@ public class ZrHandMenu : MonoBehaviour
                     Row("Next", () => desktop.Act("media", "next"));
                     Row("Previous", () => desktop.Act("media", "previous"));
                 }
+                break;
+            case Page.Notifications:
+                if (notifications == null)
+                {
+                    Go(Page.Main);
+                    break;
+                }
+                List("Notifications", notifications.Length - 1, i =>
+                {
+                    var f = notifications[i + 1];
+                    string text = f[3] != "" ? $"{f[2]} — {f[3]}" : f[2];
+                    Row(f[1] != "" ? $"{f[1]}: {text}" : text, () => desktop.Act("notifications", "dismiss", f[0]));
+                }, () => Row("Clear all", notifications.Length > 1 ? () => desktop.Act("notifications", "clear") : null), 1);
                 break;
         }
         Clear(n);
