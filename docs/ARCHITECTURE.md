@@ -281,6 +281,13 @@ action, and sends a module only when its state changes; signals would cut the po
 cost. Actions are limited to what the headset was offered (a paired device, a saved network). Native, as every
 shell feature is, so each can be built for VR interaction.
 
+Tray (P6): omarchy-shell is the StatusNotifierWatcher and the tray's host; zr-host is one more reader. It polls
+the watcher's items with the other modules (one read of two items with menus: p50 2.0 / p95 3.7 ms) and sends each
+item's name (its tooltip title, else Title, else Id) and its dbusmenu tree, flattened. Activate and a menu entry's
+`clicked` event go to the item only if it's listed with that entry right then. The policy's app_id rules apply to
+an item's Id and to the name of the process owning it, since a password manager's menu can list vault entries.
+Passive items, which trays hide, are left out. Icons wait for the VR UI polish.
+
 Notifications (P6): omarchy-shell stays the notification daemon. zr-host watches the session bus as a monitor
 (`BecomeMonitor`, read-only, with match rules for Notify calls, the daemon's replies, which carry the id, and its
 NotificationClosed), keeps the last 20 and sends them as the `notifications` module the moment they change. A

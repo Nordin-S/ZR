@@ -1,4 +1,4 @@
-//! The VR shell's status modules (battery, Wi-Fi, Bluetooth, volume, media, notifications): read from the desktop's own services,
+//! The VR shell's status modules (battery, Wi-Fi, Bluetooth, volume, media, tray, notifications): read from the desktop's own services,
 //! sent to the headset when they change, and acted on when the user asks there.
 //!
 //! Each module's state is one string (proto/wire.md, STATUS): lines of tab-separated fields, the first line a
@@ -17,6 +17,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::notifications;
 use crate::policy::Policy;
+use crate::tray;
 
 pub const MODULES: &[&str] = &[
     "battery",
@@ -24,10 +25,18 @@ pub const MODULES: &[&str] = &[
     "bluetooth",
     "volume",
     "media",
+    tray::MODULE,
     notifications::MODULE,
 ];
 /// The modules read by polling; notifications arrive as they happen (notifications.rs).
-const POLLED: &[&str] = &["battery", "wifi", "bluetooth", "volume", "media"];
+const POLLED: &[&str] = &[
+    "battery",
+    "wifi",
+    "bluetooth",
+    "volume",
+    "media",
+    tray::MODULE,
+];
 const POLL: Duration = Duration::from_secs(1);
 
 pub type Shared = Arc<Mutex<Status>>;
@@ -41,6 +50,7 @@ pub struct Status {
     wake: Sender<()>,
     buses: Buses,
     shown: Vec<&'static str>,
+    policy: Policy,
     pub(crate) notifications: notifications::List,
 }
 
@@ -94,6 +104,7 @@ pub fn watch(policy: &Policy) -> Shared {
             .copied()
             .filter(|m| policy.shows_module(m))
             .collect(),
+        policy: policy.clone(),
         notifications: notifications::List::default(),
     }));
     {
@@ -107,13 +118,14 @@ pub fn watch(policy: &Policy) -> Shared {
         s.set(notifications::MODULE, state);
     }
     let shared = status.clone();
+    let policy = policy.clone();
     std::thread::spawn(move || {
         let mut errors: HashMap<&str, String> = HashMap::new();
         loop {
             let shown = shared.lock().unwrap().shown.clone();
             for module in POLLED {
                 let state = if shown.contains(module) {
-                    read(&buses, module).unwrap_or_else(|e| {
+                    read(&buses, &policy, module).unwrap_or_else(|e| {
                         // Once per distinct error: a missing service would otherwise log every second.
                         let e = format!("{e:#}");
                         if errors.get(module) != Some(&e) {
@@ -137,13 +149,13 @@ pub fn watch(policy: &Policy) -> Shared {
 }
 
 /// Each module's state once, for `zr-host probe`.
-pub fn print(shown: impl Fn(&str) -> bool) {
+pub fn print(policy: &Policy) {
     let buses = Buses {
         system: Connection::system().ok(),
         session: Connection::session().ok(),
     };
     for module in MODULES {
-        if !shown(module) {
+        if !policy.shows_module(module) {
             println!("  {module}: hidden by the policy");
             continue;
         }
@@ -151,7 +163,7 @@ pub fn print(shown: impl Fn(&str) -> bool) {
             println!("  {module}: watched while streaming");
             continue;
         }
-        match read(&buses, module) {
+        match read(&buses, policy, module) {
             Ok(s) if s.is_empty() => println!("  {module}: not available"),
             Ok(s) => println!(
                 "  {module}: {}",
@@ -174,15 +186,21 @@ pub fn none() -> Shared {
             session: None,
         },
         shown: Vec::new(),
+        policy: Policy::allow_all(),
         notifications: notifications::List::default(),
     }))
 }
 
 /// Do what the user asked on the headset. On a thread of its own: a Bluetooth connect can take seconds.
 pub fn act(status: &Shared, module: &str, action: &str, arg: &str) -> anyhow::Result<()> {
-    let (buses, wake, shown) = {
+    let (buses, wake, shown, policy) = {
         let s = status.lock().unwrap();
-        (s.buses.clone(), s.wake.clone(), s.shown.contains(&module))
+        (
+            s.buses.clone(),
+            s.wake.clone(),
+            s.shown.contains(&module),
+            s.policy.clone(),
+        )
     };
     if !shown {
         bail!("{module} isn't a status module shown on the headset");
@@ -192,6 +210,8 @@ pub fn act(status: &Shared, module: &str, action: &str, arg: &str) -> anyhow::Re
     std::thread::spawn(move || {
         let done = if module == notifications::MODULE {
             session(&buses).and_then(|bus| notifications::act(&status, bus, &action, &arg))
+        } else if module == tray::MODULE {
+            session(&buses).and_then(|bus| tray::act(bus, &policy, &action, &arg))
         } else {
             perform(&buses, &module, &action, &arg)
         };
@@ -204,13 +224,14 @@ pub fn act(status: &Shared, module: &str, action: &str, arg: &str) -> anyhow::Re
     Ok(())
 }
 
-fn read(buses: &Buses, module: &str) -> anyhow::Result<String> {
+fn read(buses: &Buses, policy: &Policy, module: &str) -> anyhow::Result<String> {
     match module {
         "battery" => battery(system(buses)?),
         "wifi" => wifi(system(buses)?),
         "bluetooth" => bluetooth(system(buses)?),
         "volume" => volume(),
         "media" => media(session(buses)?).map(|m| m.map(|m| m.state).unwrap_or_default()),
+        tray::MODULE => tray::read(session(buses)?, policy),
         _ => unreachable!(),
     }
 }
@@ -287,7 +308,7 @@ fn session(buses: &Buses) -> anyhow::Result<&Connection> {
     buses.session.as_ref().context("no session bus")
 }
 
-fn call<B>(
+pub(crate) fn call<B>(
     bus: &Connection,
     dest: &str,
     path: &str,
@@ -302,7 +323,13 @@ where
         .with_context(|| format!("{dest} {path} {iface}.{method}"))
 }
 
-fn get<T>(bus: &Connection, dest: &str, path: &str, iface: &str, name: &str) -> anyhow::Result<T>
+pub(crate) fn get<T>(
+    bus: &Connection,
+    dest: &str,
+    path: &str,
+    iface: &str,
+    name: &str,
+) -> anyhow::Result<T>
 where
     T: TryFrom<OwnedValue>,
     T::Error: Into<zbus::zvariant::Error>,

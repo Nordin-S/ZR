@@ -32,8 +32,9 @@ pub const CLOSED: u8 = 0;
 pub const LISTED: u8 = 1;
 pub const SHOWN: u8 = 2;
 
-/// Largest message we accept from the headset; everything it sends is a few bytes.
-const MAX_INCOMING: usize = 64;
+/// Largest message we accept from the headset; everything it sends is short (the longest an ACTION naming a tray
+/// item's D-Bus name and path), so anything bigger is a broken stream.
+const MAX_INCOMING: usize = 1024;
 /// Longest string sent; window titles beyond this are of no use on a panel.
 const MAX_STR: usize = 512;
 
@@ -51,8 +52,17 @@ impl Message {
     }
 
     /// u16 byte length, then UTF-8. Long titles are cut on a character boundary.
-    pub fn str(mut self, v: &str) -> Self {
-        let mut end = v.len().min(MAX_STR);
+    pub fn str(self, v: &str) -> Self {
+        self.cut(v, MAX_STR)
+    }
+
+    /// A `str` cut only where the u16 length must: a status module's whole state.
+    pub fn text(self, v: &str) -> Self {
+        self.cut(v, u16::MAX as usize)
+    }
+
+    fn cut(mut self, v: &str, max: usize) -> Self {
+        let mut end = v.len().min(max);
         while !v.is_char_boundary(end) {
             end -= 1;
         }

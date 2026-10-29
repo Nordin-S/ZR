@@ -377,7 +377,7 @@ fn forward<T: Send + 'static>(
 }
 
 fn status_message(module: &str, state: &str) -> Message {
-    Message::new(wire::STATUS).str(module).str(state)
+    Message::new(wire::STATUS).str(module).text(state)
 }
 
 /// ACTION: the user did something to a status module on the headset (a toggle, the volume, a media key).
