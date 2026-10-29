@@ -28,9 +28,9 @@ Simple Lit over the view (0.8) = ~6 ms.
 The CPU isn't the limit for these loads: Unity's main thread stayed at 3.5-6 ms p50 even at 2000 draw calls, where
 the GPU was already at 98%. Even tiny draws cost GPU time on the Quest 2's tiled GPU (~7 µs each with 4x MSAA).
 
-**The panels pay when the budget is blown.** While the headset was GPU-bound, the 6 streamed windows dropped from
-~60 to 39-57 fps and their decode p95 doubled (`logs/multi-20261030-004236/`). An environment over budget degrades
-the desktop, not only the scene.
+The streamed windows weren't affected by the headset's load: in both runs they sent a flat ~38 fps (60 fps test
+sources) from start to end, light steps and overloaded ones alike (`logs/multi-20261030-005045/host.log`). That cap
+is on the laptop's side and is a regression against P4's ~58 fps; see the roadmap, P7.
 
 ## Measurements
 

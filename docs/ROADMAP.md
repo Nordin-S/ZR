@@ -304,6 +304,10 @@ desktop shell. Denied windows never leave the host (verified).
   `on` after. Bare link laptop ↔ Quest via the router: ping p50 3.5 / p95 8.2 / p99 10.8 ms. ufw allows TCP 7600
   from the Quest (192.168.50.78) only
 - [ ] Wi-Fi setup guidance (dedicated 5 GHz / 6 GHz, laptop hotspot option), link monitor in VR
+- [ ] Regression, found 2026-10-30 over USB (`logs/multi-20261030-005045/`): 6 test windows (60 fps sources) send a
+      flat ~38 fps each, presented → sent p95 ~20 ms, where P4 measured ~58 fps. Independent of the headset's load.
+      Not located: candidates are the P7 encryption, or the Unity editor, Blender and Brave sharing the laptop GPU
+      (58% util, NVENC 49%). Find it before the Wi-Fi vs USB measurement, which it would skew
 
 **Exit:** P2/P3 latency targets within +15 ms over Wi-Fi. No visible artifacts at normal motion.
 
