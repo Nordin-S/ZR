@@ -37,6 +37,7 @@ struct Gl {
         extern "system" fn(target: u32, attachment: u32, textarget: u32, texture: u32, level: i32),
     #[allow(clippy::type_complexity)]
     blit_framebuffer: extern "system" fn(i32, i32, i32, i32, i32, i32, i32, i32, u32, u32),
+    clear: extern "system" fn(mask: u32),
     get_error: extern "system" fn() -> u32,
 }
 
@@ -96,6 +97,7 @@ impl Gpu {
             bind_framebuffer: load(&egl, "glBindFramebuffer")?,
             framebuffer_texture_2d: load(&egl, "glFramebufferTexture2D")?,
             blit_framebuffer: load(&egl, "glBlitFramebuffer")?,
+            clear: load(&egl, "glClear")?,
             get_error: load(&egl, "glGetError")?,
         };
         Ok(Self {
@@ -194,6 +196,8 @@ impl Gpu {
             dst,
             0,
         );
+        // Where the staging texture is larger than what `copy` writes (padding), it stays black.
+        (self.gl.clear)(GL_COLOR_BUFFER_BIT);
         self.check("setting up the copy framebuffers")
     }
 

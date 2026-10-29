@@ -247,25 +247,16 @@ Goal: replace Quickshell's role inside VR, under user control.
         of a 1 s period (`zr-host probe`, whole run). Verified on the headset 2026-10-29: volume, mute, media
         keys, Bluetooth disconnect. Not yet exercised there: Wi-Fi toggle/connect, Bluetooth connect/power.
         Joining an unsaved network waits for text input in VR
-  - [ ] Bar mirror: stream zr-0's own Omarchy bar, and the panels it opens, as VR strips with input through
-        zr-hypr, so every bar plugin (first- and third-party, added later too) works in VR unchanged. Replaces the
-        native tray below.
-    - [x] Feasibility, 2026-10-29, on the live session (zr-hypr loaded by hand, unloaded after):
-      - omarchy-shell runs a full bar on zr-0 (`omarchy-bar`, 3072x30 logical, 3840x38 px at scale 1.25), live,
-        with all widgets, tray and indicators. A screencopy region of it (`grim`) gives exactly the strip; Hyprland
-        also offers ext-image-copy-capture of outputs and wlr-screencopy regions
-      - A click on zr-0's bar opens that bar's panel on zr-0, under the widget. Hotkey/IPC summons go to the
-        focused monitor instead, so the mirror must click
-      - Omarchy draws every panel inside one transparent full-monitor layer (`omarchy-keyboard-panel`) that takes
-        input everywhere (a click outside closes the panel), so neither layer geometry nor input region locates it.
-        Its pixels do: `zr layers zr-0` reads the layer's texture back and reports the visible box, `1570,52
-        700x240` px for the weather panel, matching the screen. 17 ms per query (full 4K read-back): the real thing
-        reads back downsampled, and only when that layer commits
-      - `zr pointer-at zr-0 <x> <y> <buttons>` opens and closes the panel (click on the widget, then outside it)
-        through layer hit-testing, without moving the user's cursor
-    - [ ] Implement: zr-host captures the bar region and, while a panel is open, the panel's visible box (zr-hypr
-          reports it on change); two headset strips above the hand or the panels; ray input through `pointer-at`
-          (protocol 3), uinput as the fallback
+  - [x] ~~Bar mirror~~, dropped 2026-10-29: stream zr-0's own Omarchy bar, and the panels it opens, so every bar
+        plugin would work in VR unchanged. It did work (omarchy-shell runs a full bar on zr-0; `zr pointer-at`
+        opened its panels by layer hit-testing without the cursor; the bar strip streamed at p50 0.9 / p95 2.9 ms
+        encode per frame), but a bar laid out for a 3072 px monitor and a mouse can't adapt to VR: scaling the
+        strip only shrinks it, its groups stay a monitor apart, and Omarchy draws its panels inside one transparent
+        full-monitor layer found only by reading pixels back (17 ms per query). Every bar item gets a native module
+        on its backend instead (see ARCHITECTURE, Shell), each one only when needed. The plugin's `zr layers` /
+        `zr pointer-at` were removed again; the spike is commit 5f8c452 if it's ever wanted. Kept from it: the host
+        pads streams under 128 px to the Quest decoder's minimum (a 38 px bar showed the limit; small windows hit
+        it too)
 - [ ] Hand menu on the left controller, operated with the right ray (later hands), replacing the console's own
       toggle: View (debug console on/off), Theme (switch and edit panel themes, from `ZrPanelTheme` assets). Theme
       switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
@@ -279,11 +270,10 @@ Goal: replace Quickshell's role inside VR, under user control.
 - [ ] Omarchy theme → VR UI theme sync
 
 Order: policy file → hand menu + window switcher (show listed windows) → launcher → status (clock, battery,
-Wi-Fi, Bluetooth), volume, media → bar mirror test → notifications → tray (unless the bar mirror covers it) → theme
-sync → exit test.
+Wi-Fi, Bluetooth), volume, media → (bar mirror test: dropped) → notifications → tray → theme sync → exit test.
 
 Later, with the VR UI polish: the hand menu's main page as a dashboard the user arranges, a futuristic wrist hub.
-Modules (status, media, windows, bar-mirror widgets) as tiles dragged into place with the ray, layout kept by
+Modules (status, media, windows, tray, notifications) as tiles dragged into place with the ray, layout kept by
 zr-host like panel layouts.
 
 **Exit:** a full session works without taking the headset off to use the desktop shell. Denied windows
