@@ -329,9 +329,13 @@ desktop shell. Denied windows never leave the host (verified).
       a TRON-style command deck (`art/hub/`, Git LFS). First version 2026-10-30: deck, glass ring floor, inlays and
       tower modelled in Blender, lighting baked in Cycles with the strips' glow added to the textures (no bloom on
       the Quest), `zr/BakedGloss` for fresnel sky reflections; the user's reference panorama as the sky, its painted
-      floor faded out. ~1.9k triangles, 5 meshes; 90 fps, app GPU 1.86 ms with one panel. Still to do: a sharp
-      panorama of our own (Cycles, 4K+, from the summit), real consoles, a few holographic displays, particles;
-      then the 6-panel measurement
+      floor faded out. ~1.9k triangles, 5 meshes; 90 fps, app GPU 1.86 ms with one panel. Final version
+      2026-10-30: our own sky, an 8K Cycles panorama from the summit (`Panorama` scene in `hub.blend`: city with
+      glowing outlines, megastructures and beams, mountains, clouds, dusk sky; a 2048 cubemap on the Quest, also
+      what `zr/BakedGloss` reflects); consoles with a sloped desk and glowing edge strips, re-baked; three
+      holographic displays (`zr/Holo`, procedural bars and scan line, additive) and drifting motes (`zr/Spark`,
+      ≤160 particles). With one panel: 90 fps, 0 stale, app GPU ~1.7 ms (`logs/multi-20261030-031006/`). Still
+      to do: the 6-panel measurement
 - Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
   model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
   as is (floor-level tracking origin, rig at the origin)
