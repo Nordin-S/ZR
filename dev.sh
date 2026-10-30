@@ -69,10 +69,16 @@ UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup = UnityEditor.Build
 return UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup.ToString();
 EOF
 
-    local errors
-    errors="$(unity_cmd command console.get | grep -E "error CS[0-9]+" || true)"
-    if [[ -n "$errors" ]]; then
-        printf 'compile errors in the editor console:\n%s\n' "$errors" >&2
+    # The editor's own verdict on its last compile: console.get keeps the whole session's log, so errors already
+    # fixed would still match there. It only says which errors they are.
+    local failed
+    failed="$(eval_cs <<'EOF'
+return UnityEditor.EditorUtility.scriptCompilationFailed.ToString();
+EOF
+)"
+    if [[ "$failed" == *True* ]]; then
+        printf 'scripts fail to compile; errors in the editor console:\n%s\n' \
+            "$(unity_cmd command console.get | grep -o -E '[^"]*error CS[0-9]+[^"]*' | sort -u || true)" >&2
         return 1
     fi
 

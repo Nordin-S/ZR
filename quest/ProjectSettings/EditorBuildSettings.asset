@@ -8,6 +8,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Hello.unity
     guid: c85285a72ca4553dbb6e39865db6c351
+  - enabled: 1
+    path: Assets/Environments/Void/Void.unity
+    guid: 63fd020f031c2b3d089205c9cc17f48a
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: 5d9be2d33cd7924b6b5b9f3e062beaf1, type: 2}

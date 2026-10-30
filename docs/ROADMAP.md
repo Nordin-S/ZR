@@ -317,7 +317,18 @@ desktop shell. Denied windows never leave the host (verified).
 - [x] Quest 2 performance budget doc (draw calls, tris, baked lighting, texture memory): `docs/QUEST-BUDGET.md`,
       measured with `./dev.sh budget` at 90 Hz with 6 panels, 2026-10-30. App GPU ≤ 6.5 ms: ≤ 300 draws, ≤ 200k
       tris, baked into Unlit/Simple Lit (URP Lit +3.2 ms over the view). Texture memory not stress-tested yet
-- [ ] Environment/theme system (swappable scenes, skyboxes, passthrough mode)
+- [x] Environment/theme system (swappable scenes, skyboxes, passthrough mode), 2026-10-30. `ZrEnvironment` loads one
+      additive scene at a time (its skybox, ambient and lightmaps with it) or shows passthrough as an underlay;
+      picked on the hand menu, kept by zr-host (`environment` status module). First environment: Void, a gradient
+      sky and fading floor grid in the VR UI theme's colours. The app now runs at 90 Hz. Quest 2 controller models
+      (Meta's `OVRControllerPrefab`) are on the rig. Measured with 6 panels at 90 Hz, after the panels connected:
+      Void 90 fps, ~1 stale frame per 10 s, app GPU p50 2.09 / p95 2.35 ms (`logs/multi-20261030-014942/`);
+      Passthrough 90 fps, app GPU p50 1.29 / p95 1.63 ms, one 1 s gap where the app submitted no frames (system
+      side, GPU at 37%; `logs/multi-20261030-015159/`)
+- [ ] A second themed environment for the exit test, made in Blender (baked lighting, docs/QUEST-BUDGET.md)
+- Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
+  model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
+  as is (floor-level tracking origin, rig at the origin)
 - [ ] Underlay + hole-punch panel mode so 3D objects can appear in front of panels
 - [ ] In-scene texture panel path (SurfaceTexture → OES) for curvature/effects, also the fallback if
       overlay layers misbehave

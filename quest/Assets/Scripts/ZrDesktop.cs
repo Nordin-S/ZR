@@ -90,6 +90,8 @@ public class ZrDesktop : MonoBehaviour
     void Start()
     {
         rig = FindFirstObjectByType<OVRCameraRig>();
+        // The Quest 2's highest rate that fits the environment budget (docs/QUEST-BUDGET.md); the default is 72.
+        OVRPlugin.systemDisplayFrequency = 90f;
 #if UNITY_ANDROID && !UNITY_EDITOR
         if (key == null)
             return;

@@ -63,6 +63,14 @@ public class ZrBudgetProbe : MonoBehaviour
     {
         // The scene's light has no shadows; the `shadows` step turns them on to price them.
         Light sun = RenderSettings.sun != null ? RenderSettings.sun : FindFirstObjectByType<Light>();
+        // Environments bring their own lighting, baked or none; Lit costs are priced under one realtime light, as
+        // when the budget was measured.
+        if (sun == null)
+        {
+            sun = new GameObject("budget light").AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.transform.rotation = Quaternion.Euler(50, -30, 0);
+        }
         LightShadows original = sun != null ? sun.shadows : LightShadows.None;
         for (int i = 0; i < steps.Count; i++)
         {

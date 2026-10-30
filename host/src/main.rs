@@ -1,5 +1,6 @@
 mod apps;
 mod capture;
+mod environment;
 mod gpu;
 mod hyprland;
 mod input;
