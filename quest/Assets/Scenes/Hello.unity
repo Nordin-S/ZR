@@ -946,6 +946,9 @@ MonoBehaviour:
   - Name: Void
     Scene: Void
     Passthrough: 0
+  - Name: Hub
+    Scene: Hub
+    Passthrough: 0
   - Name: Passthrough
     Scene: 
     Passthrough: 1

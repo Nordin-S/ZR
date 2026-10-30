@@ -325,7 +325,13 @@ desktop shell. Denied windows never leave the host (verified).
       Void 90 fps, ~1 stale frame per 10 s, app GPU p50 2.09 / p95 2.35 ms (`logs/multi-20261030-014942/`);
       Passthrough 90 fps, app GPU p50 1.29 / p95 1.63 ms, one 1 s gap where the app submitted no frames (system
       side, GPU at 37%; `logs/multi-20261030-015159/`)
-- [ ] A second themed environment for the exit test, made in Blender (baked lighting, docs/QUEST-BUDGET.md)
+- [ ] A second themed environment for the exit test, made in Blender (baked lighting, docs/QUEST-BUDGET.md): the Hub,
+      a TRON-style command deck (`art/hub/`, Git LFS). First version 2026-10-30: deck, glass ring floor, inlays and
+      tower modelled in Blender, lighting baked in Cycles with the strips' glow added to the textures (no bloom on
+      the Quest), `zr/BakedGloss` for fresnel sky reflections; the user's reference panorama as the sky, its painted
+      floor faded out. ~1.9k triangles, 5 meshes; 90 fps, app GPU 1.86 ms with one panel. Still to do: a sharp
+      panorama of our own (Cycles, 4K+, from the summit), real consoles, a few holographic displays, particles;
+      then the 6-panel measurement
 - Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
   model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
   as is (floor-level tracking origin, rig at the origin)

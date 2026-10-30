@@ -6,3 +6,4 @@ art/**/*.png filter=lfs diff=lfs merge=lfs -text
 art/**/*.jpg filter=lfs diff=lfs merge=lfs -text
 quest/Assets/Environments/**/*.png filter=lfs diff=lfs merge=lfs -text
 quest/Assets/Environments/**/*.exr filter=lfs diff=lfs merge=lfs -text
+*.fbx filter=lfs diff=lfs merge=lfs -text

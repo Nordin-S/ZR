@@ -25,3 +25,6 @@
 
 # Test logs (./dev.sh multi)
 /logs/
+
+# Blender keeps the previous save next to a .blend
+*.blend1
