@@ -123,7 +123,7 @@ public class ZrHandMenu : MonoBehaviour
         if (on)
         {
             ZrPointer.Show(point, layer.Quad.rotation, Vector3.Distance(aim.position, point));
-            if (row < actions.Count && (actions[row] != null || hovers[row] != null))
+            if (row >= 0 && row < actions.Count && (actions[row] != null || hovers[row] != null))
                 hovered = row;
         }
         if (hovered >= 0)
