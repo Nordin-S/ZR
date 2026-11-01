@@ -171,6 +171,7 @@ public static class ZrHubPlatformImport
             r.receiveShadows = false;
         }
         Atmosphere(hub);
+        Sound(hub);
         EditorSceneManager.MarkSceneDirty(hub);
         EditorSceneManager.SaveScene(hub);
         Debug.Log("zr: Hub platform imported");
@@ -212,6 +213,45 @@ public static class ZrHubPlatformImport
         sky.SetFloat("_HazeWidth", 0.1f);
         sky.SetFloat("_HazeBelow", 2f);
         EditorUtility.SetDirty(sky);
+    }
+
+    /// The Hub's sounds (art/hub/audio.py), played by ZrHubSound.
+    static void Sound(Scene hub)
+    {
+        GameObject sound = null;
+        foreach (var root in hub.GetRootGameObjects())
+            if (root.name == "Sound")
+                sound = root;
+        if (sound == null)
+        {
+            sound = new GameObject("Sound", typeof(ZrHubSound));
+            SceneManager.MoveGameObjectToScene(sound, hub);
+        }
+        var s = sound.GetComponent<ZrHubSound>();
+        s.ambience = Clip("HubAmbience", AudioClipLoadType.CompressedInMemory);
+        s.machine = Clip("HubMachine", AudioClipLoadType.DecompressOnLoad);
+        s.beam = Clip("HubBeam", AudioClipLoadType.DecompressOnLoad);
+        s.ping = Clip("HubPing", AudioClipLoadType.DecompressOnLoad);
+        s.wind = Clip("HubWind", AudioClipLoadType.DecompressOnLoad);
+        s.ship = Clip("HubShip", AudioClipLoadType.DecompressOnLoad);
+        s.map = AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformCenter.mat");
+        EditorUtility.SetDirty(s);
+    }
+
+    /// Vorbis on the Quest. The long ambience stays compressed in memory and decodes as it plays (~1.5 MB rather than
+    /// 18); the short loops decode once.
+    static AudioClip Clip(string name, AudioClipLoadType load)
+    {
+        var path = Dir + "Audio/" + name + ".wav";
+        AssetDatabase.ImportAsset(path);
+        var importer = (AudioImporter)AssetImporter.GetAtPath(path);
+        var settings = importer.defaultSampleSettings;
+        settings.loadType = load;
+        settings.compressionFormat = AudioCompressionFormat.Vorbis;
+        settings.quality = 0.6f;
+        importer.defaultSampleSettings = settings;
+        importer.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<AudioClip>(path);
     }
 
     // The room the reflections are corrected for (zr/BakedGloss): a cylinder through the pillars, floor to ceiling,

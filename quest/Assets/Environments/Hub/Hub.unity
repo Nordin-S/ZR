@@ -332,6 +332,58 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: 6ea118e98ec70d30b826aca9b10cf443, type: 3}
+--- !u!1 &226043502
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 226043504}
+  - component: {fileID: 226043503}
+  m_Layer: 0
+  m_Name: Sound
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &226043503
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 226043502}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7114210832ce73243be3b4340373b4ad, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ZrHubSound
+  ambience: {fileID: 8300000, guid: 0a8a634edd8a11fadbcd7bba158546aa, type: 3}
+  machine: {fileID: 8300000, guid: 02a456b823104eeccbbd1e59a4b49453, type: 3}
+  beam: {fileID: 8300000, guid: 516964bf0ee9339df85e27cc08a8c544, type: 3}
+  ping: {fileID: 8300000, guid: 9833cd491bd5fda7da75a71e353461e9, type: 3}
+  wind: {fileID: 8300000, guid: f19b9c48c6a343361bf260032780ad94, type: 3}
+  ship: {fileID: 8300000, guid: 36b632be361919b63806168578cb1447, type: 3}
+  map: {fileID: 2100000, guid: 029249b60ebc27213abd84d4713cb074, type: 2}
+  duck: 0.35
+--- !u!4 &226043504
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 226043502}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &856122953
 GameObject:
   m_ObjectHideFlags: 0
@@ -5377,3 +5429,4 @@ SceneRoots:
   - {fileID: 149682769}
   - {fileID: 1449628136}
   - {fileID: 1699037671}
+  - {fileID: 226043504}

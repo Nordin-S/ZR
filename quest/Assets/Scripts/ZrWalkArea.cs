@@ -4,7 +4,7 @@ using UnityEngine;
 /// An environment without one keeps the user where they stand (ZrLocomotion).
 public class ZrWalkArea : MonoBehaviour
 {
-    // Measured to the eyes, so the head stops short of whatever bounds the area (the Hub's consoles).
+    // Measured to the eyes, so the head stops short of whatever bounds the area (the Hub's rail).
     public float radius = 6.8f;
 
     public float Floor => transform.position.y;
