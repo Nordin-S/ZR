@@ -53,6 +53,9 @@ public class ZrStream : MonoBehaviour
     Vector2Int shrinkTo;
     float previewUntil;
 
+    /// Pointed at, held or being edited: the controller's sticks are this panel's.
+    public bool InUse => modes.Current != InputModes.Mode.Scene;
+
     void Start()
     {
         overlay = GetComponent<OVROverlay>();

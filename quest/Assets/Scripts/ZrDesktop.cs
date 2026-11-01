@@ -37,6 +37,18 @@ public class ZrDesktop : MonoBehaviour
     /// Status modules by name (battery, wifi, ...): their state as the host sent it (proto/wire.md, STATUS).
     public readonly Dictionary<string, string> Status = new Dictionary<string, string>();
 
+    /// Whether any panel is pointed at, held or being edited (ZrStream.InUse).
+    public bool PanelInUse
+    {
+        get
+        {
+            foreach (var panel in panels.Values)
+                if (panel.InUse)
+                    return true;
+            return false;
+        }
+    }
+
     /// Act on a status module (proto/wire.md, ACTION); the new state follows from the host.
     public void Act(string module, string action, string arg = "")
     {

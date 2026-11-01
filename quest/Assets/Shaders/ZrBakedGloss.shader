@@ -1,6 +1,10 @@
 // Baked surfaces that still look glossy: the lighting comes from a texture baked in Blender (Cycles), and a fresnel
 // look-up into the environment's sky adds the reflection a bake can't hold, since it depends on where you stand.
-// Unlit otherwise: one extra texture sample over URP Unlit (docs/QUEST-BUDGET.md).
+// Unlit otherwise: one extra texture sample over URP Unlit (docs/QUEST-BUDGET.md). The reflection is of a sky at
+// infinity on a floor at your feet, so a sharp one slides against the floor as the head moves (no nearby geometry
+// in it to anchor it); blurring it to a lower mip hides that and reads as polished rather than mirrored. The tint
+// keeps a dark floor dark under a bright sky. A floor's material sets the stencil to 1 and draws at Geometry+10, after
+// whatever stands on it, so zr/Glow's mirrored strips show only where the floor is in view.
 Shader "zr/BakedGloss"
 {
     Properties
@@ -11,6 +15,9 @@ Shader "zr/BakedGloss"
         _Gloss ("Reflection at grazing angles", Range(0, 1)) = 0.35
         _Facing ("Reflection looking straight on", Range(0, 1)) = 0.03
         _Fresnel ("Fresnel power", Range(1, 8)) = 4
+        _Blur ("Reflection blur (sky mip)", Range(0, 8)) = 0
+        _SkyTint ("Reflection tint", Color) = (1, 1, 1, 1)
+        [IntRange] _StencilRef ("Stencil (1 = reflecting floor, see zr/Glow)", Range(0, 255)) = 0
     }
     SubShader
     {
@@ -18,6 +25,7 @@ Shader "zr/BakedGloss"
         Pass
         {
             Tags { "LightMode" = "UniversalForward" }
+            Stencil { Ref [_StencilRef] Comp Always Pass Replace }
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -34,6 +42,8 @@ Shader "zr/BakedGloss"
                 half _Gloss;
                 half _Facing;
                 half _Fresnel;
+                half _Blur;
+                half4 _SkyTint;
             CBUFFER_END
 
             struct Attributes
@@ -71,7 +81,7 @@ Shader "zr/BakedGloss"
                 half3 n = normalize(i.normalWS);
                 half3 view = normalize(GetCameraPositionWS() - i.positionWS);
                 half f = lerp(_Facing, _Gloss, pow(1 - saturate(dot(n, view)), _Fresnel));
-                half3 sky = SAMPLE_TEXTURECUBE(_Sky, sampler_Sky, reflect(-view, n)).rgb;
+                half3 sky = SAMPLE_TEXTURECUBE_LOD(_Sky, sampler_Sky, reflect(-view, n), _Blur).rgb * _SkyTint.rgb;
                 return half4(baked + sky * f, 1);
             }
             ENDHLSL
