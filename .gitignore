@@ -28,3 +28,4 @@
 
 # Blender keeps the previous save next to a .blend
 *.blend1
+__pycache__/

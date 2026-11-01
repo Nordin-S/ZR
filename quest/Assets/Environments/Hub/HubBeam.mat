@@ -7,8 +7,8 @@ Material:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_Name: PlatformHaloCyan
-  m_Shader: {fileID: 4800000, guid: 5fc517417e519e424b9dae60d2855bda, type: 3}
+  m_Name: HubBeam
+  m_Shader: {fileID: 4800000, guid: 4d5f1b8f12b779f77958254e5dcd6ba9, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -25,16 +25,11 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _Core: 0
-    - _CoreFalloff: 80
-    - _Fade: 0
-    - _Falloff: 4
-    - _Fresnel: 0
-    - _Intensity: 0.45
-    - _StencilComp: 8
-    - _StencilRef: 0
-    - _ZTest: 4
+    - _Core: 0.8
+    - _Intensity: 0.35
+    - _PulseSpeed: 0.4
+    - _Width: 0.6
     m_Colors:
-    - _Color: {r: 0.25, g: 0.85, b: 1, a: 1}
+    - _Color: {r: 0.24999997, g: 0.85, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -27,19 +27,30 @@ Material:
         m_Texture: {fileID: 2800000, guid: 8aa7e97e6fb75d59aa265eeef3fc89d4, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _Detail:
+        m_Texture: {fileID: 2800000, guid: 06ec2e455439e51ccbcc37d5df463701, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _Sky:
-        m_Texture: {fileID: 8900000, guid: ca66191420d24431a973bb9e505b7e80, type: 3}
+        m_Texture: {fileID: 8900000, guid: dccd1da0ddf9a717a8ab01276cb12208, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _Blur: 3.5
-    - _Facing: 0.03
+    - _Blur: 3
+    - _DetailGloss: 1
+    - _DetailNormal: 1
+    - _DetailScale: 4
+    - _Facing: 0.015
     - _Fresnel: 4
-    - _Gloss: 0.25
+    - _Gloss: 0.22
+    - _ProbeCeiling: 7.4
+    - _ProbeFloor: 0
+    - _ProbeRadius: 9
     - _StencilRef: 0
     m_Colors:
     - _BaseColor: {r: 0.012, g: 0.014, b: 0.022, a: 1}
-    - _SkyTint: {r: 1, g: 1, b: 1, a: 1}
+    - _ProbeCenter: {r: 0, g: 1.5, b: 0, a: 0}
+    - _SkyTint: {r: 0.25, g: 0.4, b: 0.6, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

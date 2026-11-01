@@ -344,7 +344,22 @@ desktop shell. Denied windows never leave the host (verified).
       decisions). ~7k triangles in 9 meshes, baked into 4K + 2K + 1K textures. Moving around the deck with the
       sticks (ARCHITECTURE decisions, Moving in environments). In the Hub, no panels: 90 fps, app GPU 2.8-3.0 ms
       (halos and reflections +0.7 ms). The first version's deck and consoles are switched off until new consoles
-      are in. Still to do: pillar detail, consoles, the 6-panel measurement
+      are in. Still to do: pillar detail, consoles, the 6-panel measurement.
+      Toward the reference's look, 2026-11-01: armour-plated pillars; a baked, parallax-corrected reflection probe
+      of the whole deck under the mirrored strips; a world-projected detail tile (`art/hub/detail.py`) that
+      bends and smudges reflections; the ceiling after the user's ceiling reference
+      (`art/hub/reference/sealing.jpeg`): ribs with lit edges down the ridges and conduits along them, louvred
+      light panels, hanging machines with cooling fins and monitors (`zr/HoloScreen`, line-art screens), pipes
+      along each slope, steel cables sagging across the louvres into lit junction boxes, and the map recessed in a
+      lit well, where the beam starts; rail-post feet with lights, eave vents; the bake at 384 samples into
+      float, rolled off above 0.7 instead of clipping; a light beam from the ceiling's map to the floor's
+      (`zr/Beam`); the sky graded toward blue dusk with horizon haze (`zr/SkyGrade`, so the 8K panorama gets the
+      same grade). Then, at the user's call, no fake glows or fake reflections: halos, mirrored strips and bloom
+      are gone; each strip's glow is baked into the textures round it, tight, and the floor reflects only the
+      probe, subtle and blurred (ARCHITECTURE decisions). Consoles were built after the user's console
+      reference, then dropped at the user's call: the windows are the environment's working surfaces, and
+      consoles only took floor. The first version's deck and displays are deleted; the walk area is 6.9 m, just
+      inside the rail plinth's step. ~17.7k triangles. Not yet measured
 - Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
   model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
   as is (floor-level tracking origin, rig at the origin)

@@ -1,6 +1,5 @@
 // The Hub's centre glass: its tactical map shown at full brightness, with a radar sweep and a ring pulsing outward.
-// No sky reflection: it is the brightest thing on the deck, and a reflected sunset washed it out. Opaque, and it
-// marks the stencil like the rest of the floor (zr/Glow's reflections draw on it).
+// No sky reflection: it is the brightest thing on the deck, and a reflected sunset washed it out.
 // uv: 0..1 across the glass's circumradius, centre at 0.5.
 Shader "zr/HoloMap"
 {
@@ -11,16 +10,13 @@ Shader "zr/HoloMap"
         _Color ("Sweep and pulse colour", Color) = (0.25, 0.85, 1, 1)
         _SweepSpeed ("Sweep turns per second", Float) = 0.08
         _PulseSpeed ("Pulses per second", Float) = 0.25
-        [IntRange] _StencilRef ("Stencil (1 = reflecting floor)", Range(0, 255)) = 1
     }
     SubShader
     {
-        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry+10" }
+        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }
         Pass
         {
             Tags { "LightMode" = "UniversalForward" }
-            Stencil { Ref [_StencilRef] Comp Always Pass Replace }
-
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag

@@ -17,6 +17,16 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: PlatformCeilingLit
+    second: {fileID: 2100000, guid: eb36ab9a2615fe3fd9379bbc09759ecb, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: PlatformCeilingMap
+    second: {fileID: 2100000, guid: fa56b96553ab24df098966ef7ac297e7, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: PlatformCyan
     second: {fileID: 2100000, guid: 629d1c9156438f4bda0a24cfff597e13, type: 2}
   - first:
@@ -24,16 +34,6 @@ ModelImporter:
       assembly: UnityEngine.CoreModule
       name: PlatformDeckLit
     second: {fileID: 2100000, guid: 1a43555c1eb96fedbb0f6d309f259c96, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: PlatformHaloAmber
-    second: {fileID: 2100000, guid: afc13c9be17a1ff2383ed338efb24a53, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: PlatformHaloCyan
-    second: {fileID: 2100000, guid: 20427d5d423372159a9d74ec369eb1b8, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
@@ -47,13 +47,8 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: PlatformReflAmber
-    second: {fileID: 2100000, guid: 5e1a19aa0c7dc0bcaa24b0a68adc2b9a, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: PlatformReflCyan
-    second: {fileID: 2100000, guid: e780ebe67cf1a6ea09c5a0a2c1ce028f, type: 2}
+      name: PlatformScreen
+    second: {fileID: 2100000, guid: 8569e648598deb1a1b5b1decd0d6949f, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule

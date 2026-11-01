@@ -16,7 +16,7 @@ Material:
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
   m_DoubleSidedGI: 0
-  m_CustomRenderQueue: 2010
+  m_CustomRenderQueue: -1
   stringTagMap: {}
   disabledShaderPasses: []
   m_LockedProperties: 
@@ -27,19 +27,30 @@ Material:
         m_Texture: {fileID: 2800000, guid: e5abf82abd5a8322da14b2bebcb0e21a, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _Detail:
+        m_Texture: {fileID: 2800000, guid: 06ec2e455439e51ccbcc37d5df463701, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _Sky:
-        m_Texture: {fileID: 8900000, guid: ca66191420d24431a973bb9e505b7e80, type: 3}
+        m_Texture: {fileID: 8900000, guid: dccd1da0ddf9a717a8ab01276cb12208, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _Blur: 3.5
+    - _DetailGloss: 1
+    - _DetailNormal: 1.5
+    - _DetailScale: 4
     - _Facing: 0.015
     - _Fresnel: 4
     - _Gloss: 0.22
+    - _ProbeCeiling: 7.4
+    - _ProbeFloor: 0
+    - _ProbeRadius: 9
     - _StencilRef: 1
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
-    - _SkyTint: {r: 0.18, g: 0.3, b: 0.5, a: 1}
+    - _ProbeCenter: {r: 0, g: 1.5, b: 0, a: 0}
+    - _SkyTint: {r: 0.25, g: 0.4, b: 0.6, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
