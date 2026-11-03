@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -16,40 +18,35 @@ public static class ZrHubPlatformImport
     public static void Import()
     {
         AssetDatabase.Refresh();
-        foreach (var (texture, size) in new[] { ("PlatformDeckLit", 4096), ("PlatformCanopyLit", 2048), ("PlatformUndersideLit", 1024), ("PlatformMap", 2048),
-                     ("PlatformScreen", 1024), ("PlatformCeilingLit", 2048) })
+        foreach (var (texture, size) in new[] { ("PlatformDeckLit", 8192), ("PlatformCanopyLit", 4096), ("PlatformUndersideLit", 1024),
+                     ("PlatformCeilingLit", 4096), ("PlatformRingsLit", 2048) })
             TextureSize(texture, size);
 
         var deck = Copy("HubDeck", "PlatformDeck", "PlatformDeckLit");
         var canopy = Copy("HubDeck", "PlatformCanopy", "PlatformCanopyLit");
         var underside = Copy("HubTower", "PlatformUnderside", "PlatformUndersideLit");
         var ceiling = Copy("HubDeck", "PlatformCeiling", "PlatformCeilingLit");
-        var screen = Shaded("PlatformScreen", "zr/HoloScreen");
-        screen.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "PlatformScreen.png"));
-        screen.SetFloat("_Intensity", 2f);
-        var centre = Copy("HubGlass", "PlatformCenter", "PlatformMap");
-        var amber = Copy("HubInlay", "PlatformAmber", null);
-        amber.SetColor("_BaseColor", Amber);
+        var rings = Copy("HubDeck", "PlatformRings", "PlatformRingsLit");
+        var amber = Inlay("PlatformAmber", Amber);
         var cyan = AssetDatabase.LoadAssetAtPath<Material>(Dir + "HubInlay.mat");
 
-        centre.shader = Shader.Find("zr/HoloMap");
-        centre.renderQueue = -1;
-        centre.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "PlatformMap.png"));
-        // The same map recessed in the ceiling.
-        var ceilingMap = Copy("PlatformCenter", "PlatformCeilingMap", "PlatformMap");
-
-        var materials = new (string, Material)[]
+        var materials = new List<(string, Material)>
         {
             ("PlatformDeckLit", deck), ("PlatformCanopyLit", canopy), ("PlatformUndersideLit", underside),
-            ("PlatformScreen", screen), ("PlatformCeilingLit", ceiling), ("PlatformCeilingMap", ceilingMap),
-            ("PlatformMap", centre), ("PlatformCyan", cyan), ("PlatformAmber", amber), ("PlatformRailGlass", RailGlass()),
+            ("PlatformCeilingLit", ceiling), ("PlatformRingsLit", rings),
+            ("PlatformCyan", cyan), ("PlatformAmber", amber), ("PlatformField", Field()), ("Wormhole", Wormhole()),
         };
+        materials.AddRange(CoreMaterials());
         foreach (var (_, m) in materials)
             EditorUtility.SetDirty(m);
         AssetDatabase.SaveAssets();
 
         var model = (ModelImporter)AssetImporter.GetAtPath(Dir + "Platform.fbx");
         model.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
+        // Remaps of materials the model no longer has would keep their old targets alive as dependencies.
+        foreach (var key in model.GetExternalObjectMap().Keys.ToList())
+            if (key.type == typeof(Material) && !materials.Exists(e => e.Item1 == key.name))
+                model.RemoveRemap(key);
         foreach (var (name, m) in materials)
             model.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), name), m);
         model.importCameras = false;
@@ -58,8 +55,90 @@ public static class ZrHubPlatformImport
         model.animationType = ModelImporterAnimationType.None;
         model.SaveAndReimport();
 
+        CoreRadii();
         PlaceInHub();
-        BakeReflections(deck, canopy, ceiling, underside);
+        BakeReflections(deck, canopy, ceiling, underside, rings);
+    }
+
+    // The core's lights, in the colours art/hub/platform.py gives them (core), as far as an 8-bit eye buffer keeps a
+    // colour: what Cycles has brighter than white is held at its hue here.
+    static readonly Color RingCyan = new Color(0.35f, 0.9f, 1f), RingWhite = new Color(0.75f, 0.92f, 1f),
+        RingAmber = new Color(1f, 0.45f, 0.1f), Hot = new Color(1f, 0.62f, 0.3f);
+
+    /// The core's materials, by the names art/hub/platform.py gives them: its lines of light unlit like the deck's,
+    /// the orb's layers on zr/Core, drawn inner first.
+    static IEnumerable<(string, Material)> CoreMaterials()
+    {
+        foreach (var (name, colour) in new[] { ("RingCyan", RingCyan), ("RingWhite", RingWhite), ("RingAmber", RingAmber),
+                     ("RingHot", Hot), ("CoreChip", Hot), ("CoreFrame", RingAmber), ("CoreSpark", new Color(1f, 0.55f, 0.2f)) })
+            yield return (name, Inlay(name, colour));
+        var a = CircuitTexture("CoreCircuitA");
+        var b = CircuitTexture("CoreCircuitB");
+        var orange = new Color(1f, 0.38f, 0.05f);
+        yield return ("RingPool", Core("RingPool", 3000, null, Hot, 1.5f, radial: 2));
+        yield return ("CoreShell2", Core("CoreShell2", 3001, b, orange, 1f));
+        yield return ("CoreShell1", Core("CoreShell1", 3002, a, orange, 1f));
+        yield return ("CoreGlass", Core("CoreGlass", 3003, b, new Color(1f, 0.55f, 0.25f), 0.35f, rim: 3, smoke: 0.45f));
+        yield return ("ChipBloom", Core("ChipBloom", 3004, null, Hot, 1.2f, facing: 3));
+    }
+
+    static Material Inlay(string name, Color colour)
+    {
+        var m = Copy("HubInlay", name, null);
+        m.SetColor("_BaseColor", colour);
+        return m;
+    }
+
+    static Material Core(string name, int queue, Texture2D circuit, Color colour, float strength, float facing = 0,
+        float radial = 0, float rim = 0, float smoke = 0)
+    {
+        var m = Shaded(name, "zr/Core");
+        m.renderQueue = queue;
+        m.SetTexture("_Circuit", circuit != null ? circuit : Texture2D.whiteTexture);
+        m.SetColor("_Color", colour);
+        m.SetFloat("_Strength", strength);
+        m.SetFloat("_Facing", facing);
+        m.SetFloat("_Radial", radial);
+        m.SetFloat("_Rim", rim);
+        m.SetFloat("_Smoke", smoke);
+        m.SetFloat("_Cull", (float)CullMode.Off);
+        return m;
+    }
+
+    /// A circuit mask: data, not colour; its lines one or two texels wide, so ASTC 4x4, which keeps them.
+    static Texture2D CircuitTexture(string name)
+    {
+        var path = Dir + name + ".png";
+        AssetDatabase.ImportAsset(path);
+        var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+        importer.sRGBTexture = false;
+        importer.wrapMode = TextureWrapMode.Clamp;
+        importer.anisoLevel = 2;
+        importer.maxTextureSize = 1024;
+        var android = importer.GetPlatformTextureSettings("Android");
+        android.overridden = true;
+        android.maxTextureSize = 1024;
+        android.format = TextureImporterFormat.ASTC_4x4;
+        importer.SetPlatformTextureSettings(android);
+        importer.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    /// zr/Core projects the circuitry by the shell's radius, which is the mesh's own (in its units, whatever the FBX
+    /// scale).
+    static void CoreRadii()
+    {
+        var model = AssetDatabase.LoadAssetAtPath<GameObject>(Dir + "Platform.fbx");
+        foreach (var f in model.GetComponentsInChildren<MeshFilter>())
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(Dir + f.name + ".mat");
+            if (m != null && m.shader.name == "zr/Core")
+            {
+                m.SetFloat("_Radius", f.sharedMesh.bounds.extents.x);
+                EditorUtility.SetDirty(m);
+            }
+        }
+        AssetDatabase.SaveAssets();
     }
 
     static void TextureSize(string texture, int size)
@@ -94,6 +173,62 @@ public static class ZrHubPlatformImport
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
+    // art/hub/materials.py's slices, in its order: glossy-black-metal, hexagon-floor, scifi-panel-15, scifi-panel-16,
+    // brushed-black, metal-grate, scifi-vent-3, gloss-panels; and the metres one repeat of each spans. Which one each
+    // kind of surface gets has to match art/hub/platform.py (KINDS), which bakes the same materials onto the surfaces.
+    static readonly float[] SurfaceSizes = { 7, 2, 2, 3, 1, 1, 3, 3 };
+    // Black glass-like plates on the deck, dark gloss panels on pillars, roof and ceiling, brushed black trim: the
+    // reference's clean obsidian, which the grimy grey sci-fi tiles weren't (look capture, 2026-11-03).
+    static readonly Vector3Int SurfacePick = new Vector3Int(0, 7, 4); // floor, panels, trim
+    // How much of their colour platform.py's bake kept (KINDS), for the metals' reflections to match.
+    static readonly Vector4 SurfaceAlbedo = new Vector4(1, 1, 1, 1);
+    // And of their metallic: the dark gloss panels are pure metal, which bakes black.
+    static readonly Vector4 SurfaceMetal = new Vector4(1, 0.5f, 1, 1);
+    // The floor is authored a near-mirror (roughness 0.06): at the headset's 16 px per degree its fine reflections
+    // alias into shimmer, so half as rough again; rougher still (3x) only blurs the sky away. The brushed trim twice
+    // as rough, so a light's highlight runs along a rail and shows its shape.
+    // 2026-11-03, the user: reflections still too sharp; the floor (and the pillars and ceiling, which share its kind)
+    // twice as rough as authored.
+    static readonly Vector4 SurfaceRough = new Vector4(2.2f, 1, 2, 1);
+    // A lacquered obsidian like the reference's deck: a black dielectric reflects 4-10% at standing angles, which over
+    // a dark room is invisible. Three times that keeps the floor black and lets the sky's blue and the spire show in
+    // it; five washed the black out (look capture, 2026-11-03). Two since, the user finding them too strong in space,
+    // where the cube holds the bright field and the black sky.
+    const float SurfaceSpecular = 2;
+    // The baked light raised on the pillars and the ceiling, which in space have little to light them: their polished
+    // black read as near black on the headset (the user, 2026-11-03).
+    const float FrameGain = 2f;
+    // The floor's own relief bent its mirror into waves (the user, 2026-11-03): a quarter of it, which still breaks a
+    // reflection up where the tiles are worn.
+    static readonly Vector4 SurfaceNormal = new Vector4(0.25f, 1.5f, 2, 1);
+
+    /// One of art/hub/materials.py's sheets, a 4 x 2 grid of 1K tiles, imported as a texture array. ASTC 4x4: the
+    /// panels' fine grooves are what they're for.
+    static Texture2DArray SurfacesTexture(string name, bool color)
+    {
+        var path = Dir + name + ".png";
+        AssetDatabase.ImportAsset(path);
+        var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+        var settings = new TextureImporterSettings();
+        importer.ReadTextureSettings(settings);
+        settings.textureShape = TextureImporterShape.Texture2DArray;
+        settings.flipbookColumns = 4;
+        settings.flipbookRows = 2;
+        importer.SetTextureSettings(settings);
+        importer.sRGBTexture = color;
+        importer.alphaSource = TextureImporterAlphaSource.FromInput;
+        importer.wrapMode = TextureWrapMode.Repeat;
+        importer.anisoLevel = 8;
+        importer.maxTextureSize = 4096;
+        var android = importer.GetPlatformTextureSettings("Android");
+        android.overridden = true;
+        android.maxTextureSize = 4096;
+        android.format = TextureImporterFormat.ASTC_4x4;
+        importer.SetPlatformTextureSettings(android);
+        importer.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Texture2DArray>(path);
+    }
+
     /// A material made from one of the old Hub's (same shader and settings), with the platform's own texture.
     static Material Copy(string from, string to, string baseMap)
     {
@@ -121,42 +256,90 @@ public static class ZrHubPlatformImport
         return m;
     }
 
-    static Material RailGlass()
+    /// The force field between the pillars (zr/ForceField), its edges where platform.py puts them (field).
+    static Material Field()
     {
-        var m = AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformRailGlass.mat");
-        if (m == null)
-        {
-            m = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-            AssetDatabase.CreateAsset(m, Dir + "PlatformRailGlass.mat");
-        }
-        m.SetFloat("_Surface", 1);
-        m.SetFloat("_Blend", 0);
-        m.SetFloat("_Cull", 0);
-        m.SetFloat("_ZWrite", 0);
-        m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-        m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-        m.SetFloat("_SrcBlendAlpha", 1);
-        m.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
-        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-        m.SetOverrideTag("RenderType", "Transparent");
-        m.renderQueue = 3000;
-        m.SetColor("_BaseColor", new Color(0.05f, 0.16f, 0.22f, 0.22f));
+        var m = Shaded("PlatformField", "zr/ForceField");
+        m.SetFloat("_Bottom", -0.9f);
+        m.SetFloat("_Top", 6f);
         return m;
     }
 
-    /// The platform replaces the first Hub's deck and consoles; the walk area stops just inside the rail plinth's step.
+    static Material Wormhole()
+    {
+        var m = Shaded("Wormhole", "zr/Wormhole");
+        m.SetTexture("_Flow", ImportTexture("WormholeFlow", false, 1024, TextureWrapMode.Repeat, TextureWrapMode.Repeat));
+        return m;
+    }
+
+    /// A texture of art/hub/sky.py's, ASTC 6x6: colour (sRGB) or data.
+    static Texture2D ImportTexture(string name, bool color, int size, TextureWrapMode u, TextureWrapMode v)
+    {
+        var path = Dir + name + ".png";
+        AssetDatabase.ImportAsset(path);
+        var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+        importer.sRGBTexture = color;
+        importer.wrapModeU = u;
+        importer.wrapModeV = v;
+        importer.anisoLevel = 4;
+        importer.maxTextureSize = size;
+        importer.alphaSource = TextureImporterAlphaSource.None;
+        var android = importer.GetPlatformTextureSettings("Android");
+        android.overridden = true;
+        android.maxTextureSize = size;
+        android.format = TextureImporterFormat.ASTC_6x6;
+        importer.SetPlatformTextureSettings(android);
+        importer.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    /// The planet, its air and the streaks across the sky (ZrSpace), with the planet's maps (art/hub/sky.py:
+    /// planet-maps): the lights at 4K, which carry the lattice's lines; land and clouds are soft, 2K.
+    static void Space(Scene hub)
+    {
+        GameObject space = null;
+        foreach (var root in hub.GetRootGameObjects())
+            if (root.name == "Space")
+                space = root;
+        if (space == null)
+        {
+            space = new GameObject("Space");
+            SceneManager.MoveGameObjectToScene(space, hub);
+        }
+        var s = space.GetComponent<ZrSpace>();
+        if (s == null)
+            s = space.AddComponent<ZrSpace>();
+        var planet = Shaded("Planet", "zr/Planet");
+        planet.SetTexture("_Lights", ImportTexture("PlanetLights", true, 4096, TextureWrapMode.Repeat, TextureWrapMode.Clamp));
+        planet.SetTexture("_Surface", ImportTexture("PlanetSurface", false, 2048, TextureWrapMode.Repeat, TextureWrapMode.Clamp));
+        s.planet = planet;
+        s.air = Shaded("PlanetAir", "zr/Atmosphere");
+        s.streak = Shaded("Streak", "zr/Streak");
+        foreach (var m in new[] { s.planet, s.air, s.streak })
+            EditorUtility.SetDirty(m);
+        EditorUtility.SetDirty(s);
+        // Rebuilt with the materials it now has.
+        s.enabled = false;
+        s.enabled = true;
+    }
+
+    /// The platform replaces the first Hub's deck and consoles; the walk area stops short of the deck's edge (7.29 m
+    /// to the middle of a side) and of the core's ledge (3.2 m).
     static void PlaceInHub()
     {
         var hub = EditorSceneManager.OpenScene(Dir + "Hub.unity", OpenSceneMode.Single);
         GameObject platform = null;
         foreach (var root in hub.GetRootGameObjects())
         {
-            if (root.name == "Hub" || root.name == "Holo Displays")
-                Object.DestroyImmediate(root);
-            else if (root.name == "Platform")
+            if (root.name == "Platform")
                 platform = root;
             else if (root.name == "Walk Area")
-                root.GetComponent<ZrWalkArea>().radius = 6.9f;
+            {
+                var area = root.GetComponent<ZrWalkArea>();
+                area.radius = 6.9f;
+                area.inner = 3.5f;
+                EditorUtility.SetDirty(area);
+            }
         }
         if (platform == null)
         {
@@ -165,53 +348,36 @@ public static class ZrHubPlatformImport
             // Like the first Hub's model: Blender's export faces the other way.
             platform.transform.SetPositionAndRotation(Vector3.zero, Quaternion.Euler(0, 180, 0));
         }
+        // The core's rings, holograms and orb in motion.
+        if (platform.GetComponent<ZrCoreMotion>() == null)
+            platform.AddComponent<ZrCoreMotion>();
         foreach (var r in platform.GetComponentsInChildren<MeshRenderer>())
         {
             r.shadowCastingMode = ShadowCastingMode.Off;
             r.receiveShadows = false;
         }
         Atmosphere(hub);
+        Space(hub);
         Sound(hub);
         EditorSceneManager.MarkSceneDirty(hub);
         EditorSceneManager.SaveScene(hub);
         Debug.Log("zr: Hub platform imported");
     }
 
-    /// The air around the platform: a beam from the ceiling's map down to the floor's, and the sky graded toward a blue
-    /// dusk with haze along the horizon.
+    /// The sky around the platform: space (art/hub/sky.py), shown as rendered, so no grade and no haze, which was
+    /// for the sunset city's dusk. The planet is ZrSpace's, in front of it.
     static void Atmosphere(Scene hub)
     {
-        GameObject beam = null;
-        foreach (var root in hub.GetRootGameObjects())
-            if (root.name == "Beam")
-                beam = root;
-        if (beam == null)
-        {
-            beam = new GameObject("Beam");
-            SceneManager.MoveGameObjectToScene(beam, hub);
-            beam.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
-            beam.AddComponent<MeshRenderer>();
-        }
-        // From the floor's map, just below the floor, to the ceiling's, up its well (art/hub/platform.py: GLASS_Z,
-        // HOLO_Z).
-        beam.transform.SetPositionAndRotation(new Vector3(0, 3.795f, 0), Quaternion.identity);
-        beam.transform.localScale = new Vector3(1, 7.71f, 1);
-        var renderer = beam.GetComponent<MeshRenderer>();
-        renderer.sharedMaterial = Shaded("HubBeam", "zr/Beam");
-        renderer.shadowCastingMode = ShadowCastingMode.Off;
-        renderer.receiveShadows = false;
-
         var sky = AssetDatabase.LoadAssetAtPath<Material>(Dir + "HubSkybox.mat");
         sky.shader = Shader.Find("zr/SkyGrade");
-        sky.SetFloat("_Exposure", 0.9f);
-        sky.SetFloat("_Saturation", 1.1f);
-        sky.SetColor("_Shadows", new Color(0.7f, 0.82f, 1.15f));
-        sky.SetColor("_Highlights", new Color(1.1f, 0.95f, 0.85f));
-        sky.SetFloat("_Split", 0.5f);
-        sky.SetColor("_Haze", new Color(0.3f, 0.42f, 0.62f));
-        sky.SetFloat("_HazeAmount", 0.35f);
-        sky.SetFloat("_HazeWidth", 0.1f);
-        sky.SetFloat("_HazeBelow", 2f);
+        // The sun ahead to the right (ZrSpace.Sun); art/hub/platform.py turns the bake's sky the same way (SKY_TURN).
+        sky.SetTexture("_Tex", AssetDatabase.LoadAssetAtPath<Cubemap>(Dir + "HubSkySpace.png"));
+        sky.SetFloat("_Rotation", 180f);
+        sky.SetFloat("_Exposure", 1f);
+        sky.SetFloat("_Saturation", 1f);
+        sky.SetColor("_Shadows", Color.white);
+        sky.SetColor("_Highlights", Color.white);
+        sky.SetFloat("_HazeAmount", 0f);
         EditorUtility.SetDirty(sky);
     }
 
@@ -229,12 +395,9 @@ public static class ZrHubPlatformImport
         }
         var s = sound.GetComponent<ZrHubSound>();
         s.ambience = Clip("HubAmbience", AudioClipLoadType.CompressedInMemory);
-        s.machine = Clip("HubMachine", AudioClipLoadType.DecompressOnLoad);
-        s.beam = Clip("HubBeam", AudioClipLoadType.DecompressOnLoad);
+        s.core = Clip("HubCore", AudioClipLoadType.DecompressOnLoad);
         s.ping = Clip("HubPing", AudioClipLoadType.DecompressOnLoad);
-        s.wind = Clip("HubWind", AudioClipLoadType.DecompressOnLoad);
         s.ship = Clip("HubShip", AudioClipLoadType.DecompressOnLoad);
-        s.map = AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformCenter.mat");
         EditorUtility.SetDirty(s);
     }
 
@@ -267,9 +430,13 @@ public static class ZrHubPlatformImport
         AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformDeck.mat"),
         AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformCanopy.mat"),
         AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformCeiling.mat"),
-        AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformUnderside.mat"));
+        AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformUnderside.mat"),
+        AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformRings.mat"));
 
-    static void BakeReflections(Material deck, Material canopy, Material ceiling, Material underside)
+    static bool IsCore(string name) =>
+        name.StartsWith("Core") || name.StartsWith("Ring") || name.StartsWith("Holo") || name.StartsWith("Chip");
+
+    static void BakeReflections(Material deck, Material canopy, Material ceiling, Material underside, Material rings)
     {
         var hub = EditorSceneManager.OpenScene(Dir + "Hub.unity", OpenSceneMode.Single);
         ReflectionProbe probe = null;
@@ -277,9 +444,10 @@ public static class ZrHubPlatformImport
         {
             if (root.name == "Reflections")
                 probe = root.GetComponent<ReflectionProbe>();
+            // The core's parts are left out: they move (or will), and the probe is captured from inside the orb.
             if (root.name == "Platform")
                 foreach (Transform part in root.transform)
-                    GameObjectUtility.SetStaticEditorFlags(part.gameObject, StaticEditorFlags.ReflectionProbeStatic);
+                    GameObjectUtility.SetStaticEditorFlags(part.gameObject, IsCore(part.name) ? 0 : StaticEditorFlags.ReflectionProbeStatic);
         }
         if (probe == null)
         {
@@ -301,12 +469,16 @@ public static class ZrHubPlatformImport
         }
         var cube = AssetDatabase.LoadAssetAtPath<Cubemap>(path);
         var detail = DetailTexture();
-        // Cool and dim: through the gaps between the pillars the cube holds the sunset, which turned the black floor
-        // brown. On the deck subtle and blurred well down the mips: the pillars, the roof and the strips show as soft
-        // shapes in a polished floor, not a mirror.
-        var dusk = new Color(0.25f, 0.4f, 0.6f);
-        foreach (var (m, gloss, facing, blur, bump) in new[] { (deck, 0.22f, 0.015f, 3.5f, 1.5f), (canopy, 0.25f, 0.02f, 2.5f, 1.5f), (ceiling, 0.3f, 0.03f, 2f, 1f), (underside, 0.22f, 0.015f, 3f, 1f) })
+        var surfaceColor = SurfacesTexture("HubSurfacesColor", true);
+        var surfaceData = SurfacesTexture("HubSurfacesData", false);
+        // Cool: through the gaps between the pillars the cube holds the sunset, which turned the black floor brown.
+        // Where a surface has a tile, its roughness sets the blur (zr/BakedGloss); elsewhere subtle and blurred well
+        // down the mips. The detail tile's bend is gentle, since the tiles bring their own relief, and gentler than
+        // that once the floor reflects strongly: its smudges then read as cracks.
+        var dusk = new Color(0.6f, 0.75f, 1f);
+        foreach (var (m, gloss, facing, blur, bump, gain) in new[] { (deck, 0.22f, 0.015f, 3.5f, 0.08f, 1f), (canopy, 0.25f, 0.02f, 2.5f, 0.15f, FrameGain), (ceiling, 0.3f, 0.03f, 2f, 0.15f, FrameGain), (underside, 0.22f, 0.015f, 3f, 0.3f, 1f), (rings, 0.25f, 0.02f, 2.5f, 0.3f, 1f) })
         {
+            m.SetColor("_BaseColor", new Color(gain, gain, gain, 1));
             m.SetTexture("_Sky", cube);
             m.SetFloat("_Gloss", gloss);
             m.SetFloat("_Facing", facing);
@@ -320,6 +492,20 @@ public static class ZrHubPlatformImport
             m.SetFloat("_DetailScale", 4);
             m.SetFloat("_DetailNormal", bump);
             m.SetFloat("_DetailGloss", 1);
+            m.SetTexture("_SurfaceColor", surfaceColor);
+            m.SetTexture("_SurfaceData", surfaceData);
+            m.SetVector("_SurfaceSlice", new Vector4(SurfacePick.x, SurfacePick.y, SurfacePick.z, 0));
+            m.SetVector("_SurfaceSize", new Vector4(SurfaceSizes[SurfacePick.x], SurfaceSizes[SurfacePick.y], SurfaceSizes[SurfacePick.z], 1));
+            m.SetVector("_SurfaceAlbedo", SurfaceAlbedo);
+            m.SetVector("_SurfaceRough", SurfaceRough);
+            m.SetVector("_SurfaceMetal", SurfaceMetal);
+            m.SetVector("_SurfaceNormal", SurfaceNormal);
+            m.SetFloat("_SurfaceSpecular", SurfaceSpecular);
+            m.SetFloat("_UseSurfaces", 1);
+            m.EnableKeyword("_SURFACES");
+            // The realtime-lights test gave the metals nothing but glints: lit by the bake only.
+            m.SetFloat("_Realtime", 0);
+            m.DisableKeyword("_REALTIME");
             EditorUtility.SetDirty(m);
         }
         AssetDatabase.SaveAssets();
@@ -328,3 +514,4 @@ public static class ZrHubPlatformImport
         Debug.Log("zr: Hub reflections baked");
     }
 }
+

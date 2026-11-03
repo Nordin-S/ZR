@@ -32,3 +32,6 @@ __pycache__/
 
 # API keys for asset sources (BlenderKit, Freesound); filled in by hand
 /.env
+
+# Downloaded asset sources (art/hub/materials.py); BlenderKit files may not be redistributed
+/art/hub/cache/

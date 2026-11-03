@@ -360,13 +360,64 @@ desktop shell. Denied windows never leave the host (verified).
       reference, then dropped at the user's call: the windows are the environment's working surfaces, and
       consoles only took floor. The first version's deck and displays are deleted; the walk area is 6.9 m, just
       inside the rail plinth's step. ~17.7k triangles. Not yet measured
+      Real materials, 2026-11-01 (ARCHITECTURE decisions, Surface materials): the user picked from BlenderKit and
+      ambientCG candidates; `art/hub/materials.py` downloads the picks (keys in the gitignored `.env`, files in the
+      gitignored `art/hub/cache/`), bakes each BlenderKit material in a background Blender and packs seven of them
+      into a texture array (`HubSurfaces.png`, 4 x 2 tiles of 1K). The bake keeps each face's kind (floor,
+      panels, trim) and UVs in metres; `zr/BakedGloss` repeats the kind's tile at its real size over the baked
+      light. In use: Hexagon Floor Tile on the deck, Sci-Fi Panel 15 on pillars and roof, Brushed black metal on
+      pipes and cables; the others stay in the array to try. The detail tile's smudges are now ambientCG's
+      SurfaceImperfections003 and Fingerprints009. MEASURE
+      Toward the reference with look capture, 2026-11-03: the sky turned so the spire is ahead and the sun to the
+      right, and the bake lit by it turned the same way; glossy black metal on the floor and gloss panels above
+      (ARCHITECTURE decisions, Surface materials); stronger floor reflections; a draft bake (`./dev.sh hub-bake
+      draft`, a quarter size at 64 samples, ~3 min) and per-object sizes (a 4K deck matches 8K within 0.001 mean in
+      the look views, 12 min against ~20 for the whole bake).
+      The core, 2026-11-03 (ARCHITECTURE decisions, Hub centre), after three concept renders and the user's pick
+      of a hybrid: the map, its chamfer, the outer light channel and the beam are gone; a round ledge into a well
+      of seven machined rings with fourteen lines of light and three floating holograms, a glass orb of layered
+      amber circuitry over them; tiles morphing from the ledge's circle to the hexagon; a glass parapet with a lit
+      cap, the deck stepping down past it in four lit tiers, the pillars rising from the second; the ceiling's well
+      capped with rings of light. The frame, the same day (ARCHITECTURE decisions, Hub frame): leaning monoliths
+      that bend into the ceiling's ribs, lit from the deck to the centre, and a ceiling of plain panels in place of
+      the armoured pillars, louvres, machines, screens, pipes and cables; the old Hub model, its consoles, holograms,
+      beam and map assets deleted. The sky, the same day (ARCHITECTURE decisions, Hub sky): space with a planet
+      below lit by a grid of cyan light, the user's pick of two (`art/hub/sky.py`), on the headset at 4K with a
+      draft bake for the user to check before the 8K render. After the user's check, the same day: the parapet's
+      glass and rail replaced by a honeycomb force field between the pillars (ARCHITECTURE decisions, Hub field);
+      the ceiling's well opened onto a wormhole, framed in steps, with conduits and junction boxes lit amber (Hub
+      ceiling); pillars and ceiling in the floor's polished black; the floor's relief turned down (its mirror
+      waved); the planet a 3D sphere that turns under drifting clouds, meteors burning up in its air and shooting
+      stars now and then (`ZrSpace`), and the sky's nebulae in blue and amber (Hub sky). Headset, Hub, no panels:
+      90 fps, app GPU 6.8 ms, over the 6.5 ms budget before the panels' 1.8 ms. MISS: to cut before the exit test.
+      Then, after the user's second check: the field's energy moved to its edges like the reference's (white-hot
+      edges, solid cells there, arcs along them, the middle nearly clear), pillars and ceiling twice as bright,
+      reflections fainter (2x specular, not 3x) and blurrier. App GPU 6.9-7.1 ms. The field's random cell flares
+      and its edges' vibration on sliders (`_Flares` 0.2, `_Vibration` 0.5, the user's values). The core in motion
+      (`ZrCoreMotion`): the rings turning slowly, neighbours opposite ways, and rising and falling 3 cm in a wave
+      toward the orb; the holograms turning and floating; the orb drifting 4 cm, its shells and the chip's frames
+      turning against each other.
+      Full bake the same night (8K deck, 384 samples, 26 min on the GTX 1660 Ti). Render scale back to 0.8 (it
+      had been changed to 1.0 by accident, so the 6.8-7.1 ms above were measured at 1.56x the pixels).
+      Still to do: the orb and its platform toward the reference (materials, colour, brightness), the GPU check at
+      0.8, the 8K sky, the 6-panel measurement.
+- [x] Look capture, 2026-11-03 (`./dev.sh look`): fixed viewpoints per environment (`Look.txt`) rendered in the editor
+      at the Quest's quality level and 3x supersampled (the difference is a shimmer map), on the headset by `ZrLook`
+      (the OS screenshot is black for the app; Vulkan needs the MSAA target resolved before readback), and
+      path-traced in Blender (`art/hub/look.py`), then measured against the reference (`art/look_sheet.py`).
+      First run: editor and headset agree within 0.01 luma on 4 of 5 views. On the floor view they differ by 0.06,
+      because the map's sweep is animated and sat elsewhere. That animation also moves the shimmer score about
+      ±0.006 between runs.
 - [ ] Environment sound, the Hub first (2026-11-01, the user's call: Blade Runner-like, headphones on the Quest,
       generated rather than recorded). `art/hub/audio.py` makes the clips: a 96 s seamless ambience (slow detuned
       pad over four chords, sub drone, distant city, wind, far-off horns and chimes in a long reverb, faint rain
       hiss) and placed sounds. `ZrHubSound` plays the ambience as stereo and places the rest: a hum under each
-      ceiling machine, the beam's buzz, a ping each turn of the map's sweep, wind at the rails, ships passing in
+      ceiling machine (gone with the machines, 2026-11-03), the beam's buzz (now the core's), a ping each turn of
+      the map's sweep, wind at the rails, ships passing in
       the distance with their Doppler shift; ducked while the desktop plays media (ARCHITECTURE decisions). Not yet
-      heard on the headset or measured. Still to do: interaction sounds (hand menu, grabbing panels, teleport)
+      heard on the headset or measured. In space, 2026-11-03 (the user's call): the city ambience became a
+      deep-space hum (open fifths on D, a sub, a faint high shimmer, a long dark reverb), and the wind at the rails
+      is gone. Still to do: interaction sounds (hand menu, grabbing panels, teleport)
 - Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
   model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
   as is (floor-level tracking origin, rig at the origin)

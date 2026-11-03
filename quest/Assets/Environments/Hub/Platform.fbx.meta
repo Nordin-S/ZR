@@ -7,6 +7,41 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: ChipBloom
+    second: {fileID: 2100000, guid: a7e1cf1264c9669818913d3f7c4dc654, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: CoreChip
+    second: {fileID: 2100000, guid: 2e877da4530bb207581ef2d244781d91, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: CoreFrame
+    second: {fileID: 2100000, guid: 309ba0068f09bf57981379c4a6098ce8, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: CoreGlass
+    second: {fileID: 2100000, guid: 3a12e06987f17d46f8a03781aced4345, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: CoreShell1
+    second: {fileID: 2100000, guid: 5d74c153088e6fd5fbefff1493060fae, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: CoreShell2
+    second: {fileID: 2100000, guid: 32a3658344301417ab48152936cc746b, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: CoreSpark
+    second: {fileID: 2100000, guid: 366beb04a93976b7081db54b845472c6, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: PlatformAmber
     second: {fileID: 2100000, guid: 23e34ea598ea67202890c9b18348760e, type: 2}
   - first:
@@ -22,11 +57,6 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: PlatformCeilingMap
-    second: {fileID: 2100000, guid: fa56b96553ab24df098966ef7ac297e7, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
       name: PlatformCyan
     second: {fileID: 2100000, guid: 629d1c9156438f4bda0a24cfff597e13, type: 2}
   - first:
@@ -37,23 +67,48 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: PlatformMap
-    second: {fileID: 2100000, guid: 029249b60ebc27213abd84d4713cb074, type: 2}
+      name: PlatformField
+    second: {fileID: 2100000, guid: 6b5f263d575778c2392b6f83aaf798e1, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: PlatformRailGlass
-    second: {fileID: 2100000, guid: f5036f0b527276335984556170a6a861, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: PlatformScreen
-    second: {fileID: 2100000, guid: 8569e648598deb1a1b5b1decd0d6949f, type: 2}
+      name: PlatformRingsLit
+    second: {fileID: 2100000, guid: 253c1ca4a4ef92b9f8c0188094921386, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
       name: PlatformUndersideLit
     second: {fileID: 2100000, guid: c9b63d83b2fd57ced83eb3ae5f31cbaf, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: RingAmber
+    second: {fileID: 2100000, guid: 9fe66d930a44e347f9c959a30f361a83, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: RingCyan
+    second: {fileID: 2100000, guid: 512b37222b6577ea2ab64e3fc0cf322c, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: RingHot
+    second: {fileID: 2100000, guid: b2f4963eebc7d9744830d7f5bb0cb0d3, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: RingPool
+    second: {fileID: 2100000, guid: bd10cfa9613564196bdb29f3f88306b6, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: RingWhite
+    second: {fileID: 2100000, guid: 302eca7ff30f96a4db4276da7da7b1e2, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Wormhole
+    second: {fileID: 2100000, guid: cd129ac8f0092699fa8fa515a9c3a044, type: 2}
   materials:
     materialImportMode: 1
     materialName: 0

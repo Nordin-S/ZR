@@ -2,12 +2,14 @@
 reflections break up the way they do on real polished metal instead of sliding over a perfect mirror.
 
   R, G  normal x, y (tangent space, 0.5 = flat): a slow warp of the panels, scratches and a fine grain
-  B     reflection strength, halved (0.5 = unchanged): smudges and wear
+  B     reflection strength, halved (0.5 = unchanged): smudges, streaks and fingerprints (ambientCG's
+        SurfaceImperfections003 and Fingerprints009, CC0, fetched by art/hub/materials.py), and the scratches
 
 The detail is mid-scale on purpose: the tile spans 4 m, and anything finer than a few millimetres averages away in
 the mips at the Quest's resolution.
 
-Run: python3 -I art/hub/detail.py (-I, since platform.py here shadows the standard library; numpy, Pillow). Writes quest/Assets/Environments/Hub/HubDetail.png.
+Run after art/hub/materials.py: python3 -I art/hub/detail.py (-I, since platform.py here shadows the standard library;
+numpy, Pillow). Writes quest/Assets/Environments/Hub/HubDetail.png.
 """
 
 import os
@@ -18,6 +20,7 @@ from PIL import Image
 N = 1024
 TILE_M = 4.0
 OUT = os.path.join(os.path.dirname(__file__), "../../quest/Assets/Environments/Hub/HubDetail.png")
+CACHE = os.path.join(os.path.dirname(__file__), "cache")
 
 rng = np.random.default_rng(7)
 k = np.fft.fftfreq(N) * N / TILE_M  # cycles per metre
@@ -30,6 +33,15 @@ def noise(wavelength_m, width=0.5):
     band = np.exp(-(np.log((kr + 1e-9) / f) ** 2) / (2 * width**2))
     n = np.real(np.fft.ifft2(np.fft.fft2(rng.standard_normal((N, N))) * band))
     return n / np.abs(n).max()
+
+
+def wear(path, repeats):
+    """A wear map repeated across the tile, normalised to -1..1 around its mean (+: more of the mark)."""
+    side = N // repeats
+    m = np.asarray(Image.open(os.path.join(CACHE, path)).convert("L").resize((side, side), Image.LANCZOS), np.float64)
+    m = np.tile(m, (repeats, repeats))
+    m = (m - m.mean()) / (3 * m.std())
+    return np.clip(m, -1, 1)
 
 
 def scratches(count):
@@ -58,8 +70,11 @@ dy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) / (2 * mm_per_px)
 normal = np.dstack([-dx, -dy, np.ones_like(dx)])
 normal /= np.linalg.norm(normal, axis=2, keepdims=True)
 
-smudge = noise(0.35, 0.7) * 0.6 + noise(0.12) * 0.4
-gloss = np.clip(1 + 0.35 * smudge - 0.4 * np.minimum(scratch, 1), 0.3, 1.6)
+# Streaks 2 m long, as wiping leaves them; prints at three times life size (a repeat per 0.5 m rather than 0.15),
+# or they average away in the mips.
+streaks = wear("SurfaceImperfections003/SurfaceImperfections003_1K-JPG_Color.jpg", 2)
+prints = wear("Fingerprints009/Fingerprints009_1K-JPG_Opacity.jpg", 8)
+gloss = np.clip(1 - 0.35 * streaks - 0.3 * np.maximum(prints, 0) - 0.4 * np.minimum(scratch, 1), 0.3, 1.6)
 
 img = np.dstack([0.5 + 0.5 * normal[..., 0], 0.5 + 0.5 * normal[..., 1], gloss / 2])
 Image.fromarray(np.uint8(np.clip(img, 0, 1) * 255 + 0.5)).save(OUT)

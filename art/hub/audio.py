@@ -1,6 +1,5 @@
-"""The Hub's sounds, generated (no recordings): a Blade Runner-like ambience loop, and the sounds placed around the
-deck (ZrHubSound): a hum under each ceiling machine, the beam's buzz, the map's ping, wind at the rails and a ship
-passing in the distance.
+"""The Hub's sounds, generated (no recordings): a deep-space hum as the ambience loop, and the sounds placed around the
+deck (ZrHubSound): the core's buzz, a ping and a ship passing in the distance.
 
 Every loop repeats without a seam by construction: oscillators run a whole number of cycles per loop, noise is
 shaped in the frequency domain over exactly the loop's length, and reverb is a circular convolution, so the tail at
@@ -77,13 +76,6 @@ def slow(n, cycles, lo=0.0, hi=1.0):
     return lo + (hi - lo) * (0.5 + 0.5 * np.sin(2 * np.pi * cycles * t + rnd.uniform(0, 2 * np.pi)))
 
 
-def gusts(n, rate_hz, floor):
-    """A smooth random envelope between floor and 1, changing about rate_hz times a second."""
-    e = noise(n, lambda f: band(f, 0, rate_hz, 1))
-    e = (e - e.min()) / (e.max() - e.min())
-    return floor + (1 - floor) * e ** 1.5
-
-
 def reverb(x, seconds, damp_hz):
     """A large, dark hall: decaying noise per channel, darker as it decays. Circular, so a loop's tail rings into its
     start; a one-shot needs enough silence at its end for the tail."""
@@ -118,30 +110,20 @@ def midi(m):
 # --- the ambience -----------------------------------------------------------------------------------------------
 
 LOOP = 96.0
-# Four chords, 24 s each, fading into one another: D minor 9, B flat major 7 #11, G minor 9, A sus4 7. Slow, wide and
-# a little unresolved, after the film's Vangelis pads.
-CHORDS = [[50, 53, 57, 60, 64], [46, 50, 53, 57, 64], [43, 46, 50, 53, 57], [45, 50, 52, 55, 62]]
+# Open fifths on D, low to high, and how loud each is: no chord changes, nothing that resolves.
+DRONE = [(38, 1.0), (45, 0.8), (50, 0.6), (57, 0.35), (64, 0.2)]
 
 
-def pad(n):
-    """Detuned saws, two per note and an octave below the root, under a filter that opens and closes slowly."""
-    t = np.arange(n) / n
-    slot = 1 / len(CHORDS)
+def drone(n):
+    """Detuned saws on the fifths under a low filter, each voice swelling and fading on its own slow cycle."""
     out = np.zeros((n, 2))
-    for i, chord in enumerate(CHORDS):
-        # Raised cosines two slots wide, one slot apart: they sum to one all the way round.
-        d = (t - (i + 0.5) * slot + 0.5) % 1 - 0.5
-        env = np.where(np.abs(d) < slot, 0.5 + 0.5 * np.cos(np.pi * d / slot), 0)
-        notes = chord + [chord[0] - 12]
-        for j, m in enumerate(notes):
-            for cents in (-6, 5):
-                f = on_loop(midi(m) * 2 ** (cents / 1200), LOOP)
-                v = saw(phase(n, f, wobble=f * 0.002, cycles=7)) * (0.6 if j == len(notes) - 1 else 1)
-                out += pan(v * env, (j / (len(notes) - 1)) * 1.2 - 0.6 + cents / 60)
-    dark = filt(out, lambda f: band(f, 40, 500, 2))
-    bright = filt(out, lambda f: band(f, 40, 1800, 2))
-    open_ = slow(n, 3, 0, 1)[:, None]
-    return dark * (1 - open_) + bright * open_
+    for j, (m, level) in enumerate(DRONE):
+        swell = slow(n, 1 + j % 3, 0.4, 1)
+        for cents in (-4, 4):
+            f = on_loop(midi(m) * 2 ** (cents / 1200), LOOP)
+            v = saw(phase(n, f, wobble=f * 0.001, cycles=5)) * level * swell
+            out += pan(v, (j / (len(DRONE) - 1)) * 1.2 - 0.6 + cents / 40)
+    return filt(out, lambda f: band(f, 30, 380, 2))
 
 
 def sub(n):
@@ -151,80 +133,32 @@ def sub(n):
     return np.stack([x, x], 1) * slow(n, 2, 0.6, 1)[:, None]
 
 
-def city(n):
-    """The city far below: a low rumble with traffic swelling in it."""
-    rumble = noise(n, lambda f: band(f, 25, 180, 2), 2)
-    traffic = noise(n, lambda f: band(f, 120, 700, 2), 2) * gusts(n, 0.1, 0.3)[:, None]
-    return rumble + 0.35 * traffic
-
-
-def wind(n, channels=2, lo=250, hi=1300, rate=0.08):
-    w = noise(n, lambda f: band(f, lo, hi, 2), channels)
-    g = gusts(n, rate, 0.25)
-    return w * (g[:, None] if channels > 1 else g)
-
-
-def horns(n):
-    """Two ships' horns far off, one each side: low and brassy, with a slight fall in pitch."""
+def shimmer(n):
+    """High sines, far apart, each fading in and out: the faint glitter over the drone."""
+    t = np.arange(n) / SR
     out = np.zeros((n, 2))
-    for start, p, root in [(28.0, -0.8, 33), (70.0, 0.7, 31)]:
-        m = int(9 * SR)
-        t = np.arange(m) / SR
-        env = np.minimum(t / 2.0, 1) * np.where(t < 5, 1, np.exp(-(t - 5) / 1.2))
-        x = np.zeros(m)
-        for k, (interval, a) in enumerate([(0, 1), (7, 0.7), (12, 0.4)]):
-            f = midi(root + interval) * (1 - 0.01 * t / 9)
-            x += a * saw(np.cumsum(f) / SR + k * 0.3)
-        x = filt(x * env, lambda f: band(f, 40, 450, 2))
-        i = int(start * SR)
-        seg = pan(x, p)
-        idx = (np.arange(m) + i) % n
-        out[idx] += seg
-    return out
-
-
-def chimes(n):
-    """A few soft, inharmonic bell tones, far away in the reverb."""
-    out = np.zeros((n, 2))
-    for start, m, p in [(12.0, 74, -0.5), (47.0, 81, 0.4), (83.0, 77, 0.1)]:
-        k = int(6 * SR)
-        t = np.arange(k) / SR
-        x = sum(a * np.sin(2 * np.pi * midi(m) * r * t) * np.exp(-t / d)
-                for r, a, d in [(1, 1, 2.0), (2.76, 0.4, 0.9), (5.4, 0.2, 0.4)])
-        x *= np.minimum(t / 0.01, 1)
-        idx = (np.arange(k) + int(start * SR)) % n
-        out[idx] += pan(x, p)
+    for m, p, cycles in [(86, -0.7, 3), (93, 0.5, 5), (98, 0.1, 4), (105, -0.2, 7)]:
+        f = on_loop(midi(m), LOOP)
+        out += pan(np.sin(2 * np.pi * f * t) * slow(n, cycles, 0, 1) ** 3, p)
     return out
 
 
 def ambience():
+    """Deep space: the drone and the sub, the shimmer, a soft hiss, all in a long dark reverb. No city, wind or
+    horns: in space nothing carries a sound to the deck from outside (2026-11-03, the user's call with the sky)."""
     n = int(LOOP * SR)
-    p = pad(n)
-    h = horns(n)
-    c = chimes(n)
-    # A faint hiss of distant rain over the city: the air a drone this dark needs on headphones.
-    air = noise(n, lambda f: band(f, 2500, 9000, 1), 2) * gusts(n, 0.05, 0.5)[:, None]
-    dry = 0.5 * p / p.std() + 0.4 * sub(n) / 0.7 + 0.22 * city(n) + 0.12 * wind(n) + 0.03 * air
-    wet = reverb(0.6 * p / p.std() + 0.9 * h / h.std() + 0.25 * c / c.std(), 7.0, 1200)
-    return save("HubAmbience", dry + 1.6 * wet)
+    d = drone(n)
+    sh = shimmer(n)
+    hiss = noise(n, lambda f: band(f, 300, 3000, 1), 2)
+    dry = 0.5 * d / d.std() + 0.45 * sub(n) / 0.7 + 0.02 * hiss
+    wet = reverb(0.6 * d / d.std() + 0.5 * sh / sh.std(), 8.0, 900)
+    return save("HubAmbience", dry + 1.4 * wet)
 
 
 # --- placed sounds ----------------------------------------------------------------------------------------------
 
 
-def machine():
-    """Mains hum and a fan, 8 s."""
-    seconds = 8
-    n = seconds * SR
-    t = np.arange(n) / SR
-    hum = sum(a * np.sin(2 * np.pi * 60 * h * t + rnd.uniform(0, 6.3)) for h, a in
-              enumerate([1, 0.5, 0.35, 0.2, 0.12, 0.08], 1))
-    buzz = filt(np.sign(np.sin(2 * np.pi * 120 * t)), lambda f: band(f, 100, 1500, 1))
-    fan = noise(n, lambda f: band(f, 180, 900, 2)) * (1 + 0.25 * np.sin(2 * np.pi * 24 * t))
-    return save("HubMachine", 0.6 * hum / hum.std() + 0.08 * buzz / buzz.std() + 0.45 * fan)
-
-
-def beam():
+def core():
     """Low electric hum with a high shimmer and faint crackle, 6 s."""
     seconds = 6
     n = seconds * SR
@@ -235,11 +169,11 @@ def beam():
     hits = rnd.integers(0, n, 50)
     crackle[hits] = rnd.uniform(-1, 1, 50)
     crackle = filt(crackle, lambda f: band(f, 2000, 7000, 2))
-    return save("HubBeam", 0.7 * low / low.std() + 0.18 * shimmer + 0.15 * crackle / crackle.std())
+    return save("HubCore", 0.7 * low / low.std() + 0.18 * shimmer + 0.15 * crackle / crackle.std())
 
 
 def ping():
-    """The map's sweep: a soft sonar ping with its echo, one shot of 4 s."""
+    """A soft sonar ping with its echo, one shot of 4 s."""
     n = 4 * SR
     t = np.arange(n) / SR
     f = midi(86)  # D6
@@ -248,11 +182,6 @@ def ping():
     x[int(1.6 * SR):] = 0
     wet = reverb(x, 2.5, 3000)
     return save("HubPing", (0.8 * x + 0.5 * wet.mean(1) / np.abs(wet).max() * np.abs(x).max()))
-
-
-def rail_wind():
-    """Wind over the rail, gustier and brighter than the ambience's, 16 s, mono."""
-    return save("HubWind", wind(16 * SR, 1, 400, 2600, 0.25))
 
 
 def ship():
@@ -270,4 +199,4 @@ if __name__ == "__main__":
     import os
 
     os.makedirs(OUT, exist_ok=True)
-    print([f() for f in (ambience, machine, beam, ping, rail_wind, ship)])
+    print([f() for f in (ambience, core, ping, ship)])

@@ -1,20 +1,17 @@
 using UnityEngine;
 
-/// The Hub's sound (art/hub/audio.py makes the clips): a Blade Runner-like ambience all around, and sounds placed on
-/// the platform: a hum under each ceiling machine, the beam's buzz, a ping each time the map's sweep comes round,
-/// wind at each rail, and now and then a ship passing in the distance. It ducks while the desktop plays media, whose
+/// The Hub's sound (art/hub/audio.py makes the clips): a deep-space hum all around, and sounds placed on the platform:
+/// the core's buzz, a ping every twelve seconds or so, and now and then a ship passing in the distance. It ducks while the desktop plays media, whose
 /// sound comes from the laptop, not the headset.
 public class ZrHubSound : MonoBehaviour
 {
-    public AudioClip ambience, machine, beam, ping, wind, ship;
-    // The floor's map: its sweep paces the ping (zr/HoloMap, _SweepSpeed).
-    public Material map;
+    public AudioClip ambience, core, ping, ship;
     [Range(0, 1)] public float duck = 0.35f;
 
-    // Where things are (art/hub/platform.py), as distances from the centre to the middle of a side: the machines hang
-    // over the inner row of the roof, the rails run along the plinth. The sides face 30° + 60° k, which the import's
-    // turn keeps.
-    const float MachineAt = 4.0f, MachineHeight = 6.9f, RailAt = 7.8f, RailHeight = 1.0f;
+    // The core's height over the deck (art/hub/platform.py: CORE_Z).
+    const float CoreHeight = 1.0f;
+    // Turns of the ping's clock a second: one ping a turn (it kept the floor map's sweep's pace, which is gone).
+    const float PingRate = 0.08f;
     // Ships: how far off they pass, how high, how fast, and how long between them.
     const float ShipNear = 60, ShipFar = 140, ShipSpeed = 45, ShipLength = 500;
     static readonly Vector2 ShipGap = new Vector2(25, 70), ShipHeight = new Vector2(10, 45);
@@ -33,13 +30,7 @@ public class ZrHubSound : MonoBehaviour
         desktop = FindFirstObjectByType<ZrDesktop>();
         var list = new System.Collections.Generic.List<AudioSource>();
         list.Add(Add("Ambience", ambience, Vector3.zero, 0.5f, 0, 0));
-        for (int k = 0; k < 6; k++)
-        {
-            Vector3 side = Side(k);
-            list.Add(Add("Machine", machine, side * MachineAt + Vector3.up * MachineHeight, 0.3f, 2, 9));
-            list.Add(Add("Rail wind", wind, side * RailAt + Vector3.up * RailHeight, 0.45f, 1, 5));
-        }
-        list.Add(Add("Beam", beam, Vector3.up * 1.6f, 0.25f, 1, 7));
+        list.Add(Add("Core", core, Vector3.up * CoreHeight, 0.25f, 1, 7));
         pinger = Add("Ping", ping, Vector3.zero, 0.35f, 4, 16, false);
         list.Add(pinger);
         flyer = Add("Ship", ship, Vector3.zero, 1f, 25, 500, false);
@@ -57,11 +48,6 @@ public class ZrHubSound : MonoBehaviour
         turn = Turn();
     }
 
-    static Vector3 Side(int k)
-    {
-        float a = (30 + 60 * k) * Mathf.Deg2Rad;
-        return new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
-    }
 
     /// A source at `at` (local); `far` 0 makes it the same in both ears wherever the user stands. Loops start at a
     /// random point and slightly off pitch, so the copies don't sound as one.
@@ -92,8 +78,7 @@ public class ZrHubSound : MonoBehaviour
         return s;
     }
 
-    /// The sweep's turns so far, as zr/HoloMap draws them: _Time is the time since the level loaded.
-    float Turn() => Time.timeSinceLevelLoad * (map != null ? map.GetFloat("_SweepSpeed") : 0.08f);
+    float Turn() => Time.timeSinceLevelLoad * PingRate;
 
     void Update()
     {

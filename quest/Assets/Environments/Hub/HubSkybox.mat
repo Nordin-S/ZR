@@ -29,17 +29,17 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _Exposure: 0.9
-    - _HazeAmount: 0.35
+    - _Exposure: 1
+    - _HazeAmount: 0
     - _HazeBelow: 2
     - _HazeWidth: 0.1
-    - _Rotation: 0
-    - _Saturation: 1.1
+    - _Rotation: 180
+    - _Saturation: 1
     - _Split: 0.5
     m_Colors:
     - _Haze: {r: 0.3, g: 0.42, b: 0.62, a: 1}
-    - _Highlights: {r: 1.1, g: 0.95, b: 0.85, a: 1}
-    - _Shadows: {r: 0.7, g: 0.82, b: 1.15, a: 1}
+    - _Highlights: {r: 1, g: 1, b: 1, a: 1}
+    - _Shadows: {r: 1, g: 1, b: 1, a: 1}
     - _Tint: {r: 0.5, g: 0.5, b: 0.5, a: 0.5}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

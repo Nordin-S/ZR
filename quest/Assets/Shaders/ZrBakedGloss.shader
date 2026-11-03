@@ -7,6 +7,12 @@
 // keeps a dark floor dark under a bright sky.
 // A detail tile (art/hub/detail.py), projected in world space along the surface's main axis since the baked UVs are an
 // atlas, bends the reflection and varies its strength: a perfect mirror is what makes a surface look rendered.
+// Surface tiles (art/hub/materials.py, optional): the real materials art/hub/platform.py baked onto the surfaces,
+// repeated again here at their real size for what a bake can't hold, the reflection. Each face carries its kind
+// (vertex colour R floor, G panels, B trim) and UVs in metres (TEXCOORD1); the kind picks a slice of the arrays and
+// its size. The bake already holds their colour, relief and own lights; to it goes the probe at the mip the tile's
+// roughness calls for, through the tile's normal and weighted by fresnel, metallic and roughness (a mobile fit of the
+// environment BRDF). Two extra samples.
 Shader "zr/BakedGloss"
 {
     Properties
@@ -27,6 +33,18 @@ Shader "zr/BakedGloss"
         _DetailScale ("Detail tile size (m)", Float) = 4
         _DetailNormal ("Detail bumpiness", Range(0, 4)) = 0
         _DetailGloss ("Detail reflection variation", Range(0, 1)) = 0
+        [Toggle(_SURFACES)] _UseSurfaces ("Surface tiles", Float) = 0
+        _SurfaceColor ("Tiles: colour (RGB), roughness (A)", 2DArray) = "" {}
+        _SurfaceData ("Tiles: normal (RG), metallic (B), own lights (A)", 2DArray) = "" {}
+        _SurfaceSlice ("Tile for floor, panels, trim", Vector) = (0, 0, 0, 0)
+        _SurfaceSize ("Tile size for floor, panels, trim (m)", Vector) = (1, 1, 1, 1)
+        _SurfaceAlbedo ("Colour scale for floor, panels, trim (platform.py KINDS)", Vector) = (1, 1, 1, 1)
+        _SurfaceRough ("Roughness scale for floor, panels, trim", Vector) = (1, 1, 1, 1)
+        _SurfaceMetal ("Metallic scale for floor, panels, trim (platform.py KINDS)", Vector) = (1, 1, 1, 1)
+        _SurfaceNormal ("Tile relief for floor, panels, trim", Vector) = (1, 1, 1, 1)
+        _SurfaceSpecular ("Tile reflection strength", Range(0, 2)) = 1
+        [Toggle(_REALTIME)] _Realtime ("Tiles lit by realtime lights (test)", Float) = 0
+        _Ambient ("With realtime lights: baked light kept as fill", Float) = 1
     }
     SubShader
     {
@@ -39,11 +57,18 @@ Shader "zr/BakedGloss"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
+            #pragma shader_feature_local _SURFACES
+            #pragma shader_feature_local _REALTIME
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURECUBE(_Sky); SAMPLER(sampler_Sky);
             TEXTURE2D(_Detail); SAMPLER(sampler_Detail);
+            TEXTURE2D_ARRAY(_SurfaceColor); SAMPLER(sampler_SurfaceColor);
+            TEXTURE2D_ARRAY(_SurfaceData);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -60,6 +85,14 @@ Shader "zr/BakedGloss"
                 float _DetailScale;
                 half _DetailNormal;
                 half _DetailGloss;
+                float4 _SurfaceSlice;
+                float4 _SurfaceSize;
+                half4 _SurfaceAlbedo;
+                half4 _SurfaceRough;
+                half4 _SurfaceMetal;
+                half4 _SurfaceNormal;
+                half _SurfaceSpecular;
+                half _Ambient;
             CBUFFER_END
 
             struct Attributes
@@ -67,6 +100,8 @@ Shader "zr/BakedGloss"
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
                 float2 uv : TEXCOORD0;
+                float2 uvSurface : TEXCOORD1;
+                half4 color : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -76,6 +111,8 @@ Shader "zr/BakedGloss"
                 float2 uv : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
                 half3 normalWS : TEXCOORD2;
+                float2 uvSurface : TEXCOORD3;
+                half3 kind : TEXCOORD4;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -88,6 +125,8 @@ Shader "zr/BakedGloss"
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                o.uvSurface = v.uvSurface;
+                o.kind = v.color.rgb;
                 return o;
             }
 
@@ -107,9 +146,75 @@ Shader "zr/BakedGloss"
                 return p + r * t - _ProbeCenter.xyz;
             }
 
+            half3 Reflected(float3 p, half3 view, half3 n, half mip)
+            {
+                float3 r = reflect(-view, n);
+                if (_ProbeRadius > 0)
+                    r = Parallax(p, r);
+                return SAMPLE_TEXTURECUBE_LOD(_Sky, sampler_Sky, r, mip).rgb * _SkyTint.rgb;
+            }
+
+            // n already carries the detail tile's bend; the tile's own bends it further.
+            half4 Tiled(Varyings i, half3 baked, half3 n, half3 view, half wear)
+            {
+                float2 uv = i.uvSurface / dot(i.kind, _SurfaceSize.xyz);
+                float slice = dot(i.kind, _SurfaceSlice.xyz);
+                half4 c = SAMPLE_TEXTURE2D_ARRAY(_SurfaceColor, sampler_SurfaceColor, uv, slice);
+                half4 s = SAMPLE_TEXTURE2D_ARRAY(_SurfaceData, sampler_SurfaceColor, uv, slice);
+                // The tile's tangent frame from how its UVs change across the screen: exact for any face's mapping,
+                // mirrored by the FBX's axis change or not, with no tangents to export.
+                float3 face = normalize(i.normalWS);
+                float3 dp1 = ddx(i.positionWS), dp2 = ddy(i.positionWS);
+                float2 duv1 = ddx(uv), duv2 = ddy(uv);
+                float3 p2 = cross(dp2, face), p1 = cross(face, dp1);
+                float3 st = p2 * duv1.x + p1 * duv2.x;
+                float3 sb = p2 * duv1.y + p1 * duv2.y;
+                float scale = rsqrt(max(max(dot(st, st), dot(sb, sb)), 1e-12));
+                half2 bend = (s.rg * 2 - 1) * dot(i.kind, _SurfaceNormal.xyz);
+                n = normalize(n + (st * bend.x + sb * bend.y) * scale);
+
+                half rough = saturate(c.a * dot(i.kind, _SurfaceRough.xyz));
+                half metal = s.b * dot(i.kind, _SurfaceMetal.xyz);
+                half nv = saturate(dot(n, view));
+                half4 k = rough * half4(-1, -0.0275, -0.572, 0.022) + half4(1, 0.0425, 1.04, -0.04);
+                half2 ab = half2(-1.04, 1.04) * (min(k.x * k.x, exp2(-9.28 * nv)) * k.x + k.y) + k.zw;
+                half3 spec = lerp(half3(0.04, 0.04, 0.04), c.rgb * dot(i.kind, _SurfaceAlbedo.xyz), metal) * ab.x + ab.y;
+                // URP's roughness-to-mip mapping (6 steps), for a cube convolved the way URP's probes are.
+                half mip = rough * (1.7 - 0.7 * rough) * 6;
+                half3 env = Reflected(i.positionWS, view, n, mip);
+            #if _REALTIME
+                // URP's direct BRDF (Lambert and its GGX fit) for the additional lights, over the baked light kept as
+                // fill; the bake under it is the old light-only one (LIGHT_SCALE 0.25), hence the colour here.
+                half3 albedo = c.rgb * dot(i.kind, _SurfaceAlbedo.xyz);
+                half3 f0 = lerp(half3(0.04, 0.04, 0.04), albedo, metal);
+                half r = max(rough * rough, 0.002);
+                half r2 = r * r;
+                half3 direct = 0, glints = 0;
+                // URP's loop, so the editor's Forward+ (clustered lights) works as well as the Quest's Forward.
+                InputData inputData = (InputData)0;
+                inputData.positionWS = i.positionWS;
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                uint count = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(count)
+                    Light l = GetAdditionalLight(lightIndex, i.positionWS);
+                    half3 radiance = l.color * (l.distanceAttenuation * saturate(dot(n, l.direction)));
+                    half3 h = SafeNormalize(l.direction + view);
+                    half nh = saturate(dot(n, h));
+                    half lh = saturate(dot(l.direction, h));
+                    half d = nh * nh * (r2 - 1) + 1.00001;
+                    direct += radiance;
+                    glints += radiance * (r2 / (d * d * max(0.1, lh * lh) * (r * 4 + 2)));
+                LIGHT_LOOP_END
+                half3 diffuse = (baked * _Ambient + direct) * albedo * (1 - metal);
+                return half4(diffuse + f0 * glints + env * spec * _SurfaceSpecular * wear, 1);
+            #else
+                return half4(baked * _BaseColor.rgb + env * spec * _SurfaceSpecular * wear, 1);
+            #endif
+            }
+
             half4 frag(Varyings i) : SV_Target
             {
-                half3 baked = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                half3 baked = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb;
                 half3 n = normalize(i.normalWS);
                 half3 a = abs(n);
                 float2 duv;
@@ -130,12 +235,13 @@ Shader "zr/BakedGloss"
                 half2 bend = (d.xy * 2 - 1) * _DetailNormal;
                 n = normalize(n + t * bend.x + b * bend.y);
                 half3 view = normalize(GetCameraPositionWS() - i.positionWS);
-                half f = lerp(_Facing, _Gloss, pow(1 - saturate(dot(n, view)), _Fresnel)) * lerp(1, d.b * 2, _DetailGloss);
-                float3 r = reflect(-view, n);
-                if (_ProbeRadius > 0)
-                    r = Parallax(i.positionWS, r);
-                half3 sky = SAMPLE_TEXTURECUBE_LOD(_Sky, sampler_Sky, r, _Blur).rgb * _SkyTint.rgb;
-                return half4(baked + sky * f, 1);
+                half wear = lerp(1, d.b * 2, _DetailGloss);
+            #if _SURFACES
+                if (max(i.kind.r, max(i.kind.g, i.kind.b)) > 0.5)
+                    return Tiled(i, baked, n, view, wear);
+            #endif
+                half f = lerp(_Facing, _Gloss, pow(1 - saturate(dot(n, view)), _Fresnel)) * wear;
+                return half4(baked * _BaseColor.rgb + Reflected(i.positionWS, view, n, _Blur) * f, 1);
             }
             ENDHLSL
         }

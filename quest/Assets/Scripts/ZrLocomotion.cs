@@ -130,9 +130,10 @@ public class ZrLocomotion : MonoBehaviour
         Vector3 sideways = Vector3.Cross(Vector3.up, forward);
         Vector3 head = rig.centerEyeAnchor.position;
         Vector3 to = head + (forward * stick.y + sideways * stick.x) * (glideMetersPerSecond * Time.deltaTime);
-        // Gliding stops at the edge, but never pulls back a user who walked past it in the room: that would yank the
+        // Gliding stops at the edges, but never pulls back a user who walked past one in the room: that would yank the
         // world around them.
-        MoveHeadTo(area.Clamp(to, Mathf.Max(area.radius, area.Distance(head))));
+        float d = area.Distance(head);
+        MoveHeadTo(area.Clamp(to, Mathf.Max(area.radius, d), Mathf.Min(area.inner, d)));
     }
 
     void MoveHeadTo(Vector3 p)
