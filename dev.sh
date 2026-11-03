@@ -47,7 +47,8 @@ eval_cs() {
     printf '%s\n' "$out"
 }
 
-apk() {
+# Picks up changed scripts and assets, waits out the recompile and fails if the scripts don't compile.
+refresh() {
     wait_ready
     # The editor only notices changed scripts when focused, so after a `git pull` it may still hold the old
     # ones, and the player build then fails with "script class layout is incompatible".
@@ -62,13 +63,6 @@ return (UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplicati
 EOF
     wait_ready
 
-    # Meta's build hooks read this, and build.target.switch doesn't set it; if it stays Standalone, the
-    # duplicate libopenxr_loader.so isn't removed and Gradle fails.
-    eval_cs >/dev/null <<'EOF'
-UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup = UnityEditor.BuildTargetGroup.Android;
-return UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup.ToString();
-EOF
-
     # The editor's own verdict on its last compile: console.get keeps the whole session's log, so errors already
     # fixed would still match there. It only says which errors they are.
     local failed
@@ -81,6 +75,16 @@ EOF
             "$(unity_cmd command console.get | grep -o -E '[^"]*error CS[0-9]+[^"]*' | sort -u || true)" >&2
         return 1
     fi
+}
+
+apk() {
+    refresh || return 1
+    # Meta's build hooks read this, and build.target.switch doesn't set it; if it stays Standalone, the
+    # duplicate libopenxr_loader.so isn't removed and Gradle fails.
+    eval_cs >/dev/null <<'EOF'
+UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup = UnityEditor.BuildTargetGroup.Android;
+return UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup.ToString();
+EOF
 
     # build.status describes the latest build, which right after build.run can still be the previous one.
     local previous
@@ -387,6 +391,100 @@ budget_summary() {
         }' "$out/logcat.log"
 }
 
+# Look capture: an environment's viewpoints (quest/Assets/Environments/<env>/Look.txt) rendered in the editor at the
+# Quest's quality (and 3x supersampled, for shimmer), on the headset (ZrLook), and path-traced in Blender
+# (art/<env>/look.py), then laid side by side with the reference and measured (art/look_sheet.py). `eye` captures
+# the headset's current view instead of the fixed ones.
+look() {
+    local what="${1:-all}" env="${2:-Hub}" out views lower reference
+    out="$root/logs/look-$(date +%Y%m%d-%H%M%S)"
+    views="$root/quest/Assets/Environments/$env/Look.txt"
+    lower="${env,,}"
+    [[ -f "$views" ]] || { echo "no viewpoints: $views" >&2; return 1; }
+    reference="$(sed -n 's/^# reference: *//p' "$views" | head -1)"
+    mkdir -p "$out"
+    case "$what" in
+        all | editor) look_editor "$env" "$views" "$out/editor" || [[ "$what" == all ]] || return 1 ;;&
+        all | quest) look_quest "$env" "$views" "$out/quest" || [[ "$what" == all ]] || return 1 ;;&
+        all | blender) look_blender "$lower" "$views" "$out/blender" || [[ "$what" == all ]] || return 1 ;;&
+        eye) printf 'eye\n' >"$out/eye.txt" && look_quest "$env" "$out/eye.txt" "$out/quest" || return 1 ;;&
+        all | editor | quest | blender | eye) ;;
+        *) echo "usage: ./dev.sh look [all|editor|quest|blender|eye] [environment]" >&2; return 1 ;;
+    esac
+    python3 -I "$root/art/look_sheet.py" "$out" ${reference:+"$root/$reference"} | tee "$out/stats.txt"
+}
+
+# The Hub's platform rebuilt, baked and exported by Blender (art/hub/platform.py), then imported into the open editor
+# (zr -> Import Hub Platform, which re-bakes the reflection probe). `draft`: quarter-size textures at 64 samples, for
+# tuning; `PlatformDeck=4096` and the like override a texture's size.
+hub_bake() {
+    local log
+    log="$root/logs/hub-bake-$(date +%Y%m%d-%H%M%S).log"
+    mkdir -p "$root/logs"
+    echo "blender: baking the Hub platform ($*), log in $log..."
+    blender -b "$root/art/hub/hub.blend" --python "$root/art/hub/platform.py" -- "$@" >"$log" 2>&1 || true
+    grep -E "^zr:|Error" "$log" || true
+    grep -q "^zr: baked" "$log" || return 1
+    refresh || return 1
+    local file
+    file="$(mktemp --suffix=.cs)"
+    echo 'ZrHubPlatformImport.Import(); return "imported";' >"$file"
+    (cd "$root/quest" && unity command --timeout 600 eval_file "$file") | grep -o '"result":"[^"]*"'
+    rm -f "$file"
+}
+
+look_editor() {
+    local env="$1" views="$2" out="$3"
+    refresh || return 1
+    echo "editor: rendering $env's views..."
+    local file
+    file="$(mktemp --suffix=.cs)"
+    cat >"$file" <<EOF
+return ZrLookCapture.Capture("Assets/Environments/$env/$env.unity", "$views", "$out");
+EOF
+    (cd "$root/quest" && unity command --timeout 300 eval_file "$file") | grep -o '"result":"[^"]*"' || {
+        rm -f "$file"
+        echo "editor capture failed; editor console:" >&2
+        unity_cmd command console.get | grep -o -E '[^"]*(Exception|error)[^"]*' | tail -5 >&2
+        return 1
+    }
+    rm -f "$file"
+}
+
+# The app checks for the request once a second; a headset off the head may not run frames, so it waits a minute.
+look_quest() {
+    local env="$1" views="$2" out="$3"
+    adb get-state >/dev/null 2>&1 || { echo "quest: no headset over adb" >&2; return 1; }
+    adb shell pidof "$package" >/dev/null || { launch && sleep 12; }
+    adb shell rm -rf "$files/looks"
+    { echo "environment $env"; cat "$views"; } | adb shell "cat > $files/look"
+    echo "quest: capturing (the headset must be awake: on the head, or its sensor covered)..."
+    local i
+    for i in $(seq 1 60); do
+        adb shell test -f "$files/looks/done" && break
+        sleep 1
+    done
+    adb shell test -f "$files/looks/done" || {
+        adb shell rm -f "$files/look"
+        echo "quest: no capture after 60 s (app running and in front? headset awake?)" >&2
+        return 1
+    }
+    mkdir -p "$out"
+    adb pull "$files/looks/." "$out" >/dev/null
+    rm -f "$out/done"
+    echo "quest: $(ls "$out" | wc -l) views"
+}
+
+look_blender() {
+    local env="$1" views="$2" out="$3"
+    [[ -f "$root/art/$env/look.py" ]] || { echo "blender: no art/$env/look.py" >&2; return 1; }
+    mkdir -p "$out"
+    echo "blender: path-tracing $env's views (minutes)..."
+    blender -b "$root/art/$env/$env.blend" --python "$root/art/$env/look.py" -- "$views" "$out" "${LOOK_SAMPLES:-128}" \
+        >"$out/blender.log" 2>&1 || { tail -20 "$out/blender.log" >&2; return 1; }
+    grep "zr look:" "$out/blender.log"
+}
+
 # Cloudflare WARP (the user's own) routes and firewalls the home network into its tunnel, so the laptop can't reach
 # the Quest over Wi-Fi while it's connected. Off for Wi-Fi sessions, on again after.
 warp() {
@@ -416,6 +514,8 @@ case "${1:-help}" in
     multi-report) multi_summary "${2:?usage: ./dev.sh multi-report logs/multi-<time>}" ;;
     budget) budget "${2:-15}" ;;
     budget-report) budget_summary "${2:?usage: ./dev.sh budget-report logs/budget-<time>}" ;;
+    look) shift && look "$@" ;;
+    hub-bake) shift && hub_bake "$@" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
     logs) adb logcat -s zr Unity ;;
     warp) warp "${2:-status}" ;;
@@ -445,6 +545,13 @@ usage: ./dev.sh <command>
                   (secs per step, default 15); per-step headset fps, GPU and CPU times (logs/). Run multi 6 alongside
   budget-report <dir>
                   the summary again, from a budget run's logs
+  hub-bake [draft] [Object=size]...
+                  rebuild, bake and export the Hub platform in Blender, then import it into the editor (draft:
+                  quarter-size textures at 64 samples, a minute or two, for tuning; never commit one)
+  look [all|editor|quest|blender|eye] [env]
+                  render the environment's viewpoints (Assets/Environments/<env>/Look.txt, default Hub) in the
+                  editor at Quest quality, on the headset and path-traced in Blender; side by side with the
+                  reference and measured, in logs/look-<time>/ (eye: the headset's current view)
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)
