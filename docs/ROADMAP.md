@@ -482,7 +482,12 @@ desktop shell. Denied windows never leave the host (verified).
       the headset into a key-logging kitty the user made visible: "Hej från Claude! Smörgåsbord på Åland, 5€.",
       Return, ctrl+a, shift+Tab, Up and F5 arrived byte for byte with the user's focus and cursor unmoved; clicks at
       the centre and near the top left landed in cells 50,25 and 8,4 of its ~100x50; the same calls on the other,
-      not visible, window and super+q were refused. Not yet: pixels)
+      not visible, window and super+q were refused. Not yet: pixels.
+      Seen once that afternoon: after the app had slept for over an hour while zr-host restarted, the user's first
+      AI toggle never reached the host; restarting the app fixed it. Not reproduced over a plain restart (the app
+      reset its list and the toggle got through). The app's sends to the host now say whether they went out, and an
+      action that couldn't be sent shows on the VR console ("... not sent: no connection to the host"), checked
+      with zr-host stopped)
 - [x] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
       (2026-11-04, wire v10: WINDOW carries `ai`, the headset's AI message is the only way to change it. Each window
       has its own hand-menu page (On a panel, Visible to AI); a visible window's panel shows a breathing gold

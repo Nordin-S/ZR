@@ -517,37 +517,46 @@ class Windows(private val host: String, private val port: Int, private val key: 
     @Volatile private var socket: Socket? = null
     @Volatile private var out: OutputStream? = null
 
+    // Each send says whether it went out: false while there's no connection (the host is down or restarting) or
+    // when the write failed, so Unity can tell the user an action was lost instead of dropping it silently.
+
     /** The user finished moving or resizing a panel: its pose in tracking space, for the host to keep. */
-    fun placed(window: Int, px: Float, py: Float, pz: Float, qx: Float, qy: Float, qz: Float, qw: Float) {
-        val o = out ?: return
+    fun placed(window: Int, px: Float, py: Float, pz: Float, qx: Float, qy: Float, qz: Float, qw: Float): Boolean {
+        val o = out ?: return false
         val b = ByteBuffer.allocate(5 + 32).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 32).put(PLACED.toByte()).putInt(window)
         for (v in floatArrayOf(px, py, pz, qx, qy, qz, qw)) b.putFloat(v)
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
     /** The user picked a window in the switcher: show it on a panel, or take it off its panel. */
-    fun show(window: Int, shown: Boolean) {
-        val o = out ?: return
+    fun show(window: Int, shown: Boolean): Boolean {
+        val o = out ?: return false
         val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 5).put(SHOW.toByte()).putInt(window).put((if (shown) 1 else 0).toByte())
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
     /** The user let AI see a window, or stopped it; the host confirms with the window's WINDOW. */
-    fun ai(window: Int, visible: Boolean) {
-        val o = out ?: return
+    fun ai(window: Int, visible: Boolean): Boolean {
+        val o = out ?: return false
         val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 5).put(AI.toByte()).putInt(window).put((if (visible) 1 else 0).toByte())
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
@@ -555,8 +564,8 @@ class Windows(private val host: String, private val port: Int, private val key: 
      * Where the user's head and the panels are now, in tracking space (proto/wire.md, VIEW): `head` is position then
      * rotation (7 floats); per panel, `ids[i]` and 9 floats in `panels` (position, rotation, width and height in m).
      */
-    fun view(head: FloatArray, ids: IntArray, panels: FloatArray) {
-        val o = out ?: return
+    fun view(head: FloatArray, ids: IntArray, panels: FloatArray): Boolean {
+        val o = out ?: return false
         val len = 1 + 28 + 2 + ids.size * 40
         val b = ByteBuffer.allocate(4 + len).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(len).put(VIEW.toByte())
@@ -566,35 +575,41 @@ class Windows(private val host: String, private val port: Int, private val key: 
             b.putInt(ids[i])
             for (k in 0 until 9) b.putFloat(panels[i * 9 + k])
         }
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
     /** The user picked an app in the launcher: the host starts it, and its window opens on a panel. */
-    fun launch(app: String) {
-        val o = out ?: return
+    fun launch(app: String): Boolean {
+        val o = out ?: return false
         val id = app.toByteArray(Charsets.UTF_8)
         val b = ByteBuffer.allocate(5 + 2 + id.size).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 2 + id.size).put(LAUNCH.toByte()).putShort(id.size.toShort()).put(id)
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
     /** The user acted on a status module: a toggle, the volume, a media key (proto/wire.md, ACTION). */
-    fun action(module: String, action: String, arg: String) {
-        val o = out ?: return
+    fun action(module: String, action: String, arg: String): Boolean {
+        val o = out ?: return false
         val fields = listOf(module, action, arg).map { it.toByteArray(Charsets.UTF_8) }
         val len = 1 + fields.sumOf { 2 + it.size }
         val b = ByteBuffer.allocate(4 + len).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(len).put(ACTION.toByte())
         for (f in fields) b.putShort(f.size.toShort()).put(f)
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 

@@ -54,29 +54,35 @@ public class ZrDesktop : MonoBehaviour
     /// Act on a status module (proto/wire.md, ACTION); the new state follows from the host.
     public void Act(string module, string action, string arg = "")
     {
-        windows?.Call("action", module, action, arg);
-        Debug.Log($"zr: {module} {action} {arg}");
+        Sent(windows?.Call<bool>("action", module, action, arg), $"{module} {action} {arg}");
     }
 
     /// Ask the host to start an app; its window opens on a panel.
     public void Launch(string id)
     {
-        windows?.Call("launch", id);
-        Debug.Log($"zr: launch {id} asked");
+        Sent(windows?.Call<bool>("launch", id), $"launch {id}");
     }
 
     /// Ask the host to show a window on a panel, or take it off; the panel follows the host's answer.
     public void Show(int id, bool shown)
     {
-        windows?.Call("show", id, shown);
-        Debug.Log($"zr: window {id}: {(shown ? "show" : "hide")} asked");
+        Sent(windows?.Call<bool>("show", id, shown), $"window {id}: {(shown ? "show" : "hide")}");
     }
 
     /// Let AI see a window, or stop it; the window's marker follows the host's answer.
     public void SetAi(int id, bool visible)
     {
-        windows?.Call("ai", id, visible);
-        Debug.Log($"zr: window {id}: {(visible ? "visible to AI" : "hidden from AI")} asked");
+        Sent(windows?.Call<bool>("ai", id, visible), $"window {id}: {(visible ? "visible to AI" : "hidden from AI")}");
+    }
+
+    /// The user's actions answer only when the host does, so one that couldn't be sent is said so, in yellow on the
+    /// console, instead of seeming to be ignored.
+    static void Sent(bool? sent, string what)
+    {
+        if (sent == true)
+            Debug.Log($"zr: {what} asked");
+        else
+            Debug.LogWarning($"zr: {what} not sent: no connection to the host");
     }
 
     // How often the host hears where the head and the panels are (proto/wire.md, VIEW), for AI's questions about them.
@@ -160,7 +166,7 @@ public class ZrDesktop : MonoBehaviour
             new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, size.x, size.y }.CopyTo(poses, i * 9);
             i++;
         }
-        windows.Call("view", head, ids, poses);
+        windows.Call<bool>("view", head, ids, poses);
     }
 
     void Apply(string e)
@@ -260,7 +266,7 @@ public class ZrDesktop : MonoBehaviour
         Transform space = rig != null ? rig.trackingSpace : null;
         Vector3 p = space != null ? space.InverseTransformPoint(panel.transform.position) : panel.transform.position;
         Quaternion q = space != null ? Quaternion.Inverse(space.rotation) * panel.transform.rotation : panel.transform.rotation;
-        windows?.Call("placed", panel.windowId, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
+        windows?.Call<bool>("placed", panel.windowId, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
     }
 
     void Close(int id)
