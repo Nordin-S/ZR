@@ -407,9 +407,12 @@ desktop shell. Denied windows never leave the host (verified).
       a whole with three waves running in toward the orb (per vertex, with small waves round the rings, it read as
       a fluid: the user had it taken out). The orb with a thin gold fresnel, a cool highlight on top, the room
       reflected, its underside lit by the glowing plate, and a flare where it meets the plate (`zr/Halo`).
-      Core triangles: rings 39k, lights 12k.
-      Still to do: the orb's inside (busier than the reference's clear glass), the GPU check at 0.8, the 8K sky, the
-      6-panel measurement.
+      Core triangles: rings 39k, lights 12k. The orb's inside the same day: the shells and wire cubes replaced by one
+      circuit board on the glass (`art/hub/orb.py`, `zr/Orb`) that faces the viewer and curves round the sphere, its
+      far side showing through, pulses running out along it, a glare across the chip; the glass darker inside, its
+      gold rim thinner. The bake left as committed (the user: the 8K bake only once the scene is done; the orb is
+      unbaked and the baked meshes' UVs are unchanged).
+      Still to do: the final full bake, the GPU check at 0.8, the 8K sky, the 6-panel measurement.
 - [x] Look capture, 2026-11-03 (`./dev.sh look`): fixed viewpoints per environment (`Look.txt`) rendered in the editor
       at the Quest's quality level and 3x supersampled (the difference is a shimmer map), on the headset by `ZrLook`
       (the OS screenshot is black for the app; Vulkan needs the MSAA target resolved before readback), and

@@ -57,7 +57,6 @@ public static class ZrHubPlatformImport
         model.animationType = ModelImporterAnimationType.None;
         model.SaveAndReimport();
 
-        CoreRadii();
         PlaceInHub();
         BakeReflections(deck, canopy, ceiling, underside, rings);
     }
@@ -69,36 +68,41 @@ public static class ZrHubPlatformImport
     static readonly Color RingDim = new Color(0.62f, 0.36f, 0.13f), RingAmber = new Color(1f, 0.62f, 0.25f),
         Hot = new Color(1f, 0.88f, 0.65f);
 
-    /// The core's materials, by the names art/hub/platform.py gives them: its lines of light unlit like the deck's,
-    /// the orb's layers on zr/Core, drawn inner first.
+    /// The core's materials, by the names art/hub/platform.py gives them: its lights unlit like the deck's, its soft
+    /// lights on zr/Core, the orb's glass on zr/Orb.
     static IEnumerable<(string, Material)> CoreMaterials()
     {
         foreach (var (name, colour) in new[] { ("RingDim", RingDim), ("RingAmber", RingAmber), ("RingHot", Hot),
-                     ("CoreChip", Hot), ("CoreFrame", RingAmber), ("CoreSpark", new Color(1f, 0.8f, 0.5f)) })
+                     ("CoreChip", Hot), ("CoreSpark", new Color(1f, 0.8f, 0.5f)) })
             yield return (name, Inlay(name, colour));
-        var a = CircuitTexture("CoreCircuitA");
-        var b = CircuitTexture("CoreCircuitB");
-        // Gold circuitry, fading where a shell turns away (there the box projection smears it into streaks); the outer
-        // glass carries the crispest of it, the shells inside fainter, for depth.
-        var gold = new Color(1f, 0.6f, 0.22f);
         // The pool a hot spot under the orb rather than a disc: the reference's gold spreads along the rings' lines.
-        yield return ("RingPool", Core("RingPool", 3000, null, new Color(1f, 0.65f, 0.3f), 1.6f, radial: 3f));
-        // The shells faint and only where they face the eye, so the glass's circuitry reads in front of them.
-        yield return ("CoreShell2", Core("CoreShell2", 3001, b, gold, 0.2f, facing: 3f));
-        yield return ("CoreShell1", Core("CoreShell1", 3002, a, gold, 0.25f, facing: 3f));
+        // Seen through the orb from standing height, wider it filled the glass's lower half.
+        yield return ("RingPool", Core("RingPool", 3000, new Color(1f, 0.65f, 0.3f), 1.6f, radial: 4.5f));
+        var glass = Shaded("CoreGlass", "zr/Orb");
+        glass.renderQueue = 3003;
+        glass.SetTexture("_Circuit", CircuitTexture("OrbCircuit"));
+        glass.SetTexture("_Env", AssetDatabase.LoadAssetAtPath<Cubemap>(Dir + "HubReflection.exr"));
+        // Set here rather than left to the shader's defaults, which a material made before keeps its own values over.
+        glass.SetColor("_Line", new Color(1f, 0.6f, 0.25f));
+        glass.SetFloat("_LineStrength", 1f);
+        glass.SetColor("_Via", new Color(1f, 0.85f, 0.6f));
+        glass.SetFloat("_ViaStrength", 1.5f);
+        glass.SetFloat("_Back", 0.35f);
+        glass.SetFloat("_Pulse", 0.25f);
+        // Dark inside, as the reference's: what is behind is dimmed at each side of the glass.
+        glass.SetFloat("_Smoke", 0.3f);
         // A thin gold fresnel round it, as the reference's has (2026-11-04, the user).
-        var glass = Core("CoreGlass", 3003, b, new Color(1f, 0.78f, 0.5f), 1f, facing: 0.7f, rim: 1.2f, smoke: 0.08f);
-        glass.SetFloat("_RimPower", 7);
+        glass.SetFloat("_Rim", 1.6f);
+        glass.SetFloat("_RimPower", 12);
+        glass.SetColor("_RimColor", new Color(1f, 0.62f, 0.28f));
+        glass.SetFloat("_EnvStrength", 2f);
+        // The glowing plate under it lights its underside.
+        glass.SetColor("_Warm", new Color(1f, 0.6f, 0.25f));
+        glass.SetFloat("_WarmStrength", 1f);
         glass.SetColor("_Key", new Color(0.75f, 0.9f, 1f));
         glass.SetFloat("_KeyStrength", 1.2f);
-        glass.SetColor("_RimColor", new Color(1f, 0.62f, 0.28f));
-        glass.SetTexture("_Env", AssetDatabase.LoadAssetAtPath<Cubemap>(Dir + "HubReflection.exr"));
-        glass.SetFloat("_EnvStrength", 2f);
-        glass.SetColor("_Warm", new Color(1f, 0.6f, 0.25f));
-        // The glowing plate under it lights its underside.
-        glass.SetFloat("_WarmStrength", 1f);
         yield return ("CoreGlass", glass);
-        yield return ("ChipBloom", Core("ChipBloom", 3004, null, new Color(1f, 0.6f, 0.25f), 1.8f, facing: 2));
+        yield return ("ChipBloom", Core("ChipBloom", 3004, new Color(1f, 0.6f, 0.25f), 1.8f, facing: 2));
     }
 
     static Material Inlay(string name, Color colour)
@@ -109,23 +113,20 @@ public static class ZrHubPlatformImport
         return m;
     }
 
-    static Material Core(string name, int queue, Texture2D circuit, Color colour, float strength, float facing = 0,
-        float radial = 0, float rim = 0, float smoke = 0)
+    static Material Core(string name, int queue, Color colour, float strength, float facing = 0, float radial = 0)
     {
         var m = Shaded(name, "zr/Core");
         m.renderQueue = queue;
-        m.SetTexture("_Circuit", circuit != null ? circuit : Texture2D.whiteTexture);
         m.SetColor("_Color", colour);
         m.SetFloat("_Strength", strength);
         m.SetFloat("_Facing", facing);
         m.SetFloat("_Radial", radial);
-        m.SetFloat("_Rim", rim);
-        m.SetFloat("_Smoke", smoke);
         m.SetFloat("_Cull", (float)CullMode.Off);
         return m;
     }
 
-    /// A circuit mask: data, not colour; its lines one or two texels wide, so ASTC 4x4, which keeps them.
+    /// The orb's circuit (art/hub/orb.py): masks, not colour; its lines a few texels wide at 2048, so ASTC 4x4, which
+    /// keeps them, and mipmapped, since toward the orb's edge the board is squeezed.
     static Texture2D CircuitTexture(string name)
     {
         var path = Dir + name + ".png";
@@ -133,32 +134,15 @@ public static class ZrHubPlatformImport
         var importer = (TextureImporter)AssetImporter.GetAtPath(path);
         importer.sRGBTexture = false;
         importer.wrapMode = TextureWrapMode.Clamp;
-        importer.anisoLevel = 2;
-        importer.maxTextureSize = 1024;
+        importer.anisoLevel = 4;
+        importer.maxTextureSize = 2048;
         var android = importer.GetPlatformTextureSettings("Android");
         android.overridden = true;
-        android.maxTextureSize = 1024;
+        android.maxTextureSize = 2048;
         android.format = TextureImporterFormat.ASTC_4x4;
         importer.SetPlatformTextureSettings(android);
         importer.SaveAndReimport();
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-    }
-
-    /// zr/Core projects the circuitry by the shell's radius, which is the mesh's own (in its units, whatever the FBX
-    /// scale).
-    static void CoreRadii()
-    {
-        var model = AssetDatabase.LoadAssetAtPath<GameObject>(Dir + "Platform.fbx");
-        foreach (var f in model.GetComponentsInChildren<MeshFilter>())
-        {
-            var m = AssetDatabase.LoadAssetAtPath<Material>(Dir + f.name + ".mat");
-            if (m != null && m.shader.name == "zr/Core")
-            {
-                m.SetFloat("_Radius", f.sharedMesh.bounds.extents.x);
-                EditorUtility.SetDirty(m);
-            }
-        }
-        AssetDatabase.SaveAssets();
     }
 
     static void TextureSize(string texture, int size)
@@ -372,7 +356,7 @@ public static class ZrHubPlatformImport
         // The core's rings, holograms and orb in motion.
         if (platform.GetComponent<ZrCoreMotion>() == null)
             platform.AddComponent<ZrCoreMotion>();
-        Flare(platform.transform);
+        Flares(platform.transform);
         foreach (var r in platform.GetComponentsInChildren<MeshRenderer>())
         {
             r.shadowCastingMode = ShadowCastingMode.Off;
@@ -386,28 +370,37 @@ public static class ZrHubPlatformImport
         Debug.Log("zr: Hub platform imported");
     }
 
-    /// The flare where the orb meets the plate under it, as the reference has it: bloom the Quest can't draw, as a
-    /// glow of its own (zr/Halo), wide and low, just above the pool.
-    static void Flare(Transform platform)
+    /// Glows the Quest can't draw as bloom, as geometry of their own (zr/Halo): wide and low where the orb meets the
+    /// plate under it, and a thin streak across the chip, as the reference has both.
+    static void Flares(Transform platform)
     {
         var pool = platform.Find("RingPool");
-        if (pool == null)
-            return;
-        var old = platform.Find("CoreFlare");
+        if (pool != null)
+            Halo(platform, "CoreFlare", pool.GetComponent<Renderer>().bounds.center + Vector3.up * 0.03f,
+                new Color(1f, 0.62f, 0.3f), 1f, new Vector2(1.3f, 0.22f), 0.12f, 0.8f);
+        var glass = platform.Find("CoreGlass");
+        if (glass != null)
+            Halo(glass, "ChipFlare", glass.position, new Color(1f, 0.75f, 0.45f), 0.9f, new Vector2(0.9f, 0.05f), 0.1f, 0);
+    }
+
+    static void Halo(Transform parent, string name, Vector3 at, Color colour, float strength, Vector2 size, float core, float pull)
+    {
+        var old = parent.Find(name);
         if (old != null)
             Object.DestroyImmediate(old.gameObject);
-        var m = Shaded("CoreFlare", "zr/Halo");
+        var m = Shaded(name, "zr/Halo");
         m.renderQueue = 3010;
-        m.SetColor("_Color", new Color(1f, 0.62f, 0.3f));
-        m.SetFloat("_Strength", 1f);
-        m.SetVector("_Size", new Vector4(1.3f, 0.22f, 0, 0));
-        m.SetFloat("_Core", 0.12f);
-        m.SetFloat("_Pull", 0.8f);
-        var go = new GameObject("CoreFlare");
-        go.transform.SetParent(platform, false);
-        go.transform.position = pool.GetComponent<Renderer>().bounds.center + Vector3.up * 0.03f;
-        // Big enough a quad that its bounds hold the glow the shader lays out round its centre.
-        go.transform.localScale = Vector3.one * 2;
+        m.SetColor("_Color", colour);
+        m.SetFloat("_Strength", strength);
+        m.SetVector("_Size", new Vector4(size.x, size.y, 0, 0));
+        m.SetFloat("_Core", core);
+        m.SetFloat("_Pull", pull);
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.position = at;
+        // Big enough a quad that its bounds hold the glow the shader lays out round its centre, whatever the parent's
+        // scale (the FBX's parts are scaled by 100).
+        go.transform.localScale = Vector3.one * 2 / parent.lossyScale.x;
         go.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
         var r = go.AddComponent<MeshRenderer>();
         r.sharedMaterial = m;

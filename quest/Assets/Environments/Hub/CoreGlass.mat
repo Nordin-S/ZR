@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: CoreGlass
-  m_Shader: {fileID: 4800000, guid: 7168022d44ec91e089081d1188be549e, type: 3}
+  m_Shader: {fileID: 4800000, guid: 9be891c979566a38ea138b54930bf6c4, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -24,7 +24,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _Circuit:
-        m_Texture: {fileID: 2800000, guid: 29d9edd566666d3eca041313c3e2670e, type: 3}
+        m_Texture: {fileID: 2800000, guid: 9db8c7e75f0f72021941a7617ffe1a60, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Env:
@@ -33,21 +33,27 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _Back: 0.35
     - _Cull: 0
     - _EnvStrength: 2
     - _Facing: 0.7
     - _KeyStrength: 1.2
+    - _LineStrength: 1
+    - _Pulse: 0.25
     - _Radial: 0
     - _Radius: 0.006
-    - _Rim: 1.2
-    - _RimPower: 7
-    - _Smoke: 0.08
+    - _Rim: 1.6
+    - _RimPower: 12
+    - _Smoke: 0.3
     - _Strength: 1
+    - _ViaStrength: 1.5
     - _WarmStrength: 1
     m_Colors:
     - _Color: {r: 1, g: 0.78, b: 0.5, a: 1}
     - _Key: {r: 0.75, g: 0.9, b: 1, a: 1}
+    - _Line: {r: 1, g: 0.6, b: 0.25, a: 1}
     - _RimColor: {r: 1, g: 0.62, b: 0.28, a: 1}
+    - _Via: {r: 1, g: 0.85, b: 0.6, a: 1}
     - _Warm: {r: 1, g: 0.6, b: 0.25, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

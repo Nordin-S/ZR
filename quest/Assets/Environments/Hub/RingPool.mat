@@ -37,7 +37,7 @@ Material:
     - _EnvStrength: 0
     - _Facing: 0
     - _KeyStrength: 0
-    - _Radial: 3
+    - _Radial: 4.5
     - _Radius: 0.005
     - _Rim: 0
     - _RimPower: 6

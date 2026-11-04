@@ -17,23 +17,8 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: CoreFrame
-    second: {fileID: 2100000, guid: 309ba0068f09bf57981379c4a6098ce8, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
       name: CoreGlass
     second: {fileID: 2100000, guid: 3a12e06987f17d46f8a03781aced4345, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: CoreShell1
-    second: {fileID: 2100000, guid: 5d74c153088e6fd5fbefff1493060fae, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: CoreShell2
-    second: {fileID: 2100000, guid: 32a3658344301417ab48152936cc746b, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule

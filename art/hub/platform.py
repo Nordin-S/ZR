@@ -259,24 +259,6 @@ class Builder:
         return obj
 
 
-# --- textures ---------------------------------------------------------------------------------------------------
-
-
-def save_image(name, rgb, alpha=None):
-    import numpy as np
-
-    h, w, _ = rgb.shape
-    img = bpy.data.images.get(name) or bpy.data.images.new(name, w, h, alpha=False)
-    if tuple(img.size) != (w, h):
-        img.scale(w, h)
-    a = np.ones((h, w, 1), np.float32) if alpha is None else alpha[..., None]
-    img.pixels.foreach_set(np.concatenate([rgb, a], axis=2).astype(np.float32).ravel())
-    img.filepath_raw = f"{TEXTURES}/{name}.png"
-    img.file_format = "PNG"
-    img.save()
-    return img
-
-
 # --- materials ----------------------------------------------------------------------------------------------------
 
 
@@ -1022,119 +1004,16 @@ def sphere(r, nu=64, nv=32):
     return verts, faces
 
 
-def circuit_texture(name, n=1024, seed=1):
-    """Circuit-board traces for a box projection round the orb: nested squares round the centre (the chip, whichever
-    side it is seen from), traces running out of them square and diagonal with pads at their ends, scattered vias;
-    brighter toward the centre. A mask: the shaders colour it."""
-    import numpy as np
-
-    rng = np.random.default_rng(seed)
-    m = np.zeros((n, n), np.float32)
-
-    def dot(x, y, rad):
-        x0, x1 = int(max(0, x - rad)), int(min(n, x + rad + 1))
-        y0, y1 = int(max(0, y - rad)), int(min(n, y + rad + 1))
-        if x0 >= x1 or y0 >= y1:
-            return
-        yy, xx = np.mgrid[y0:y1, x0:x1]
-        m[y0:y1, x0:x1] = np.maximum(m[y0:y1, x0:x1], np.clip(rad + 0.5 - np.hypot(xx - x, yy - y), 0, 1))
-
-    def line(x0, y0, x1, y1, t=1.2):
-        for f in np.linspace(0, 1, int(max(abs(x1 - x0), abs(y1 - y0)) * 2) + 1):
-            dot(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, t)
-
-    c = n / 2
-    squares = [0.06, 0.09, 0.13, 0.17, 0.22, 0.28, 0.35, 0.43]
-    for i, sq in enumerate(squares):
-        h = sq * n
-        pts = [(c - h, c - h), (c + h, c - h), (c + h, c + h), (c - h, c + h)]
-        for k in range(4):
-            (xa, ya), (xb, yb) = pts[k], pts[(k + 1) % 4]
-            if i % 3 == 2:  # dashed
-                for f in np.arange(0, 1, 0.08):
-                    line(xa + (xb - xa) * f, ya + (yb - ya) * f, xa + (xb - xa) * (f + 0.05), ya + (yb - ya) * (f + 0.05))
-            else:
-                line(xa, ya, xb, yb, 1.6 if i < 3 else 1.1)
-    for _ in range(260):
-        sq = squares[rng.integers(0, len(squares) - 1)] * n
-        side = rng.integers(0, 4)
-        u = rng.uniform(-sq, sq)
-        x, y = [(c + u, c - sq), (c + sq, c + u), (c + u, c + sq), (c - sq, c + u)][side]
-        dx, dy = [(0, -1), (1, 0), (0, 1), (-1, 0)][side]
-        for _seg in range(rng.integers(1, 4)):
-            length = rng.uniform(15, 90)
-            nx, ny = x + dx * length, y + dy * length
-            if not (8 < nx < n - 8 and 8 < ny < n - 8):
-                break
-            line(x, y, nx, ny)
-            x, y = nx, ny
-            if rng.random() < 0.5:  # a 45 degree jog
-                jx, jy = (dx - dy, dy + dx) if rng.random() < 0.5 else (dx + dy, dy - dx)
-                jl = rng.uniform(8, 30)
-                nx, ny = x + jx * jl / 1.41, y + jy * jl / 1.41
-                line(x, y, nx, ny)
-                x, y = nx, ny
-        dot(x, y, 3.5)
-        dot(x, y, 1.5)
-    for _ in range(700):
-        dot(rng.uniform(0, n), rng.uniform(0, n), rng.choice([1.0, 1.6, 2.4]))
-    yy, xx = np.mgrid[0:n, 0:n]
-    r = np.maximum(abs(xx - c), abs(yy - c)) / c
-    v = m * (0.25 + 0.75 * (1 - r) ** 1.5)
-    img = save_image(name, np.stack([v] * 3, axis=2).astype(np.float32))
-    img.colorspace_settings.name = "Non-Color"
-    return img
-
-
-def circuit_shader(img, radius, color, strength, glass):
-    """A shell: clear (or, `glass`, smoked glass with a cool rim) carrying the circuit texture, box-projected and
-    glowing. zr/Core draws the same on the Quest."""
-    def build(nt):
-        coord = nt.nodes.new("ShaderNodeTexCoord")
-        mapping = nt.nodes.new("ShaderNodeMapping")
-        mapping.inputs["Location"].default_value = (0.5, 0.5, 0.5)
-        mapping.inputs["Scale"].default_value = (1 / (2 * radius),) * 3
-        nt.links.new(coord.outputs["Object"], mapping.inputs["Vector"])
-        tex = nt.nodes.new("ShaderNodeTexImage")
-        tex.image = img
-        tex.projection, tex.projection_blend = "BOX", 0.25
-        tex.interpolation = "Cubic"
-        nt.links.new(mapping.outputs["Vector"], tex.inputs["Vector"])
-        e = emission(nt, color, 1.0)
-        gain = nt.nodes.new("ShaderNodeMath")
-        gain.operation = "MULTIPLY"
-        gain.inputs[1].default_value = strength
-        nt.links.new(tex.outputs["Color"], gain.inputs[0])
-        nt.links.new(gain.outputs["Value"], e.inputs["Strength"])
-        if glass:
-            # Smoked: the sky behind crosses it twice and the orb's own light once, so the inside reads dark and the
-            # circuitry bright.
-            under = nt.nodes.new("ShaderNodeBsdfGlass")
-            under.inputs["Color"].default_value = (0.3, 0.32, 0.36, 1)
-            under.inputs["Roughness"].default_value = 0.02
-        else:
-            under = nt.nodes.new("ShaderNodeBsdfTransparent")
-        add = nt.nodes.new("ShaderNodeAddShader")
-        nt.links.new(under.outputs[0], add.inputs[0])
-        nt.links.new(e.outputs["Emission"], add.inputs[1])
-        if not glass:
-            return add.outputs["Shader"]
-        # The rim's cool light, front faces only: the back of the shell, seen through it, would haze the whole orb.
-        weight = nt.nodes.new("ShaderNodeLayerWeight")
-        weight.inputs["Blend"].default_value = 0.5
-        rim = math_chain(nt, weight.outputs["Facing"], [("POWER", 6.0), ("MULTIPLY", 3.0)])
-        front = math_chain(nt, nt.nodes.new("ShaderNodeNewGeometry").outputs["Backfacing"], [("SUBTRACT_FROM", 1.0)])
-        both = nt.nodes.new("ShaderNodeMath")
-        both.operation = "MULTIPLY"
-        nt.links.new(rim, both.inputs[0])
-        nt.links.new(front, both.inputs[1])
-        light = emission(nt, (0.55, 0.85, 1.0), 1.0)
-        nt.links.new(both.outputs["Value"], light.inputs["Strength"])
-        out = nt.nodes.new("ShaderNodeAddShader")
-        nt.links.new(add.outputs["Shader"], out.inputs[0])
-        nt.links.new(light.outputs["Emission"], out.inputs[1])
-        return out.outputs["Shader"]
-    return build
+def glass_shader(nt):
+    """The orb's smoked glass, glowing faintly gold: the sky behind crosses it twice and the orb's own light once, so
+    it reads dark inside."""
+    under = nt.nodes.new("ShaderNodeBsdfGlass")
+    under.inputs["Color"].default_value = (0.3, 0.32, 0.36, 1)
+    under.inputs["Roughness"].default_value = 0.02
+    add = nt.nodes.new("ShaderNodeAddShader")
+    nt.links.new(under.outputs[0], add.inputs[0])
+    nt.links.new(emission(nt, (1.0, 0.55, 0.25), 0.1).outputs["Emission"], add.inputs[1])
+    return add.outputs["Shader"]
 
 
 def math_chain(nt, socket, ops):
@@ -1223,30 +1102,16 @@ def core(collection):
         v = pool.data.vertices[loop.vertex_index].co
         uv.data[loop.index].uv = (math.hypot(v.x, v.y) / pool_r, 0.5)
 
-    # The orb: smoked glass with faint circuitry, two clear shells of it inside, nested frames round a hot chip,
-    # sparks between the layers, a glow round the chip; its light on the rings below.
-    a, b = circuit_texture("CoreCircuitA", seed=1), circuit_texture("CoreCircuitB", seed=7)
+    # The orb: smoked glass round a hot chip, sparks inside, a glow round the chip; its light on the rings below. Its
+    # circuitry is zr/Orb's in Unity, wrapped round the glass from the side it is seen from (art/hub/orb.py), which a
+    # bake can't hold: here the glass only glows faintly gold, for its light on the deck.
     m = Mesh()
     m.add(*sphere(CORE_R))
-    glass = m.make("CoreGlass", [material("CoreGlass", circuit_shader(b, CORE_R, (1.0, 0.55, 0.25), 0.35, True))],
-                   collection, location=(0, 0, CORE_Z))
-    # Shell 1 turned 45 degrees so its squares don't line up with the others' (the turn on the object, not in the
-    # projection, so that zr/Core's projection matches).
-    for name, r, img, strength, turn in (("CoreShell1", CORE_R * 0.8, a, 2.6, 45), ("CoreShell2", CORE_R * 0.55, b, 2.2, 0)):
-        m = Mesh()
-        m.add(*sphere(r))
-        m.make(name, [material(name, circuit_shader(img, r, GOLD, strength, False))], collection,
-               parent=glass).rotation_euler = (0, 0, math.radians(turn))
+    glass = m.make("CoreGlass", [material("CoreGlass", glass_shader)], collection, location=(0, 0, CORE_Z))
     m = Mesh()
     m.add(*cube(0.035))
     chip = material("CoreChip", lambda nt: emission(nt, HOT, 10.0).outputs["Emission"])
-    frame = material("CoreFrame", lambda nt: emission(nt, GOLD, 3.5).outputs["Emission"])
     m.make("CoreChip", [chip], collection, parent=glass, smooth=False)
-    for i, half in enumerate((0.1, 0.14, 0.19)):
-        m = Mesh()
-        m.add(*cube_frame(half, 0.0025))
-        m.make(f"CoreFrame{i}", [frame], collection, parent=glass, smooth=False).rotation_euler = (
-            0, 0, math.radians(15 * i))
     rng = np.random.default_rng(4)
     m = Mesh()
     for _ in range(260):
@@ -1273,28 +1138,6 @@ def core(collection):
 def cube(half):
     verts = [(x * half, y * half, z * half) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
     return verts, [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-
-
-def cube_frame(half, t):
-    """A cube's twelve edges as thin square bars, `half` its half size."""
-    verts, faces = [], []
-    corners = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
-    for a in corners:
-        for b in corners:
-            if a < b and sum(x != y for x, y in zip(a, b)) == 1:
-                axis = next(i for i in range(3) if a[i] != b[i])
-                u, w = [i for i in range(3) if i != axis]
-                base = len(verts)
-                for end in (a, b):
-                    for su, sw in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                        p = [c * half for c in end]
-                        p[u] += su * t
-                        p[w] += sw * t
-                        verts.append(tuple(p))
-                for k in range(4):
-                    k2 = (k + 1) % 4
-                    faces.append((base + k, base + k2, base + 4 + k2, base + 4 + k))
-    return verts, faces
 
 
 def scene():
@@ -1718,8 +1561,7 @@ def export():
     bpy.ops.export_scene.fbx(filepath=f"{UNITY}/Platform.fbx", use_selection=True, object_types={"MESH"},
                              mesh_smooth_type="FACE", path_mode="STRIP", embed_textures=False)
     import shutil
-    for name in ["PlatformDeckLit", "PlatformCanopyLit", "PlatformCeilingLit", "PlatformUndersideLit",
-                 "CoreCircuitA", "CoreCircuitB"]:
+    for name in ["PlatformDeckLit", "PlatformCanopyLit", "PlatformCeilingLit", "PlatformUndersideLit"]:
         shutil.copy(f"{TEXTURES}/{name}.png", f"{UNITY}/{name}.png")
     return "exported"
 

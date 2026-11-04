@@ -1,0 +1,178 @@
+// The Hub's orb (art/hub/platform.py: core, CoreGlass), after the user's reference (art/hub/reference/core.png): clear
+// smoked glass, dark inside, its circuitry on the glass itself as one board centred on the chip (art/hub/orb.py) that
+// faces whoever looks at it. The board is wrapped round the sphere from the eye's side (its texture's radius is the
+// angle from there), so it curves round the glass to the silhouette as the reference's does; the eye is the headset's
+// centre eye, followed slowly (ZrCoreMotion: _ZrEye), so both eyes see the same board and it turns to look at you.
+// The far side shows the board again, turned 45 degrees and fainter, for depth. Pulses of light run out along the
+// traces; the vias glint. Over it: a thin gold fresnel, the room reflected, a cool highlight from above, the glowing
+// plate's light on its underside.
+// Two passes, far side first (Cull Front), so the layers never depend on the mesh's order. Premultiplied: the light
+// adds, _Smoke darkens what is behind at each side it crosses.
+Shader "zr/Orb"
+{
+    Properties
+    {
+        _Circuit ("Circuit (R lines, G vias)", 2D) = "black" {}
+        _Line ("Lines", Color) = (1, 0.6, 0.25, 1)
+        _LineStrength ("Lines strength", Range(0, 4)) = 1
+        _Via ("Vias", Color) = (1, 0.85, 0.6, 1)
+        _ViaStrength ("Vias strength", Range(0, 4)) = 1.5
+        _Back ("Far side's board", Range(0, 1)) = 0.35
+        _Pulse ("Pulses out along the traces (per second)", Float) = 0.25
+        _Smoke ("Darkening at each side", Range(0, 1)) = 0.2
+        _Rim ("Rim strength", Float) = 1.2
+        _RimPower ("Rim power", Float) = 7
+        _RimColor ("Rim colour", Color) = (1, 0.62, 0.28, 1)
+        _Env ("Reflected room (cube)", Cube) = "black" {}
+        _EnvStrength ("Reflection", Range(0, 4)) = 2
+        _Warm ("Light from below", Color) = (1, 0.6, 0.25, 1)
+        _WarmStrength ("Light from below strength", Range(0, 4)) = 1
+        _Key ("Highlight from above", Color) = (0.75, 0.9, 1, 1)
+        _KeyStrength ("Highlight strength", Range(0, 4)) = 1.2
+    }
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Transparent" "Queue" = "Transparent" }
+
+        HLSLINCLUDE
+        #pragma multi_compile_instancing
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+        TEXTURE2D(_Circuit); SAMPLER(sampler_Circuit);
+        TEXTURECUBE(_Env); SAMPLER(sampler_Env);
+
+        CBUFFER_START(UnityPerMaterial)
+            float4 _Circuit_ST;
+            half4 _Line;
+            half _LineStrength;
+            half4 _Via;
+            half _ViaStrength;
+            half _Back;
+            float _Pulse;
+            half _Smoke;
+            half _Rim;
+            half _RimPower;
+            half4 _RimColor;
+            half _EnvStrength;
+            half4 _Warm;
+            half _WarmStrength;
+            half4 _Key;
+            half _KeyStrength;
+        CBUFFER_END
+        // Where the board faces: the centre eye, followed slowly (w 1); unset (w 0), as in the editor, this camera.
+        float4 _ZrEye;
+
+        struct Attributes
+        {
+            float4 positionOS : POSITION;
+            float3 normalOS : NORMAL;
+            UNITY_VERTEX_INPUT_INSTANCE_ID
+        };
+
+        struct Varyings
+        {
+            float4 positionCS : SV_POSITION;
+            float3 positionWS : TEXCOORD0;
+            float3 normalWS : TEXCOORD1;
+            float3 viewWS : TEXCOORD2;
+            UNITY_VERTEX_OUTPUT_STEREO
+        };
+
+        Varyings vert(Attributes v)
+        {
+            Varyings o;
+            UNITY_SETUP_INSTANCE_ID(v);
+            UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+            o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+            o.positionCS = TransformWorldToHClip(o.positionWS);
+            o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+            o.viewWS = GetWorldSpaceViewDir(o.positionWS);
+            return o;
+        }
+
+        // The board at a point of the glass: its texture's centre toward the eye, its radius the angle from there
+        // (an azimuthal projection, smooth through the centre); on the far side the angle from the far pole, turned.
+        half3 Board(float3 p, bool far)
+        {
+            float3 centre = TransformObjectToWorld(float3(0, 0, 0));
+            float3 eye = _ZrEye.w > 0 ? _ZrEye.xyz : GetCameraPositionWS();
+            float3 e = normalize(eye - centre);
+            float3 right = normalize(cross(float3(0, 1, 0), e));
+            float3 up = cross(e, right);
+            float3 d = normalize(p - centre);
+            float a = acos(clamp(dot(d, e), -1, 1));
+            float2 q = float2(dot(d, right), dot(d, up));
+            if (far)
+            {
+                a = PI - a;
+                q = float2(q.x - q.y, q.x + q.y) * 0.70710678;
+            }
+            float rho = a / (PI * 0.5);
+            float2 uv = 0.5 + 0.5 * rho * q / max(length(q), 1e-5);
+            half2 c = SAMPLE_TEXTURE2D(_Circuit, sampler_Circuit, uv).rg;
+            float t = _Time.y;
+            // A pulse running out from the chip every few seconds, brightening the traces it passes.
+            float front = frac(t * _Pulse) * 1.4 - 0.2;
+            half pulse = exp(-(rho - front) * (rho - front) / 0.004);
+            half glint = 0.7 + 0.3 * sin(t * 3 + rho * 47 + q.x * 13);
+            return _Line.rgb * _LineStrength * c.r * (1 + 2.5 * pulse) + _Via.rgb * _ViaStrength * c.g * glint;
+        }
+        ENDHLSL
+
+        // The far side, seen through the near one.
+        Pass
+        {
+            Tags { "LightMode" = "SRPDefaultUnlit" }
+            Blend One OneMinusSrcAlpha
+            ZWrite Off
+            Cull Front
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                return half4(Board(i.positionWS, true) * _Back, _Smoke);
+            }
+            ENDHLSL
+        }
+
+        // The near side.
+        Pass
+        {
+            Tags { "LightMode" = "UniversalForward" }
+            Blend One OneMinusSrcAlpha
+            ZWrite Off
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                half3 n = normalize(i.normalWS);
+                half3 view = normalize(i.viewWS);
+                half facing = saturate(dot(n, view));
+                half3 light = Board(i.positionWS, false);
+                light += _RimColor.rgb * _Rim * pow(1 - facing, _RimPower);
+                half fresnel = 0.04 + 0.96 * pow(1 - facing, 5);
+                half3 r = reflect(-view, n);
+                // The room reflected, more on the upper half, which looks up at the lit ceiling; the lower half sees
+                // the dark floor and is left to the light from below.
+                half upper = saturate(n.y + 0.3);
+                light += SAMPLE_TEXTURECUBE_LOD(_Env, sampler_Env, r, 0).rgb * fresnel * _EnvStrength * upper;
+                // A broad cool highlight where it mirrors the light overhead (the wormhole), as the reference's glass
+                // shows at its top.
+                half key = saturate(dot(r, normalize(float3(-0.35, 1, -0.25))));
+                light += _Key.rgb * _KeyStrength * (pow(key, 24) * 1.5 + pow(key, 4) * fresnel);
+                // Toward the bottom and the silhouette only: across the whole lower half it read as an orange haze.
+                half below = saturate(-n.y);
+                light += _Warm.rgb * _WarmStrength * below * below * below * pow(1 - facing, 1.5) * 1.5;
+                return half4(light, saturate(_Smoke + fresnel * _EnvStrength * 0.5 * upper));
+            }
+            ENDHLSL
+        }
+    }
+}

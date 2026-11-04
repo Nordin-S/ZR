@@ -5,8 +5,8 @@ using UnityEngine;
 /// circular motions"): each ring turns slowly, neighbours the other way round, and rises and falls as one piece with
 /// three waves of different strengths running in from the outermost ring toward the orb (2026-11-04: the whole ring,
 /// not its surface, so the platform reads as a machine rather than a fluid); the holograms over them turn faster and
-/// float; the orb drifts up and down while its inner shells and the frames round its chip turn against each other.
-/// Parts are found by the names art/hub/platform.py gives them (core); the FBX's axis change and scale are taken care
+/// float; the orb drifts up and down and turns, and the circuit board on its glass turns to face you, following your
+/// head slowly, like an eye (zr/Orb: _ZrEye). Parts are found by the names art/hub/platform.py gives them (core); the FBX's axis change and scale are taken care
 /// of by moving each along its parent's view of world up.
 public class ZrCoreMotion : MonoBehaviour
 {
@@ -29,12 +29,11 @@ public class ZrCoreMotion : MonoBehaviour
     static readonly float[] HoloSpin = { 18f, -12f, 8f };
     const float HoloBob = 0.05f, HoloBobPeriod = 7f;
     const float OrbBob = 0.04f, OrbBobPeriod = 7.5f, OrbSpin = 3f;
-    // The orb's insides: degrees per second, and the axis in the orb's own frame (Blender's, z up).
-    static readonly (string name, float speed, Vector3 axis)[] Inside =
-    {
-        ("CoreShell1", -9f, Vector3.forward), ("CoreShell2", 13f, Vector3.forward),
-        ("CoreFrame0", 22f, new Vector3(1, 1, 0)), ("CoreFrame1", -16f, new Vector3(-1, 1, 1)), ("CoreFrame2", 11f, new Vector3(0, 1, 1)),
-    };
+    // How slowly the orb's board follows the eye: the time to make up most of the way (seconds).
+    const float EyeFollow = 0.6f;
+    static readonly int EyeId = Shader.PropertyToID("_ZrEye");
+    Vector3 eye;
+    bool eyeSet;
 
     class Part
     {
@@ -64,15 +63,14 @@ public class ZrCoreMotion : MonoBehaviour
                 rings[i].radius = (outer[i] + outer[i + 1]) / 2;
         for (int i = 0; i < HoloSpin.Length; i++)
             Add(transform.Find("Holo" + i), HoloSpin[i], HoloBob, HoloBobPeriod, i * 2.1f);
-        var orb = transform.Find("CoreGlass");
-        Add(orb, OrbSpin, OrbBob, OrbBobPeriod, 0);
-        if (orb != null)
-            foreach (var (name, speed, axis) in Inside)
-            {
-                var p = Add(orb.Find(name), speed, 0, 1, 0);
-                if (p != null)
-                    p.axis = axis.normalized;
-            }
+        Add(transform.Find("CoreGlass"), OrbSpin, OrbBob, OrbBobPeriod, 0);
+    }
+
+    void OnDisable()
+    {
+        // Back to each camera's own position, as in the editor.
+        Shader.SetGlobalVector(EyeId, Vector4.zero);
+        eyeSet = false;
     }
 
     /// The waves' height at radius r, at time t (metres).
@@ -110,6 +108,15 @@ public class ZrCoreMotion : MonoBehaviour
                 p.t.localPosition = p.position + p.up * Wave(p.radius, time);
             else if (p.bob > 0)
                 p.t.localPosition = p.position + p.up * (p.bob * Mathf.Sin(2 * Mathf.PI * time / p.period + p.phase));
+        }
+        // The centre eye, the same for both eyes, so the board is where both see it.
+        var cam = Camera.main;
+        if (cam != null)
+        {
+            var at = cam.transform.position;
+            eye = eyeSet ? Vector3.Lerp(eye, at, 1 - Mathf.Exp(-Time.deltaTime / EyeFollow)) : at;
+            eyeSet = true;
+            Shader.SetGlobalVector(EyeId, new Vector4(eye.x, eye.y, eye.z, 1));
         }
     }
 }
