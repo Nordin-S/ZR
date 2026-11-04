@@ -102,7 +102,9 @@ client wl_buffer ──(Hyprland re-renders the window into our buffer)──▶
     so a glow in front adds its light over the window. Overlapping panels still stack by `compositionDepth`, not by
     distance: changing it rebuilds the layer, its surface and decoder.
   - **Overlay layer** (`ZrStream.underlay` off): always drawn above scene geometry; how panels were drawn until P8.
-  - **In-scene texture** (SurfaceTexture → OES): for effects/curvature; lowest clarity.
+  - **In-scene texture**: for effects/curvature; lowest clarity. Not built (deferred 2026-11-04, roadmap polish
+    pass). The app renders with Vulkan, so the SurfaceTexture → OES path first planned is GLES-only; on Vulkan it is
+    the decoder's AHardwareBuffers imported through a YCbCr conversion in a native plugin.
 - **Hand menu** (headset, tap the left menu button; P6): above the left controller, operated with the right ray
   and trigger. Console on/off and the window switcher, which shows and hides windows with SHOW. While the ray is
   on the menu, panels behind it get no input.

@@ -449,8 +449,10 @@ desktop shell. Denied windows never leave the host (verified).
       Cost, 6 panels in the Hub, worn and held still on the same view, steady stretch at 90 fps
       (`logs/multi-20261104-112956/`, `-113230/`): app GPU p50 5.25 / p95 5.30 ms as underlays against
       4.82 / 5.02 ms as overlays, so ~0.4 ms. Overlapping panels still stack by compositionDepth, not distance
-- [ ] In-scene texture panel path (SurfaceTexture → OES) for curvature/effects, also the fallback if
-      overlay layers misbehave
+- In-scene texture panel path for curvature/effects, also the fallback if overlay layers misbehave: deferred
+  2026-11-04 (the user's call) until curved panels or a layer problem need it; nothing does yet, and the layers
+  passed the underlay check. Moved to the polish pass. Found when starting it: the app renders with Vulkan only, so
+  the planned SurfaceTexture → OES (GLES) path doesn't exist here
 
 **Exit:** 2+ themed environments at stable 90 Hz with 6 panels open.
 
@@ -479,6 +481,11 @@ Once the phases are through, go back over every part and refine it. Collected as
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
 - Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
 - Resize speed (600 px/s) is a guess; the headset's resize cap copies zr-0's size by hand
+- In-scene texture panel path, moved out of P8 (2026-11-04), built only when curved panels or a compositor-layer
+  problem need it. On Vulkan: the decoder into an `ImageReader` (AHardwareBuffer per frame), a C++ Unity plugin
+  (IL2CPP-compiled, `IUnityGraphicsVulkan`) importing each buffer with a YCbCr sampler conversion and converting it
+  into an RGBA texture on Unity's render thread, synced by the buffers' fences (Unity's shaders can't sample the
+  decoder's format). Less sharp than a layer: the window is resampled into the eye buffer at render scale 0.8
 - Hand menu and console look like a first draft (flat rows, legacy font, size and tilt guessed): take the VR UI
   to a high-end, AAA look once the P6 modules are in, together with theme sync
 
@@ -501,7 +508,7 @@ Exit tests moved here to run once, together, on the finished system:
 | Unity editor unstable on Hyprland/XWayland | P0 | Found in P0 before any pipeline code exists. Fallback: Godot 4 |
 | No Quest Link on Linux ⇒ slow iteration | P0+ | Desktop mock mode; keep headset-only code thin; incremental builds |
 | CUDA import of Hyprland-allocated dmabufs (modifiers) | P1 | Allocate buffers ourselves with modifiers CUDA accepts; Vulkan interop fallback |
-| OVROverlay external surface glitches (reconnect on shape change) | P2 | Done: overlay recreated on each HELLO (no reconnect) and cropped to the decoder's picture. In-scene texture fallback planned in P8 |
+| OVROverlay external surface glitches (reconnect on shape change) | P2 | Done: overlay recreated on each HELLO (no reconnect) and cropped to the decoder's picture. In-scene texture fallback deferred to the polish pass (2026-11-04) |
 | Hyprland updates break plugin ABI | P5 | `IgnorePkg` pin, nested testing, automatic fallback to protocol path |
 | NVENC session cap with many windows | P4 | Atlas stream for background windows |
 | Quest 2 GPU budget vs "high fidelity" goals | P8 | Mobile-first art budget; Unity project stays portable to Quest 3 |
