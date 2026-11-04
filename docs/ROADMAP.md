@@ -458,7 +458,15 @@ desktop shell. Denied windows never leave the host (verified).
 
 ## P9 — AI layer
 - [ ] Scene graph API in `zr-host`; `zr-mcp` server (read scene/windows, arrange panels, operate apps)
-- [ ] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
+      (Slice 1, 2026-11-04: zr-host serves the scene on `$XDG_RUNTIME_DIR/zr/scene.sock` (`scene.rs`, JSON lines);
+      `zr-mcp` (`mcp/`, MCP over stdio, no SDK) has `list_windows`: id, app_id, on a panel, visible to AI, the
+      title only when visible, and the panel's last saved pose. Checked against the live session with two test
+      windows. Not yet: live panel and head poses (for "my left panel"), arranging, operating, pixels)
+- [x] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
+      (2026-11-04, wire v10: WINDOW carries `ai`, the headset's AI message is the only way to change it. Each window
+      has its own hand-menu page (On a panel, Visible to AI); a visible window's panel shows a breathing gold
+      diamond in its top edge's gap. Checked on the headset by the user: turned on for one window, its title
+      reached `zr-mcp` and no other window's did. Pixels will be held to the same flag when AI can see them)
 - [ ] Voice input → agent → actions (input layer + `hyprctl` + AT-SPI)
 - [ ] NPCs: pet and avatar driven by AI intents; local animation and navigation on the headset
 

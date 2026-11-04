@@ -26,6 +26,8 @@ public class ZrDesktop : MonoBehaviour
     {
         public string App, Title;
         public bool Shown;
+        // The user lets AI see this window (proto/wire.md, AI); the host keeps it, off until turned on here.
+        public bool Ai;
     }
 
     /// Every window the host offers, by id: the hand menu's list.
@@ -68,6 +70,13 @@ public class ZrDesktop : MonoBehaviour
     {
         windows?.Call("show", id, shown);
         Debug.Log($"zr: window {id}: {(shown ? "show" : "hide")} asked");
+    }
+
+    /// Let AI see a window, or stop it; the window's marker follows the host's answer.
+    public void SetAi(int id, bool visible)
+    {
+        windows?.Call("ai", id, visible);
+        Debug.Log($"zr: window {id}: {(visible ? "visible to AI" : "hidden from AI")} asked");
     }
 
     // The pairing key (proto/wire.md, Security), pushed over USB by `dev.sh pair`; nothing connects without it.
@@ -139,12 +148,12 @@ public class ZrDesktop : MonoBehaviour
             case "list":
             {
                 int id = int.Parse(f[1]);
-                bool shown = f[0] == "open";
+                bool shown = f[0] == "open", ai = f[2] == "1";
                 // A title may hold tabs; everything after the app_id is the title.
-                string title = string.Join("\t", f, 3, f.Length - 3);
-                Windows[id] = new Window { App = f[2], Title = title, Shown = shown };
+                string title = string.Join("\t", f, 4, f.Length - 4);
+                Windows[id] = new Window { App = f[3], Title = title, Shown = shown, Ai = ai };
                 if (shown)
-                    Open(id, f[2], title);
+                    Open(id, f[3], title, ai);
                 else
                     // No longer shown (or never was): its stream ends on the host, and its panel goes.
                     Close(id);
@@ -171,7 +180,7 @@ public class ZrDesktop : MonoBehaviour
         }
     }
 
-    void Open(int id, string app, string title)
+    void Open(int id, string app, string title, bool ai)
     {
         if (!panels.TryGetValue(id, out var panel))
         {
@@ -192,6 +201,7 @@ public class ZrDesktop : MonoBehaviour
             Debug.Log($"zr: window {id} opened in slot {slot}");
         }
         panel.name = $"{id} {app}: {title}";
+        panel.AiVisible = ai;
     }
 
     /// Where this window's panel was left last time; the host sends it right after the window's WINDOW.

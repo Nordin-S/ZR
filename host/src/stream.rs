@@ -71,6 +71,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     let status = status::watch(&policy);
     let windows = windows::watch(policy, targets)?;
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
+    crate::scene::serve(windows.clone(), layout.clone());
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),
         Err(e) => {
@@ -278,7 +279,8 @@ fn open(windows: &windows::Shared, mut sock: Stream) -> anyhow::Result<Session> 
 
 /// Send the window list and the launcher's apps, then every window change, until the headset hangs up. A new
 /// window's WINDOW is followed by PLACE when a pose was saved for it; the headset answers each finished move or
-/// resize with PLACED, and sends SHOW and LAUNCH when the user picks a window or an app. The status modules follow
+/// resize with PLACED, sends SHOW and LAUNCH when the user picks a window or an app, and AI when the user lets AI
+/// see a window or stops it. The status modules follow
 /// as STATUS, and ACTION acts on them.
 fn list(
     windows: &windows::Shared,
@@ -339,6 +341,7 @@ fn list(
             let result = match kind {
                 wire::PLACED => save_placed(&windows, &layout, &payload),
                 wire::SHOW => show(&windows, &payload),
+                wire::AI => ai(&windows, &payload),
                 wire::LAUNCH => launch(&windows, &apps, &payload),
                 wire::ACTION => action(&status, &payload),
                 other => Err(anyhow::anyhow!(
@@ -400,6 +403,14 @@ fn show(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
     let id = f.u32()?;
     let shown = f.u8()? != 0;
     windows.lock().unwrap().set_shown(id, shown)
+}
+
+/// AI: the user let AI see a window on the headset, or stopped it. The only way a window becomes visible to AI.
+fn ai(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
+    let mut f = Fields::new(payload);
+    let id = f.u32()?;
+    let visible = f.u8()? != 0;
+    windows.lock().unwrap().set_ai_visible(id, visible)
 }
 
 fn apps_message(apps: &[App]) -> Message {
@@ -474,11 +485,13 @@ fn window_message(change: &Change) -> Message {
         Change::Open(w) => Message::new(wire::WINDOW)
             .u32(w.id)
             .u8(if w.shown { wire::SHOWN } else { wire::LISTED })
+            .u8(w.ai_visible as u8)
             .str(&w.app_id)
             .str(&w.title),
         Change::Closed(id) => Message::new(wire::WINDOW)
             .u32(*id)
             .u8(wire::CLOSED)
+            .u8(0)
             .str("")
             .str(""),
     }
@@ -958,6 +971,7 @@ mod tests {
             let mut want = vec![wire::WINDOW];
             want.extend_from_slice(&id.to_le_bytes());
             want.push(open);
+            want.push(0); // not visible to AI: nothing on the headset turned it on
             for s in [app, title] {
                 want.extend_from_slice(&(s.len() as u16).to_le_bytes());
                 want.extend_from_slice(s.as_bytes());

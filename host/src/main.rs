@@ -9,6 +9,7 @@ mod notifications;
 mod nvenc;
 mod policy;
 mod probe;
+mod scene;
 mod secure;
 mod stats;
 mod status;

@@ -58,6 +58,9 @@ public class ZrStream : MonoBehaviour
     Vector2Int shrinkTo;
     float previewUntil;
 
+    /// The user lets AI see this window (ZrDesktop, from the host); the frame shows a marker while it does.
+    public bool AiVisible;
+
     /// Pointed at, held or being edited: the controller's sticks are this panel's.
     public bool InUse => modes.Current != InputModes.Mode.Scene;
 
@@ -386,6 +389,7 @@ public class ZrStream : MonoBehaviour
     // Only while the layer is there: a hole with no window behind it shows black.
     void LateUpdate()
     {
+        frame.AiVisible = AiVisible;
         if (hole != null && hole.activeSelf != overlay.enabled)
             hole.SetActive(overlay.enabled);
     }

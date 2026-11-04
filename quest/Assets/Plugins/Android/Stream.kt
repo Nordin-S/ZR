@@ -37,7 +37,8 @@ private const val APPS = 16
 private const val LAUNCH = 17
 private const val STATUS = 18
 private const val ACTION = 19
-private const val VERSION = 9
+private const val AI = 20
+private const val VERSION = 10
 /** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
 private const val MIN_CODED = 128
 /**
@@ -502,8 +503,9 @@ private class Clock {
 /**
  * The host's window list (LIST / WINDOW / PLACE in proto/wire.md), queued for Unity to [poll] once a frame. Events
  * are tab-separated strings, simple to pass through JNI: `reset` when a new list starts (after a reconnect window
- * ids may have been reused), `open\t<id>\t<app_id>\t<title>` for a new or retitled window shown on a panel,
- * `list\t<id>\t<app_id>\t<title>` for one only listed (no panel, nothing streamed), `close\t<id>`, and
+ * ids may have been reused), `open\t<id>\t<ai>\t<app_id>\t<title>` for a new or changed window shown on a panel,
+ * `list\t<id>\t<ai>\t<app_id>\t<title>` for one only listed (no panel, nothing streamed), where `<ai>` is 1 while
+ * the user lets AI see the window, `close\t<id>`, and
  * `place\t<id>\t<px>\t<py>\t<pz>\t<qx>\t<qy>\t<qz>\t<qw>` for where a new window's panel was left last time,
  * for the launcher `apps` (a new app list starts) followed by `app\t<id>\t<name>` per app, and
  * `status\t<module>\t<state>` for a status module (the state keeps its own tabs and newlines).
@@ -531,6 +533,17 @@ class Windows(private val host: String, private val port: Int, private val key: 
         val o = out ?: return
         val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 5).put(SHOW.toByte()).putInt(window).put((if (shown) 1 else 0).toByte())
+        try {
+            synchronized(o) { o.write(b.array()) }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** The user let AI see a window, or stopped it; the host confirms with the window's WINDOW. */
+    fun ai(window: Int, visible: Boolean) {
+        val o = out ?: return
+        val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(1 + 5).put(AI.toByte()).putInt(window).put((if (visible) 1 else 0).toByte())
         try {
             synchronized(o) { o.write(b.array()) }
         } catch (_: Exception) {
@@ -606,13 +619,14 @@ class Windows(private val host: String, private val port: Int, private val key: 
                         WINDOW -> {
                             val id = b.int
                             val state = b.get().toInt()
+                            val ai = b.get().toInt()
                             val appId = string(b)
                             val title = string(b)
                             events.add(
                                 when (state) {
                                     0 -> "close\t$id"
-                                    1 -> "list\t$id\t$appId\t$title"
-                                    else -> "open\t$id\t$appId\t$title"
+                                    1 -> "list\t$id\t$ai\t$appId\t$title"
+                                    else -> "open\t$id\t$ai\t$appId\t$title"
                                 }
                             )
                         }
