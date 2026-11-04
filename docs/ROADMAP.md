@@ -442,7 +442,13 @@ desktop shell. Denied windows never leave the host (verified).
 - Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
   model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
   as is (floor-level tracking origin, rig at the origin)
-- [ ] Underlay + hole-punch panel mode so 3D objects can appear in front of panels
+- [x] Underlay + hole-punch panel mode so 3D objects can appear in front of panels, 2026-11-04, now the panels'
+      default (ARCHITECTURE decisions, Panel layers): the window an underlay, its panel punching a hole in the eye
+      buffer (`zr/PanelHole`); additive shaders write no alpha, so glows light a window instead of blacking it out.
+      Checked on the headset by the user: controllers in front of panels, text as sharp, no fringe at the edges.
+      Cost, 6 panels in the Hub, worn and held still on the same view, steady stretch at 90 fps
+      (`logs/multi-20261104-112956/`, `-113230/`): app GPU p50 5.25 / p95 5.30 ms as underlays against
+      4.82 / 5.02 ms as overlays, so ~0.4 ms. Overlapping panels still stack by compositionDepth, not distance
 - [ ] In-scene texture panel path (SurfaceTexture → OES) for curvature/effects, also the fallback if
       overlay layers misbehave
 
