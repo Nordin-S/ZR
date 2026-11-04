@@ -19,21 +19,23 @@ public static class ZrHubPlatformImport
     {
         AssetDatabase.Refresh();
         foreach (var (texture, size) in new[] { ("PlatformDeckLit", 8192), ("PlatformCanopyLit", 4096), ("PlatformUndersideLit", 1024),
-                     ("PlatformCeilingLit", 4096), ("PlatformRingsLit", 2048) })
+                     ("PlatformCeilingLit", 4096) })
             TextureSize(texture, size);
 
         var deck = Copy("HubDeck", "PlatformDeck", "PlatformDeckLit");
         var canopy = Copy("HubDeck", "PlatformCanopy", "PlatformCanopyLit");
         var underside = Copy("HubTower", "PlatformUnderside", "PlatformUndersideLit");
         var ceiling = Copy("HubDeck", "PlatformCeiling", "PlatformCeilingLit");
-        var rings = Copy("HubDeck", "PlatformRings", "PlatformRingsLit");
+        // The core's rings aren't baked (platform.py BAKED): black glass, all reflection; _BaseColor black (below).
+        var rings = Copy("HubDeck", "PlatformRings", null);
+        rings.SetTexture("_BaseMap", null);
         var amber = Inlay("PlatformAmber", Amber);
         var cyan = AssetDatabase.LoadAssetAtPath<Material>(Dir + "HubInlay.mat");
 
         var materials = new List<(string, Material)>
         {
             ("PlatformDeckLit", deck), ("PlatformCanopyLit", canopy), ("PlatformUndersideLit", underside),
-            ("PlatformCeilingLit", ceiling), ("PlatformRingsLit", rings),
+            ("PlatformCeilingLit", ceiling), ("RingMetal", rings),
             ("PlatformCyan", cyan), ("PlatformAmber", amber), ("PlatformField", Field()), ("Wormhole", Wormhole()),
         };
         materials.AddRange(CoreMaterials());
@@ -62,29 +64,47 @@ public static class ZrHubPlatformImport
 
     // The core's lights, in the colours art/hub/platform.py gives them (core), as far as an 8-bit eye buffer keeps a
     // colour: what Cycles has brighter than white is held at its hue here.
-    static readonly Color RingCyan = new Color(0.35f, 0.9f, 1f), RingWhite = new Color(0.75f, 0.92f, 1f),
-        RingAmber = new Color(1f, 0.45f, 0.1f), Hot = new Color(1f, 0.62f, 0.3f);
+    // Since 2026-11-04 all gold like the reference's (platform.py GOLD, WHITE_HOT): each light white-hot along its
+    // middle, the outer ones dimmer so the light gathers at the orb.
+    static readonly Color RingDim = new Color(0.62f, 0.36f, 0.13f), RingAmber = new Color(1f, 0.62f, 0.25f),
+        Hot = new Color(1f, 0.88f, 0.65f);
 
     /// The core's materials, by the names art/hub/platform.py gives them: its lines of light unlit like the deck's,
     /// the orb's layers on zr/Core, drawn inner first.
     static IEnumerable<(string, Material)> CoreMaterials()
     {
-        foreach (var (name, colour) in new[] { ("RingCyan", RingCyan), ("RingWhite", RingWhite), ("RingAmber", RingAmber),
-                     ("RingHot", Hot), ("CoreChip", Hot), ("CoreFrame", RingAmber), ("CoreSpark", new Color(1f, 0.55f, 0.2f)) })
+        foreach (var (name, colour) in new[] { ("RingDim", RingDim), ("RingAmber", RingAmber), ("RingHot", Hot),
+                     ("CoreChip", Hot), ("CoreFrame", RingAmber), ("CoreSpark", new Color(1f, 0.8f, 0.5f)) })
             yield return (name, Inlay(name, colour));
         var a = CircuitTexture("CoreCircuitA");
         var b = CircuitTexture("CoreCircuitB");
-        var orange = new Color(1f, 0.38f, 0.05f);
-        yield return ("RingPool", Core("RingPool", 3000, null, Hot, 1.5f, radial: 2));
-        yield return ("CoreShell2", Core("CoreShell2", 3001, b, orange, 1f));
-        yield return ("CoreShell1", Core("CoreShell1", 3002, a, orange, 1f));
-        yield return ("CoreGlass", Core("CoreGlass", 3003, b, new Color(1f, 0.55f, 0.25f), 0.35f, rim: 3, smoke: 0.45f));
-        yield return ("ChipBloom", Core("ChipBloom", 3004, null, Hot, 1.2f, facing: 3));
+        // Gold circuitry, fading where a shell turns away (there the box projection smears it into streaks); the outer
+        // glass carries the crispest of it, the shells inside fainter, for depth.
+        var gold = new Color(1f, 0.6f, 0.22f);
+        // The pool a hot spot under the orb rather than a disc: the reference's gold spreads along the rings' lines.
+        yield return ("RingPool", Core("RingPool", 3000, null, new Color(1f, 0.65f, 0.3f), 1.6f, radial: 3f));
+        // The shells faint and only where they face the eye, so the glass's circuitry reads in front of them.
+        yield return ("CoreShell2", Core("CoreShell2", 3001, b, gold, 0.2f, facing: 3f));
+        yield return ("CoreShell1", Core("CoreShell1", 3002, a, gold, 0.25f, facing: 3f));
+        // A thin gold fresnel round it, as the reference's has (2026-11-04, the user).
+        var glass = Core("CoreGlass", 3003, b, new Color(1f, 0.78f, 0.5f), 1f, facing: 0.7f, rim: 1.2f, smoke: 0.08f);
+        glass.SetFloat("_RimPower", 7);
+        glass.SetColor("_Key", new Color(0.75f, 0.9f, 1f));
+        glass.SetFloat("_KeyStrength", 1.2f);
+        glass.SetColor("_RimColor", new Color(1f, 0.62f, 0.28f));
+        glass.SetTexture("_Env", AssetDatabase.LoadAssetAtPath<Cubemap>(Dir + "HubReflection.exr"));
+        glass.SetFloat("_EnvStrength", 2f);
+        glass.SetColor("_Warm", new Color(1f, 0.6f, 0.25f));
+        // The glowing plate under it lights its underside.
+        glass.SetFloat("_WarmStrength", 1f);
+        yield return ("CoreGlass", glass);
+        yield return ("ChipBloom", Core("ChipBloom", 3004, null, new Color(1f, 0.6f, 0.25f), 1.8f, facing: 2));
     }
 
     static Material Inlay(string name, Color colour)
     {
         var m = Copy("HubInlay", name, null);
+        m.shader = AssetDatabase.LoadAssetAtPath<Material>(Dir + "HubInlay.mat").shader;
         m.SetColor("_BaseColor", colour);
         return m;
     }
@@ -174,12 +194,13 @@ public static class ZrHubPlatformImport
     }
 
     // art/hub/materials.py's slices, in its order: glossy-black-metal, hexagon-floor, scifi-panel-15, scifi-panel-16,
-    // brushed-black, metal-grate, scifi-vent-3, gloss-panels; and the metres one repeat of each spans. Which one each
+    // brushed-black, metal-006, scifi-vent-3, gloss-panels; and the metres one repeat of each spans. Which one each
     // kind of surface gets has to match art/hub/platform.py (KINDS), which bakes the same materials onto the surfaces.
     static readonly float[] SurfaceSizes = { 7, 2, 2, 3, 1, 1, 3, 3 };
     // Black glass-like plates on the deck, dark gloss panels on pillars, roof and ceiling, brushed black trim: the
     // reference's clean obsidian, which the grimy grey sci-fi tiles weren't (look capture, 2026-11-03).
     static readonly Vector3Int SurfacePick = new Vector3Int(0, 7, 4); // floor, panels, trim
+    const int RingSlice = 5;
     // How much of their colour platform.py's bake kept (KINDS), for the metals' reflections to match.
     static readonly Vector4 SurfaceAlbedo = new Vector4(1, 1, 1, 1);
     // And of their metallic: the dark gloss panels are pure metal, which bakes black.
@@ -351,6 +372,7 @@ public static class ZrHubPlatformImport
         // The core's rings, holograms and orb in motion.
         if (platform.GetComponent<ZrCoreMotion>() == null)
             platform.AddComponent<ZrCoreMotion>();
+        Flare(platform.transform);
         foreach (var r in platform.GetComponentsInChildren<MeshRenderer>())
         {
             r.shadowCastingMode = ShadowCastingMode.Off;
@@ -362,6 +384,35 @@ public static class ZrHubPlatformImport
         EditorSceneManager.MarkSceneDirty(hub);
         EditorSceneManager.SaveScene(hub);
         Debug.Log("zr: Hub platform imported");
+    }
+
+    /// The flare where the orb meets the plate under it, as the reference has it: bloom the Quest can't draw, as a
+    /// glow of its own (zr/Halo), wide and low, just above the pool.
+    static void Flare(Transform platform)
+    {
+        var pool = platform.Find("RingPool");
+        if (pool == null)
+            return;
+        var old = platform.Find("CoreFlare");
+        if (old != null)
+            Object.DestroyImmediate(old.gameObject);
+        var m = Shaded("CoreFlare", "zr/Halo");
+        m.renderQueue = 3010;
+        m.SetColor("_Color", new Color(1f, 0.62f, 0.3f));
+        m.SetFloat("_Strength", 1f);
+        m.SetVector("_Size", new Vector4(1.3f, 0.22f, 0, 0));
+        m.SetFloat("_Core", 0.12f);
+        m.SetFloat("_Pull", 0.8f);
+        var go = new GameObject("CoreFlare");
+        go.transform.SetParent(platform, false);
+        go.transform.position = pool.GetComponent<Renderer>().bounds.center + Vector3.up * 0.03f;
+        // Big enough a quad that its bounds hold the glow the shader lays out round its centre.
+        go.transform.localScale = Vector3.one * 2;
+        go.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+        var r = go.AddComponent<MeshRenderer>();
+        r.sharedMaterial = m;
+        r.shadowCastingMode = ShadowCastingMode.Off;
+        r.receiveShadows = false;
     }
 
     /// The sky around the platform: space (art/hub/sky.py), shown as rendered, so no grade and no haze, which was
@@ -476,9 +527,14 @@ public static class ZrHubPlatformImport
         // down the mips. The detail tile's bend is gentle, since the tiles bring their own relief, and gentler than
         // that once the floor reflects strongly: its smudges then read as cracks.
         var dusk = new Color(0.6f, 0.75f, 1f);
-        foreach (var (m, gloss, facing, blur, bump, gain) in new[] { (deck, 0.22f, 0.015f, 3.5f, 0.08f, 1f), (canopy, 0.25f, 0.02f, 2.5f, 0.15f, FrameGain), (ceiling, 0.3f, 0.03f, 2f, 0.15f, FrameGain), (underside, 0.22f, 0.015f, 3f, 0.3f, 1f), (rings, 0.25f, 0.02f, 2.5f, 0.3f, 1f) })
+        Vector3 orb = Vector3.zero;
+        foreach (var root in hub.GetRootGameObjects())
+            if (root.name == "Platform" && root.transform.Find("CoreGlass") is Transform glass)
+                orb = glass.position;
+        foreach (var (m, gloss, facing, blur, bump, gain) in new[] { (deck, 0.22f, 0.015f, 3.5f, 0.08f, 1f), (canopy, 0.25f, 0.02f, 2.5f, 0.15f, FrameGain), (ceiling, 0.3f, 0.03f, 2f, 0.15f, FrameGain), (underside, 0.22f, 0.015f, 3f, 0.3f, 1f), (rings, 0.25f, 0.02f, 2.5f, 0.1f, 1f) })
         {
-            m.SetColor("_BaseColor", new Color(gain, gain, gain, 1));
+            bool core = m == rings;
+            m.SetColor("_BaseColor", core ? Color.black : new Color(gain, gain, gain, 1));
             m.SetTexture("_Sky", cube);
             m.SetFloat("_Gloss", gloss);
             m.SetFloat("_Facing", facing);
@@ -494,13 +550,25 @@ public static class ZrHubPlatformImport
             m.SetFloat("_DetailGloss", 1);
             m.SetTexture("_SurfaceColor", surfaceColor);
             m.SetTexture("_SurfaceData", surfaceData);
-            m.SetVector("_SurfaceSlice", new Vector4(SurfacePick.x, SurfacePick.y, SurfacePick.z, 0));
-            m.SetVector("_SurfaceSize", new Vector4(SurfaceSizes[SurfacePick.x], SurfaceSizes[SurfacePick.y], SurfaceSizes[SurfacePick.z], 1));
+            // The rings' faces carry the floor's colour but are Black Opaque Glass (platform.py KINDS: RING).
+            var pick = core ? new Vector3Int(RingSlice, SurfacePick.y, SurfacePick.z) : SurfacePick;
+            m.SetVector("_SurfaceSlice", new Vector4(pick.x, pick.y, pick.z, 0));
+            m.SetVector("_SurfaceSize", new Vector4(SurfaceSizes[pick.x], SurfaceSizes[pick.y], SurfaceSizes[pick.z], 1));
             m.SetVector("_SurfaceAlbedo", SurfaceAlbedo);
-            m.SetVector("_SurfaceRough", SurfaceRough);
+            // The glass is authored a perfect mirror, which at the headset's resolution shimmers on curved rings.
+            m.SetFloat("_RoughMin", core ? 0.12f : 0);
+            // Grooves every 3 cm or so (and finer between) round the platform's centre, so the rings read as more of
+            // them, narrower.
+            m.SetVector("_Grooves", core ? new Vector4(0.03f, 0.35f, 0, 0) : Vector4.zero);
+            // The rings polished black chrome like the reference's, catching the ceiling's lights and the wormhole:
+            // much sharper and stronger than the floor, which a mirror would make shimmer at a distance.
+            m.SetVector("_SurfaceRough", core ? new Vector4(0.7f, 1, 1, 1) : SurfaceRough);
             m.SetVector("_SurfaceMetal", SurfaceMetal);
             m.SetVector("_SurfaceNormal", SurfaceNormal);
-            m.SetFloat("_SurfaceSpecular", SurfaceSpecular);
+            m.SetFloat("_SurfaceSpecular", core ? 3.5f : SurfaceSpecular);
+            // The orb's glint on its rings (the reference's gold streaks on polished metal); nowhere else.
+            m.SetVector("_GlintAt", orb);
+            m.SetColor("_GlintColor", core ? new Color(1f, 0.6f, 0.28f, 1.3f) : Color.clear);
             m.SetFloat("_UseSurfaces", 1);
             m.EnableKeyword("_SURFACES");
             // The realtime-lights test gave the metals nothing but glints: lit by the bake only.

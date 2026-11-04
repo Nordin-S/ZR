@@ -27,18 +27,27 @@ Material:
         m_Texture: {fileID: 2800000, guid: 29d9edd566666d3eca041313c3e2670e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _Env:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _Cull: 0
-    - _Facing: 0
+    - _EnvStrength: 0
+    - _Facing: 3
+    - _KeyStrength: 0
     - _Radial: 0
     - _Radius: 0.0033
     - _Rim: 0
     - _RimPower: 6
     - _Smoke: 0
-    - _Strength: 1
+    - _Strength: 0.2
+    - _WarmStrength: 0
     m_Colors:
-    - _Color: {r: 1, g: 0.38, b: 0.05, a: 1}
+    - _Color: {r: 1, g: 0.6, b: 0.22, a: 1}
+    - _Key: {r: 0.75, g: 0.9, b: 1, a: 1}
     - _RimColor: {r: 0.54999995, g: 0.85, b: 1, a: 1}
+    - _Warm: {r: 1, g: 0.6, b: 0.24999997, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

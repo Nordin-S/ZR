@@ -43,6 +43,10 @@ Shader "zr/BakedGloss"
         _SurfaceMetal ("Metallic scale for floor, panels, trim (platform.py KINDS)", Vector) = (1, 1, 1, 1)
         _SurfaceNormal ("Tile relief for floor, panels, trim", Vector) = (1, 1, 1, 1)
         _SurfaceSpecular ("Tile reflection strength", Range(0, 2)) = 1
+        _RoughMin ("Tiles: roughness at least", Range(0, 1)) = 0
+        _Grooves ("Tiles: turned grooves: period (m), bend (0 off), centre (world x, z)", Vector) = (0, 0, 0, 0)
+        _GlintAt ("Tiles: a light's glint, from (world)", Vector) = (0, 0, 0, 0)
+        _GlintColor ("Tiles: the glint's colour and strength (0 off)", Color) = (0, 0, 0, 0)
         [Toggle(_REALTIME)] _Realtime ("Tiles lit by realtime lights (test)", Float) = 0
         _Ambient ("With realtime lights: baked light kept as fill", Float) = 1
     }
@@ -92,7 +96,11 @@ Shader "zr/BakedGloss"
                 half4 _SurfaceMetal;
                 half4 _SurfaceNormal;
                 half _SurfaceSpecular;
+                half _RoughMin;
+                float4 _Grooves;
                 half _Ambient;
+                float4 _GlintAt;
+                half4 _GlintColor;
             CBUFFER_END
 
             struct Attributes
@@ -172,8 +180,22 @@ Shader "zr/BakedGloss"
                 float scale = rsqrt(max(max(dot(st, st), dot(sb, sb)), 1e-12));
                 half2 bend = (s.rg * 2 - 1) * dot(i.kind, _SurfaceNormal.xyz);
                 n = normalize(n + (st * bend.x + sb * bend.y) * scale);
+                // Fine grooves turned into the tops round the core's centre, two sizes, their depth changing from one
+                // to the next, so a ring reads as several narrower ones (2026-11-04, the user's call). Each fades out
+                // before it is too fine for the screen, where it would only shimmer.
+                [branch] if (_Grooves.y > 0)
+                {
+                    float2 d = i.positionWS.xz - _Grooves.zw;
+                    float r = length(d);
+                    half2 outward = d / max(r, 1e-3);
+                    float p1 = r / _Grooves.x, p2 = p1 * 2.71;
+                    half g = sin(p1 * 6.2832) * (0.55 + 0.45 * sin(r * 17.3)) * saturate(1.5 - 2 * fwidth(p1))
+                           + 0.6 * sin(p2 * 6.2832 + 1.3) * (0.5 + 0.5 * sin(r * 7.1 + 2)) * saturate(1.5 - 2 * fwidth(p2));
+                    half top = saturate(face.y * 2 - 1);
+                    n = normalize(n + half3(outward.x, 0, outward.y) * g * _Grooves.y * top);
+                }
 
-                half rough = saturate(c.a * dot(i.kind, _SurfaceRough.xyz));
+                half rough = max(saturate(c.a * dot(i.kind, _SurfaceRough.xyz)), _RoughMin);
                 half metal = s.b * dot(i.kind, _SurfaceMetal.xyz);
                 half nv = saturate(dot(n, view));
                 half4 k = rough * half4(-1, -0.0275, -0.572, 0.022) + half4(1, 0.0425, 1.04, -0.04);
@@ -208,7 +230,27 @@ Shader "zr/BakedGloss"
                 half3 diffuse = (baked * _Ambient + direct) * albedo * (1 - metal);
                 return half4(diffuse + f0 * glints + env * spec * _SurfaceSpecular * wear, 1);
             #else
-                return half4(baked * _BaseColor.rgb + env * spec * _SurfaceSpecular * wear, 1);
+                half3 c0 = baked * _BaseColor.rgb + env * spec * _SurfaceSpecular * wear;
+                // The highlight of one bright light near the surface (the orb over the core's rings), which the bake
+                // can't hold because it moves with the eye and the probe doesn't see because the orb is left out of
+                // it. Anisotropic GGX: the rings are turned, brushed round the orb, so the highlight is drawn out across
+                // the brushing into a streak toward the eye, as the reference's are. Held under the light's colour, so
+                // it stays gold where an 8-bit eye buffer would clip it to white.
+                [branch] if (_GlintColor.a > 0)
+                {
+                    float3 toLight = _GlintAt.xyz - i.positionWS;
+                    half3 l = normalize(toLight);
+                    half3 h = normalize(l + view);
+                    half3 along = normalize(cross(half3(0, 1, 0), i.positionWS - _GlintAt.xyz));
+                    half3 across = cross(n, along);
+                    const half ax = 0.06, ay = 0.4;
+                    half th = dot(along, h) / ax, bh = dot(across, h) / ay, nh = dot(n, h);
+                    half d = th * th + bh * bh + nh * nh;
+                    half g = 1 / (PI * ax * ay * d * d);
+                    half fall = 1 / (1 + dot(toLight, toLight));
+                    c0 += _GlintColor.rgb * _GlintColor.a * saturate(g * 0.15 * fall * saturate(dot(n, l))) * wear;
+                }
+                return half4(c0, 1);
             #endif
             }
 

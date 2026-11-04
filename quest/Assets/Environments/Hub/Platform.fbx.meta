@@ -72,11 +72,6 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: PlatformRingsLit
-    second: {fileID: 2100000, guid: 253c1ca4a4ef92b9f8c0188094921386, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
       name: PlatformUndersideLit
     second: {fileID: 2100000, guid: c9b63d83b2fd57ced83eb3ae5f31cbaf, type: 2}
   - first:
@@ -87,8 +82,8 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: RingCyan
-    second: {fileID: 2100000, guid: 512b37222b6577ea2ab64e3fc0cf322c, type: 2}
+      name: RingDim
+    second: {fileID: 2100000, guid: 76c845d2974f0e316a678f49129a9e45, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
@@ -97,13 +92,13 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: RingPool
-    second: {fileID: 2100000, guid: bd10cfa9613564196bdb29f3f88306b6, type: 2}
+      name: RingMetal
+    second: {fileID: 2100000, guid: 253c1ca4a4ef92b9f8c0188094921386, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: RingWhite
-    second: {fileID: 2100000, guid: 302eca7ff30f96a4db4276da7da7b1e2, type: 2}
+      name: RingPool
+    second: {fileID: 2100000, guid: bd10cfa9613564196bdb29f3f88306b6, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule

@@ -2,16 +2,30 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// The Hub's core in motion (the user's call, 2026-11-03: its rings and surfaces "move in an up and down motion and
-/// circular motions"): each ring turns slowly, neighbours the other way round, and rises and falls in a wave running
-/// in toward the orb; the holograms over them turn faster and float; the orb drifts up and down while its inner shells
-/// and the frames round its chip turn against each other. Slow on purpose: it should read as a machine idling, not
-/// spinning. Parts are found by the names art/hub/platform.py gives them (core); the FBX's axis change and scale are
-/// taken care of by moving each along its parent's view of world up.
+/// circular motions"): each ring turns slowly, neighbours the other way round, and rises and falls as one piece with
+/// three waves of different strengths running in from the outermost ring toward the orb (2026-11-04: the whole ring,
+/// not its surface, so the platform reads as a machine rather than a fluid); the holograms over them turn faster and
+/// float; the orb drifts up and down while its inner shells and the frames round its chip turn against each other.
+/// Parts are found by the names art/hub/platform.py gives them (core); the FBX's axis change and scale are taken care
+/// of by moving each along its parent's view of world up.
 public class ZrCoreMotion : MonoBehaviour
 {
-    // Per ring, outer to inner: degrees per second (sign is the direction).
-    static readonly float[] RingSpin = { 2.5f, -4f, 3.5f, -6f, 5f, -8f, 3f };
-    const float RingBob = 0.03f, RingBobPeriod = 9f, RingWave = 0.7f;   // metres, seconds, radians from ring to ring
+    // The rings, outer to inner (art/hub/platform.py RING_COUNT): each turns 2 to 8 degrees a second, neighbours the
+    // other way round.
+    const int RingCount = 36;
+
+    static float RingSpin(int i) => (i % 2 == 0 ? 1 : -1) * (2f + 6f * Mathf.Repeat(Mathf.Sin(i * 12.9898f) * 43758.55f, 1f));
+
+    // The waves: (strength m, wavelength m, speed rad/s, phase), each strength swelling and fading slowly. Running
+    // inward, since the phase grows with the radius and with time. Strong and quick enough to read (the user, the
+    // same day: at a third of this it was hard to tell anything was happening).
+    static readonly Vector4[] Waves =
+    {
+        new Vector4(0.035f, 1.2f, 1.8f, 0), new Vector4(0.02f, 0.75f, 1.2f, 1.7f), new Vector4(0.012f, 1.8f, 0.8f, 4.1f),
+    };
+    // Still on the orb's plate, full strength from about a metre out (metres from the centre).
+    const float CalmInside = 0.45f, FullFrom = 1.1f;
+
     static readonly float[] HoloSpin = { 18f, -12f, 8f };
     const float HoloBob = 0.05f, HoloBobPeriod = 7f;
     const float OrbBob = 0.04f, OrbBobPeriod = 7.5f, OrbSpin = 3f;
@@ -28,19 +42,26 @@ public class ZrCoreMotion : MonoBehaviour
         public Vector3 position, axis, up;
         public Quaternion rotation;
         public float spin, bob, period, phase;
+        // A ring's middle radius (metres), which the waves lift it by; negative for the other parts.
+        public float radius = -1;
     }
 
     readonly List<Part> parts = new List<Part>();
 
     void Start()
     {
-        for (int i = 0; i < RingSpin.Length; i++)
+        // Each ring's outer radius is half its bounds' width (round, whatever its turn), its inner the next one's outer.
+        var outer = new float[RingCount + 1];
+        var rings = new Part[RingCount];
+        for (int i = 0; i < RingCount; i++)
         {
-            Add(transform.Find("CoreRing" + i), RingSpin[i], RingBob, RingBobPeriod, -i * RingWave);
-            // The light pool lies on the centre plate and goes up and down with it.
-            if (i == RingSpin.Length - 1)
-                Add(transform.Find("RingPool"), RingSpin[i], RingBob, RingBobPeriod, -i * RingWave);
+            rings[i] = Add(transform.Find("CoreRing" + i), RingSpin(i), 0, 1, 0);
+            if (rings[i] != null)
+                outer[i] = rings[i].t.GetComponent<Renderer>().bounds.extents.x;
         }
+        for (int i = 0; i < RingCount; i++)
+            if (rings[i] != null)
+                rings[i].radius = (outer[i] + outer[i + 1]) / 2;
         for (int i = 0; i < HoloSpin.Length; i++)
             Add(transform.Find("Holo" + i), HoloSpin[i], HoloBob, HoloBobPeriod, i * 2.1f);
         var orb = transform.Find("CoreGlass");
@@ -52,6 +73,15 @@ public class ZrCoreMotion : MonoBehaviour
                 if (p != null)
                     p.axis = axis.normalized;
             }
+    }
+
+    /// The waves' height at radius r, at time t (metres).
+    static float Wave(float r, float t)
+    {
+        float h = 0;
+        foreach (var w in Waves)
+            h += w.x * (0.75f + 0.25f * Mathf.Sin(0.2f * t + w.w)) * Mathf.Sin(2 * Mathf.PI / w.y * r + w.z * t + w.w);
+        return h * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(CalmInside, FullFrom, r));
     }
 
     Part Add(Transform t, float spin, float bob, float period, float phase)
@@ -76,7 +106,9 @@ public class ZrCoreMotion : MonoBehaviour
         foreach (var p in parts)
         {
             p.t.localRotation = Quaternion.AngleAxis(p.spin * time % 360f, p.axis) * p.rotation;
-            if (p.bob > 0)
+            if (p.radius >= 0)
+                p.t.localPosition = p.position + p.up * Wave(p.radius, time);
+            else if (p.bob > 0)
                 p.t.localPosition = p.position + p.up * (p.bob * Mathf.Sin(2 * Mathf.PI * time / p.period + p.phase));
         }
     }

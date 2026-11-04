@@ -399,8 +399,17 @@ desktop shell. Denied windows never leave the host (verified).
       turning against each other.
       Full bake the same night (8K deck, 384 samples, 26 min on the GTX 1660 Ti). Render scale back to 0.8 (it
       had been changed to 1.0 by accident, so the 6.8-7.1 ms above were measured at 1.56x the pixels).
-      Still to do: the orb and its platform toward the reference (materials, colour, brightness), the GPU check at
-      0.8, the 8K sky, the 6-panel measurement.
+      The orb and its platform toward the reference, 2026-11-04 over the user's headset checks (ARCHITECTURE
+      decisions, Hub centre): 36 one-piece rings of different widths, flush and stepping up toward the orb, in
+      BlenderKit's Black Opaque Glass, unbaked (all reflection), fine turned grooves in their shading so they read as
+      more; 16 dotted gold lights, white-hot inside, dots at random in place, size and brightness; the orb's glint on
+      them as a gold streak (anisotropic, held under gold so it never clips white); each ring rising and falling as
+      a whole with three waves running in toward the orb (per vertex, with small waves round the rings, it read as
+      a fluid: the user had it taken out). The orb with a thin gold fresnel, a cool highlight on top, the room
+      reflected, its underside lit by the glowing plate, and a flare where it meets the plate (`zr/Halo`).
+      Core triangles: rings 39k, lights 12k.
+      Still to do: the orb's inside (busier than the reference's clear glass), the GPU check at 0.8, the 8K sky, the
+      6-panel measurement.
 - [x] Look capture, 2026-11-03 (`./dev.sh look`): fixed viewpoints per environment (`Look.txt`) rendered in the editor
       at the Quest's quality level and 3x supersampled (the difference is a shimmer map), on the headset by `ZrLook`
       (the OS screenshot is black for the app; Vulkan needs the MSAA target resolved before readback), and

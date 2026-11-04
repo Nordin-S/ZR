@@ -25,7 +25,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: dad0de940a7b8591780a7d2afad7183f, type: 3}
+        m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Detail:
@@ -49,7 +49,7 @@ Material:
     - _Ambient: 1
     - _Blur: 2.5
     - _DetailGloss: 1
-    - _DetailNormal: 0.3
+    - _DetailNormal: 0.1
     - _DetailScale: 4
     - _Facing: 0.02
     - _Fresnel: 4
@@ -58,17 +58,22 @@ Material:
     - _ProbeFloor: 0
     - _ProbeRadius: 9
     - _Realtime: 0
-    - _SurfaceSpecular: 2
+    - _RoughMin: 0.12
+    - _SurfaceSpecular: 3.5
     - _UseSurfaces: 1
     m_Colors:
-    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _BaseColor: {r: 0, g: 0, b: 0, a: 1}
+    - _GlintAt: {r: 0, g: 1, b: 0, a: 0}
+    - _GlintColor: {r: 1, g: 0.6, b: 0.28, a: 1.3}
+    - _Grooves: {r: 0.03, g: 0.35, b: 0, a: 0}
     - _ProbeCenter: {r: 0, g: 1.5, b: 0, a: 0}
     - _SkyTint: {r: 0.6, g: 0.75, b: 1, a: 1}
     - _SurfaceAlbedo: {r: 1, g: 1, b: 1, a: 1}
     - _SurfaceMetal: {r: 1, g: 0.5, b: 1, a: 1}
     - _SurfaceNormal: {r: 0.25, g: 1.5, b: 2, a: 1}
-    - _SurfaceRough: {r: 2.2, g: 1, b: 2, a: 1}
-    - _SurfaceSize: {r: 7, g: 3, b: 1, a: 1}
-    - _SurfaceSlice: {r: 0, g: 7, b: 4, a: 0}
+    - _SurfaceRough: {r: 0.7, g: 1, b: 1, a: 1}
+    - _SurfaceSize: {r: 1, g: 3, b: 1, a: 1}
+    - _SurfaceSlice: {r: 5, g: 7, b: 4, a: 0}
+    - _Wave: {r: 0, g: 0, b: 0, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

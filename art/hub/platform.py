@@ -848,34 +848,97 @@ def wormhole(collection, around=96, along=64):
 
 # --- the core -----------------------------------------------------------------------------------------------------
 # After the user's reference image (2026-11-03): a glass orb of layered amber circuitry round a glowing chip, floating
-# just over a platform of machined rings in the ledge's well, with solid, dashed and dotted lines of light on and over
-# them, amber toward the orb and cyan-white outward. Each ring is its own object with its lights as a child, so Unity
-# can turn and lift them; the rings share one baked texture (BAKED: CoreRing?). The orb's parts are children of its
+# just over a platform of machined rings in the ledge's well, with solid, dashed and dotted lines of light in their
+# grooves and over them, all gold (since 2026-11-04). Each ring is its own object with its lights as a child, so Unity
+# can turn and lift them; the rings share one baked texture (BAKED: CoreRing*). The orb's parts are children of its
 # glass, so it moves as one.
 
 CORE_Z, CORE_R = 1.0, 0.6
-WHITE = (0.75, 0.92, 1.0)
 HOT = (1.0, 0.42, 0.08)
-# (outer radius, inner radius, top, thickness, metal, segments (count, gap in degrees) or None)
-RINGS = [
-    (2.85, 2.45, -0.16, 0.1, "dark", (24, 0.8)),
-    (2.4, 2.12, -0.1, 0.09, "steel", None),
-    (2.06, 1.62, -0.05, 0.1, "dark", (12, 1.2)),
-    (1.57, 1.36, 0.0, 0.08, "steel", None),
-    (1.3, 0.94, 0.05, 0.1, "dark", (36, 0.6)),
-    (0.9, 0.7, 0.09, 0.08, "steel", None),
-    (0.66, 0.0, 0.12, 0.1, "dark", None),
-]
-# Lines of light on the rings' tops: (radius, width, colour, dashes or 0 for solid, how much of it they fill).
-RING_LIGHTS = [
-    (2.78, 0.012, "white", 0, 0), (2.6, 0.03, "cyan", 240, 0.35), (2.48, 0.01, "cyan", 0, 0),
-    (2.26, 0.04, "white", 96, 0.12), (2.0, 0.012, "cyan", 0, 0), (1.8, 0.03, "amber", 180, 0.4),
-    (1.66, 0.008, "amber", 0, 0), (1.46, 0.05, "amber", 72, 0.08), (1.22, 0.012, "amber", 0, 0),
-    (1.08, 0.03, "amber", 300, 0.3), (0.98, 0.008, "hot", 0, 0), (0.8, 0.02, "hot", 0, 0),
-    (0.56, 0.012, "hot", 0, 0), (0.42, 0.03, "amber", 120, 0.5),
-]
+# The core's own palette, after the reference's (2026-11-03, the user: the colours and brightness didn't match it):
+# gold rather than orange, white-hot at the centre.
+GOLD = (1.0, 0.55, 0.15)
+WHITE_HOT = (1.0, 0.7, 0.35)
+# The rings, outer to inner (2026-11-04, the user's calls): 36 of them, of different widths, each one piece, flush
+# against the next and a step higher (the steps differ too), so the platform rises in many narrow plates toward the
+# orb; each ring turns on its own and rises and falls as one piece with the waves running in toward the orb
+# (ZrCoreMotion). Seen only from above: no bottoms. Inner walls, though: a ring lifted above the next shows its inner
+# wall to someone across the platform.
+RING_COUNT, RING_OUTER, RING_CENTRE = 36, 2.85, 0.45
+RING_TOP, RING_RISE = -0.16, 0.28
+# One light on 16 of them, near the ring's inner edge, at the foot of the next step: a dotted ring, its dots at random,
+# of random sizes and brightness. None on the centre plate, which holds the light pool.
+LIT_RINGS = 16
+LIGHT_IN = 0.022
+
+
+def rings_spec():
+    """(outer radius, inner radius, top, thickness) per ring, outer to inner; the last the centre plate. Widths and
+    steps at random (seeded), scaled to fill the platform's width and rise."""
+    import random
+
+    rng = random.Random(5)
+    n = RING_COUNT - 1
+    widths = [rng.uniform(0.3, 1.0) ** 1.5 for _ in range(n)]
+    steps = [rng.uniform(0.4, 1.0) for _ in range(n)]
+    widths = [w / sum(widths) * (RING_OUTER - RING_CENTRE) for w in widths]
+    steps = [x / sum(steps) * RING_RISE for x in steps]
+    out, ro, top = [], RING_OUTER, RING_TOP
+    for k in range(RING_COUNT):
+        ri = ro - widths[k] if k < n else 0.0
+        # The outermost reaches down into the ledge's well; the others only need to cover the steps under the wave.
+        out.append((ro, ri, top, 0.1 if k == 0 else 0.05))
+        if k < n:
+            ro, top = ri, top + steps[k]
+    return out
+
+
+def lit_rings():
+    """Which rings carry a light: 16 spread across the platform, the widest of each stretch, so it fits."""
+    n = RING_COUNT - 1
+    out = []
+    for j in range(LIT_RINGS):
+        stretch = range(j * n // LIT_RINGS, (j + 1) * n // LIT_RINGS)
+        out.append(max(stretch, key=lambda k: RINGS[k][0] - RINGS[k][1]))
+    return set(out)
+
+
+RINGS = rings_spec()
 # Holograms floating over the rings, turning on their own: (radius, height, colour, dashes, fill).
-HOLOS = [(1.9, 0.18, "cyan", 360, 0.3), (1.35, 0.24, "amber", 64, 0.6), (2.5, 0.08, "white", 18, 0.85)]
+HOLOS = [(1.9, 0.18, "dim", 360, 0.3), (1.35, 0.24, "amber", 64, 0.6), (2.5, 0.08, "dim", 18, 0.85)]
+
+
+def ring_profile(ri, ro, top, t):
+    """The (r, z) section of a ring, walked as lathe() wants an open one to face out and up: up the outside, over the
+    chamfered edges (so that they catch the light), inward over the top and down the inside; the centre plate ends on
+    the axis."""
+    e = 0.004
+    prof = [(ro, top - t), (ro, top - e), (ro - e, top)]
+    return prof + ([(ri + e, top), (ri, top - e), (ri, top - t)] if ri > 0 else [(0.0, top)])
+
+
+def dots(m, r, z, rng, inward, tiers):
+    """A dotted light round radius r: dots and short dashes at random along it, of random length, width and
+    brightness, each white-hot along its middle like neon (its middle third in the brighter material). `inward` (0 at
+    the outer ring, 1 at the orb) makes them brighter and more of them toward the orb; `tiers` the materials' indices
+    (dim, amber, hot)."""
+    dim, amber, hot = tiers
+    around = 2 * math.pi * r
+    for _ in range(rng.randint(round(around / (0.3 - 0.15 * inward)), round(around / 0.05))):
+        a = rng.uniform(0, 360)
+        length = rng.uniform(0.005, 0.025)
+        width = rng.uniform(0.006, 0.018)
+        x = rng.random()
+        edge, core_ = (dim, dim) if x < 0.5 - 0.3 * inward else (dim, amber) if x < 0.85 - 0.2 * inward else (amber, hot)
+        third = width / 3
+        # One quad a strip: a dot is short enough that its curve doesn't show (16 of them make 2000-odd dots).
+        a0, a1 = math.radians(a), math.radians(a + length / around * 360)
+        for lo, hi, mat in ((r - 1.5 * third, r - 0.5 * third, edge), (r - 0.5 * third, r + 0.5 * third, core_),
+                            (r + 0.5 * third, r + 1.5 * third, edge)):
+            # Wound to face up, as lathe() winds an open profile walked inward.
+            m.add([(hi * math.cos(a0), hi * math.sin(a0), z), (hi * math.cos(a1), hi * math.sin(a1), z),
+                   (lo * math.cos(a1), lo * math.sin(a1), z), (lo * math.cos(a0), lo * math.sin(a0), z)],
+                  [(0, 1, 2, 3)], mat)
 
 
 class Mesh:
@@ -910,8 +973,12 @@ def lathe(profile, segments=192, arcs=None, closed=True):
     pieces round the circle, like a machined ring in segments, each capped."""
     verts, faces = [], []
     full = arcs is None
-    pieces = [(0.0, 360.0)] if full else [
-        (i * 360 / arcs[0] + arcs[1] / 2, (i + 1) * 360 / arcs[0] - arcs[1] / 2) for i in range(arcs[0])]
+    if full:
+        pieces = [(0.0, 360.0)]
+    elif isinstance(arcs, list):
+        pieces = arcs  # explicit (from, to) degrees
+    else:
+        pieces = [(i * 360 / arcs[0] + arcs[1] / 2, (i + 1) * 360 / arcs[0] - arcs[1] / 2) for i in range(arcs[0])]
     m = len(profile)
     for a0, a1 in pieces:
         n = segments if full else max(4, round(segments * (a1 - a0) / 360))
@@ -1106,7 +1173,7 @@ def pool_shader(nt):
     coord = nt.nodes.new("ShaderNodeTexCoord")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(coord.outputs["UV"], sep.inputs["Vector"])
-    f = math_chain(nt, sep.outputs["X"], [("SUBTRACT_FROM", 1.0), ("POWER", 2.0), ("MULTIPLY", 16.0)])
+    f = math_chain(nt, sep.outputs["X"], [("SUBTRACT_FROM", 1.0), ("POWER", 5.0), ("MULTIPLY", 20.0)])
     e = emission(nt, HOT, 1.0)
     nt.links.new(f, e.inputs["Strength"])
     return e.outputs["Emission"]
@@ -1115,42 +1182,39 @@ def pool_shader(nt):
 def core(collection):
     import numpy as np
 
+    import random
+
     lit = {
-        "cyan": material("RingCyan", lambda nt: emission(nt, CYAN, 3.0).outputs["Emission"]),
-        "white": material("RingWhite", lambda nt: emission(nt, WHITE, 3.0).outputs["Emission"]),
-        "amber": material("RingAmber", lambda nt: emission(nt, (1.0, 0.36, 0.05), 2.5).outputs["Emission"]),
-        "hot": material("RingHot", lambda nt: emission(nt, HOT, 6.0).outputs["Emission"]),
+        "dim": material("RingDim", lambda nt: emission(nt, GOLD, 1.6).outputs["Emission"]),
+        "amber": material("RingAmber", lambda nt: emission(nt, GOLD, 3.0).outputs["Emission"]),
+        "hot": material("RingHot", lambda nt: emission(nt, WHITE_HOT, 6.0).outputs["Emission"]),
     }
-    colours = list(lit)
-    metals = {
-        "dark": material("RingDark", lambda nt: principled(nt, (0.03, 0.035, 0.045), 0.18, 1.0).outputs["BSDF"]),
-        "steel": material("RingSteel", lambda nt: principled(nt, (0.32, 0.34, 0.38), 0.28, 1.0).outputs["BSDF"]),
-    }
+    tiers = (0, 1, 2)
+    metal = material("RingMetal", lambda nt: principled(nt, (0.02, 0.02, 0.025), 0.05, 0.7).outputs["BSDF"])
     rings = []
-    for i, (ro, ri, top, t, metal, arcs) in enumerate(RINGS):
-        e = 0.012
-        if ri > 0:
-            prof = [(ri, top - t), (ro, top - t), (ro, top - e), (ro - e, top), (ri + e, top), (ri, top - e)]
-        else:
-            prof = [(0.0, top - t), (ro, top - t), (ro, top - e), (ro - e, top), (0.0, top)]
+    rng = random.Random(11)
+    lit_set = lit_rings()
+    for i, (ro, ri, top, t) in enumerate(RINGS):
+        # Each step of its section a strip of its own, so that shaded smooth it is round along the circle (a mirror
+        # shows every facet) and still sharp at its edges.
         m = Mesh()
-        m.add(*lathe(prof, arcs=arcs, closed=ri > 0))
-        rings.append(m.make(f"CoreRing{i}", [metals[metal]], collection, smooth=False))
-    # Each ring's lights, on its top, as its child.
-    lights = [Mesh() for _ in RINGS]
-    for r, w, col, dashes, duty in RING_LIGHTS:
-        i = min(range(len(RINGS)), key=lambda j: 0 if RINGS[j][1] <= r <= RINGS[j][0] else
-                min(abs(r - RINGS[j][0]), abs(r - RINGS[j][1])))
-        lights[i].add(*ring_line(r, w, RINGS[i][2] + 0.003, dashes, duty), colours.index(col))
-    for i, m in enumerate(lights):
-        if m.faces:
-            m.make(f"RingLights{i}", list(lit.values()), collection, parent=rings[i])
+        prof = ring_profile(ri, ro, top, t)
+        # Segments by radius: the same chord length on every ring, 192 round the outermost.
+        segments = max(48, round(192 * ro / RING_OUTER))
+        for a, b in zip(prof, prof[1:]):
+            m.add(*lathe([a, b], segments=segments, closed=False))
+        ring = m.make(f"CoreRing{i}", [metal], collection)
+        rings.append(ring)
+        if i in lit_set:
+            lights = Mesh()
+            dots(lights, ri + min(LIGHT_IN, (ro - ri) / 2), top + 0.0025, rng, i / (len(RINGS) - 1), tiers)
+            lights.make(f"RingLights{i}", list(lit.values()), collection, parent=ring)
     for j, (r, z, col, dashes, duty) in enumerate(HOLOS):
         m = Mesh()
         m.add(*ring_line(r, 0.008, z, dashes, duty))
         m.make(f"Holo{j}", [lit[col]], collection)
-    # The light pool on the centre plate, its UV's u the radius.
-    pool_r, pool_z = 0.3, RINGS[-1][2] + 0.0035
+    # The light pool on the centre plate, its UV's u the radius: hot under the orb, spreading over the inner grooves.
+    pool_r, pool_z = 0.5, RINGS[-1][2] + 0.0035
     m = Mesh()
     m.add(*lathe([(pool_r, pool_z), (0.0, pool_z)], closed=False))
     pool = m.make("RingPool", [material("RingPool", pool_shader)], collection)
@@ -1171,12 +1235,12 @@ def core(collection):
     for name, r, img, strength, turn in (("CoreShell1", CORE_R * 0.8, a, 2.6, 45), ("CoreShell2", CORE_R * 0.55, b, 2.2, 0)):
         m = Mesh()
         m.add(*sphere(r))
-        m.make(name, [material(name, circuit_shader(img, r, (1.0, 0.38, 0.05), strength, False))], collection,
+        m.make(name, [material(name, circuit_shader(img, r, GOLD, strength, False))], collection,
                parent=glass).rotation_euler = (0, 0, math.radians(turn))
     m = Mesh()
     m.add(*cube(0.035))
     chip = material("CoreChip", lambda nt: emission(nt, HOT, 10.0).outputs["Emission"])
-    frame = material("CoreFrame", lambda nt: emission(nt, (1.0, 0.36, 0.05), 3.5).outputs["Emission"])
+    frame = material("CoreFrame", lambda nt: emission(nt, GOLD, 3.5).outputs["Emission"])
     m.make("CoreChip", [chip], collection, parent=glass, smooth=False)
     for i, half in enumerate((0.1, 0.14, 0.19)):
         m = Mesh()
@@ -1192,14 +1256,15 @@ def core(collection):
         m.add([tuple(p + q) for q in np.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1),
                                                  (0, 0, -1)]) * size],
               [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)])
-    m.make("CoreSparks", [material("CoreSpark", lambda nt: emission(nt, (1.0, 0.45, 0.1), 14.0).outputs["Emission"])],
+    m.make("CoreSparks", [material("CoreSpark", lambda nt: emission(nt, WHITE_HOT, 14.0).outputs["Emission"])],
            collection, parent=glass, smooth=False)
     m = Mesh()
     m.add(*sphere(0.12, 32, 16))
     m.make("ChipBloom", [material("ChipBloom", bloom_shader(2.5, 3.0))], collection, parent=glass)
     # The orb's light on the rings and the ledge (on the Quest the rings carry it in their bake).
     spill = bpy.data.lights.get("CoreSpill") or bpy.data.lights.new("CoreSpill", "POINT")
-    spill.color, spill.energy, spill.shadow_soft_size = (1.0, 0.45, 0.12), 40.0, 0.25
+    # Strong, as in the reference, where the inner rings are lit gold by it.
+    spill.color, spill.energy, spill.shadow_soft_size = (1.0, 0.6, 0.25), 50.0, 0.25
     light = bpy.data.objects.new("CoreSpill", spill)
     light.location = (0, 0, CORE_Z - CORE_R - 0.15)
     collection.objects.link(light)
@@ -1276,12 +1341,12 @@ def build():
 
 # --- bake and export ----------------------------------------------------------------------------------------------
 
-# What gets a baked texture, at what size: an object, or a pattern of them sharing one (the core's rings, which Unity
-# moves apart). The glow strips, the force field, the wormhole and the orb are drawn unlit in Unity from their own colours and
-# textures, so they need none.
+# What gets a baked texture, at what size: an object, or a pattern of them sharing one. The glow strips, the force field,
+# the wormhole and the orb are drawn unlit in Unity from their own colours and textures, so they need none; nor do the
+# core's rings since 2026-11-04 (the user's call): black glass, whose look is all reflection, which zr/BakedGloss
+# draws (surfaces() still gives them their kind and UVs).
 BAKED = [("PlatformDeck", "PlatformDeckLit", 8192), ("PlatformCanopy", "PlatformCanopyLit", 4096),
-         ("PlatformCeiling", "PlatformCeilingLit", 4096), ("PlatformUnderside", "PlatformUndersideLit", 1024),
-         ("CoreRing?", "PlatformRingsLit", 2048)]
+         ("PlatformCeiling", "PlatformCeilingLit", 4096), ("PlatformUnderside", "PlatformUndersideLit", 1024)]
 
 # Baked light goes into 8-bit textures shown as is, so what is brighter than white would clip flat around every
 # light. Above KNEE it rolls off toward white instead, keeping the falloff's shape.
@@ -1418,8 +1483,11 @@ def bake_glow(objs, hdr):
 # are kept as a kind but no face takes them since 2026-11-03 (kind_of).
 # (slug, metres per repeat, how much of its colour it keeps: the deck stays a dark one, how much of its metallic: a
 # pure metal has no diffuse light to bake, so its surfaces would bake black and show nothing but the blurred probe)
-KINDS = [("glossy-black-metal", 7.0, 1.0, 1.0), ("gloss-panels", 3.0, 1.0, 0.5), ("brushed-black", 1.0, 1.0, 1.0)]
-FLOOR, PANELS, TRIM = range(3)
+# The core's rings (2026-11-04, the user's pick): Black Opaque Glass. It shares the floor's vertex colour:
+# zr/BakedGloss on the rings' own material picks its slice for that.
+KINDS = [("glossy-black-metal", 7.0, 1.0, 1.0), ("gloss-panels", 3.0, 1.0, 0.5), ("brushed-black", 1.0, 1.0, 1.0),
+         ("black-glass", 1.0, 1.0, 1.0)]
+FLOOR, PANELS, TRIM, RING = range(4)
 CACHE = REPO + "/art/hub/cache"
 # What kind_material() brought in, for bake() to remove again: BlenderKit's licence doesn't let hub.blend, which is in
 # git, carry the materials themselves.
@@ -1427,11 +1495,8 @@ APPENDED = []
 
 
 def kind_of(obj, mat):
-    # The core's rings: polished black like the floor, and brushed.
-    if mat == "RingDark":
-        return FLOOR
-    if mat == "RingSteel":
-        return TRIM
+    if mat == "RingMetal":
+        return RING
     # The pillars and the ceiling the floor's polished black too, the roof's beams and the conduits brushed (2026-11-03,
     # the user's call: the gloss panels read as concrete).
     if mat == "PlatformObsidian":
@@ -1441,12 +1506,13 @@ def kind_of(obj, mat):
     return None
 
 
-def surfaces(obj):
+def surfaces(obj, bake=True):
     """Gives each face that takes a material its kind and a mapping, and the kind's material for the bake: a colour per
     face (R floor, G panels, B trim; black for none, 0 and 1 only, so no colour conversion changes them), kept for
     zr/BakedGloss, and UVs in metres, planar per face, along the floor or else level and up the face, so the
     materials keep their real size and run level around the pillars. A panel face starts its repeat at its corner and
-    stretches it a little to fit a whole number, so the material's panel seams meet the face's edges."""
+    stretches it a little to fit a whole number, so the material's panel seams meet the face's edges. Not for a bake:
+    the faces keep their own materials."""
     me = obj.data
     colors = me.color_attributes.get("Surface") or me.color_attributes.new("Surface", "BYTE_COLOR", "CORNER")
     uv = me.uv_layers.get("SurfaceUV") or me.uv_layers.new(name="SurfaceUV")
@@ -1455,7 +1521,7 @@ def surfaces(obj):
         kind = kind_of(obj.name, obj.material_slots[poly.material_index].material.name)
         c = [0, 0, 0, 1]
         if kind is not None:
-            c[kind] = 1
+            c[FLOOR if kind == RING else kind] = 1
         n = poly.normal
         if abs(n.z) > 0.9:
             t, b = Vector((1, 0, 0)), Vector((0, 1, 0))
@@ -1464,16 +1530,33 @@ def surfaces(obj):
             b = n.cross(t)
         ps = [me.vertices[me.loops[li].vertex_index].co for li in poly.loop_indices]
         us, vs = [p.dot(t) for p in ps], [p.dot(b) for p in ps]
+        if kind == RING:
+            us, vs = turned(ps, n)
         if kind == PANELS:
             us, vs = fit(us, KINDS[PANELS][1]), fit(vs, KINDS[PANELS][1])
         for li, u, v in zip(poly.loop_indices, us, vs):
             colors.data[li].color = c
             uv.data[li].uv = (u, v)
-        if kind is not None:
+        if kind is not None and bake:
             if kind not in slots:
                 me.materials.append(kind_material(kind))
                 slots[kind] = len(me.materials) - 1
             poly.material_index = slots[kind]
+
+
+def turned(ps, n):
+    """UVs for a turned ring: u round it, v across (outward on a top, up a side), in metres, with a whole number of
+    metres round the circle at the face's radius, so the metal's brushing meets itself where the circle closes."""
+    rm = sum(math.hypot(p.x, p.y) for p in ps) / len(ps)
+    k = max(1, round(2 * math.pi * rm)) / (2 * math.pi)
+    a0 = math.atan2(ps[0].y, ps[0].x)
+    us, vs = [], []
+    for p in ps:
+        a = math.atan2(p.y, p.x)
+        a = a0 + (a - a0 + math.pi) % (2 * math.pi) - math.pi
+        us.append(k * a)
+        vs.append(math.hypot(p.x, p.y) if abs(n.z) > 0.5 else p.z)
+    return us, vs
 
 
 def fit(xs, size):
@@ -1557,6 +1640,12 @@ def bake(samples=384, draft=False, sizes=None):
     bk = sc.render.bake
     bk.margin = 16
     done = {}
+    # The core's rings, unbaked: their UV0 unused (zr/BakedGloss reads the kind's UVs from UV1).
+    for obj in sc.objects:
+        if obj.name.startswith("CoreRing"):
+            if not obj.data.uv_layers:
+                obj.data.uv_layers.new(name="UVMap")
+            surfaces(obj, bake=False)
     for name, image, size in BAKED:
         size = (sizes or {}).get(name, size)
         if draft:
@@ -1629,7 +1718,7 @@ def export():
     bpy.ops.export_scene.fbx(filepath=f"{UNITY}/Platform.fbx", use_selection=True, object_types={"MESH"},
                              mesh_smooth_type="FACE", path_mode="STRIP", embed_textures=False)
     import shutil
-    for name in ["PlatformDeckLit", "PlatformCanopyLit", "PlatformCeilingLit", "PlatformUndersideLit", "PlatformRingsLit",
+    for name in ["PlatformDeckLit", "PlatformCanopyLit", "PlatformCeilingLit", "PlatformUndersideLit",
                  "CoreCircuitA", "CoreCircuitB"]:
         shutil.copy(f"{TEXTURES}/{name}.png", f"{UNITY}/{name}.png")
     return "exported"

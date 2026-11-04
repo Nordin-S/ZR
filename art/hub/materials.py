@@ -36,7 +36,8 @@ SURFACES = [
     ("scifi-panel-15", "383a0385-a2e7-4f23-b15f-96832c7f9ac1", 2.0),   # Sci-Fi Panel 15
     ("scifi-panel-16", "4a5576ae-d79b-4cfa-935d-a99d72f3b13c", 3.0),   # Sci-Fi Panel 16
     ("brushed-black", "e20f7e83-3e97-4caa-9429-b8b99708898a", 1.0),    # Brushed black metal
-    ("metal-grate", "1d27a308-367d-4f3b-bec3-8c26bde21d52", 1.0),      # Metal Grate Floor (procedural)
+    # Black Opaque Glass in the unused Metal Grate's slot: the core's rings (2026-11-04, the user's pick).
+    ("black-glass", "93a259ce-bdeb-48b9-b6b5-4e9d00df1c41", 1.0),
     ("scifi-vent-3", "4b100c24-a9a2-4207-b380-5aa1aa562a2b", 3.0),     # Sci-Fi Vent3, Free poly
     ("gloss-panels", "d339bb1f-b7f5-43cc-a115-be3e9cc6495b", 3.0),     # Sci-Fi Dark Gloss Panels
 ]

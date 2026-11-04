@@ -63,6 +63,7 @@ Material:
     - _ProbeFloor: 0
     - _ProbeRadius: 9
     - _Realtime: 0
+    - _RoughMin: 0
     - _StencilRef: 0
     - _SurfaceGloss: 0.6
     - _SurfaceNormal: 1
@@ -71,6 +72,9 @@ Material:
     - _UseSurfaces: 1
     m_Colors:
     - _BaseColor: {r: 2, g: 2, b: 2, a: 1}
+    - _GlintAt: {r: 0, g: 1, b: 0, a: 0}
+    - _GlintColor: {r: 0, g: 0, b: 0, a: 0}
+    - _Grooves: {r: 0, g: 0, b: 0, a: 0}
     - _ProbeCenter: {r: 0, g: 1.5, b: 0, a: 0}
     - _SkyTint: {r: 0.6, g: 0.75, b: 1, a: 1}
     - _SurfaceAlbedo: {r: 1, g: 1, b: 1, a: 1}
@@ -80,5 +84,6 @@ Material:
     - _SurfaceRough: {r: 2.2, g: 1, b: 2, a: 1}
     - _SurfaceSize: {r: 7, g: 3, b: 1, a: 1}
     - _SurfaceSlice: {r: 0, g: 7, b: 4, a: 0}
+    - _Wave: {r: 0, g: 0, b: 0, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

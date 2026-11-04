@@ -3,6 +3,8 @@
 // its own light and darkens what is behind it by _Smoke (0 for the additive shells), so the shells need no sorting
 // against each other beyond their render queue (inner first). The circuit mask is box-projected in object space, as
 // Blender's Image Texture does it, scaled by the shell's radius (set by the import from the mesh's bounds).
+// The glass, after the user's reference (2026-11-03): clear, reflecting the room (the Hub's probe, by fresnel, which
+// also hides what is behind it as much), and lit gold along its bottom by the light pool under it.
 Shader "zr/Core"
 {
     Properties
@@ -17,6 +19,12 @@ Shader "zr/Core"
         _RimPower ("Rim power", Float) = 6
         _RimColor ("Rim colour", Color) = (0.55, 0.85, 1, 1)
         _Smoke ("How much of what is behind it is hidden", Range(0, 1)) = 0
+        _Env ("Reflected room (cube)", Cube) = "black" {}
+        _EnvStrength ("Reflection", Range(0, 4)) = 0
+        _Warm ("Light from below", Color) = (1, 0.6, 0.25, 1)
+        _WarmStrength ("Light from below strength", Range(0, 4)) = 0
+        _Key ("Highlight from above", Color) = (0.75, 0.9, 1, 1)
+        _KeyStrength ("Highlight strength", Range(0, 4)) = 0
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 0
     }
     SubShader
@@ -46,9 +54,16 @@ Shader "zr/Core"
                 half _RimPower;
                 half4 _RimColor;
                 half _Smoke;
+                half _EnvStrength;
+                half4 _Warm;
+                half _WarmStrength;
+                half4 _Key;
+                half _KeyStrength;
             CBUFFER_END
             TEXTURE2D(_Circuit);
             SAMPLER(sampler_Circuit);
+            TEXTURECUBE(_Env);
+            SAMPLER(sampler_Env);
 
             struct Attributes
             {
@@ -97,13 +112,34 @@ Shader "zr/Core"
 
             half4 frag(Varyings i, bool front : SV_IsFrontFace) : SV_Target
             {
-                half facing = saturate(abs(dot(normalize(i.normalWS), normalize(i.viewWS))));
+                half3 n = normalize(i.normalWS);
+                half3 view = normalize(i.viewWS);
+                half facing = saturate(abs(dot(n, view)));
                 half3 light = _Color.rgb * _Strength * circuit(i.positionOS, normalize(i.normalOS));
                 light *= _Facing > 0 ? pow(facing, _Facing) : 1;
                 light *= _Radial > 0 ? pow(saturate(1 - i.uv.x), _Radial) : 1;
-                // The rim on the front only: from behind, through the glass, it would haze the whole orb.
-                light += front ? _RimColor.rgb * _Rim * pow(1 - facing, _RimPower) : 0;
-                return half4(light, _Smoke);
+                half alpha = _Smoke;
+                // The rim, reflection and light from below on the front only: from behind, through the glass, they
+                // would haze the whole orb.
+                if (front)
+                {
+                    light += _RimColor.rgb * _Rim * pow(1 - facing, _RimPower);
+                    half fresnel = 0.04 + 0.96 * pow(1 - facing, 5);
+                    half3 r = reflect(-view, n);
+                    // The room reflected, more on its upper half, which looks up at the lit ceiling; the lower half
+                    // sees the dark floor and is left to the light from below.
+                    half upper = saturate(n.y + 0.3);
+                    half3 env = SAMPLE_TEXTURECUBE_LOD(_Env, sampler_Env, r, 0).rgb;
+                    light += env * fresnel * _EnvStrength * upper;
+                    // A broad cool highlight where it mirrors the light overhead (the wormhole), as the reference's
+                    // glass shows at its top.
+                    half key = saturate(dot(r, normalize(float3(-0.35, 1, -0.25))));
+                    light += _Key.rgb * _KeyStrength * (pow(key, 24) * 1.5 + pow(key, 4) * fresnel);
+                    alpha = saturate(alpha + fresnel * _EnvStrength * 0.5 * upper);
+                    half below = saturate(-n.y);
+                    light += _Warm.rgb * _WarmStrength * below * below * (0.3 + 0.7 * pow(1 - facing, 2));
+                }
+                return half4(light, alpha);
             }
             ENDHLSL
         }
