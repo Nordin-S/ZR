@@ -71,7 +71,6 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     let status = status::watch(&policy);
     let windows = windows::watch(policy, targets)?;
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
-    crate::scene::serve(windows.clone());
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),
         Err(e) => {
@@ -85,6 +84,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     if let Some(h) = &headless {
         spawn_adopter(windows.clone(), h.clone(), layout.clone());
     }
+    crate::scene::serve(windows.clone(), headless.clone());
     spawn_exit(exits, headless.clone());
     println!(
         "listening on port {port} (USB: adb reverse tcp:{port} tcp:{port}; Wi-Fi: this host's address)"
@@ -800,7 +800,9 @@ fn spawn_input(
                     },
                     Some(pointer),
                 ) => pointer.scroll(vertical.into(), horizontal.into()),
-                (Input::Resize { w, h }, _) => resize(&identifier, headless.as_deref(), w, h),
+                (Input::Resize { w, h }, _) => {
+                    resize(&identifier, headless.as_deref(), w, h).map(|_| ())
+                }
                 (_, None) => continue,
             };
             match result {
@@ -818,8 +820,13 @@ fn spawn_input(
 }
 
 /// Only windows zr-host moved to zr-0 follow their panel's size: on a physical monitor, resizing one would
-/// rearrange the user's own layout.
-fn resize(identifier: &str, headless: Option<&Headless>, w: u16, h: u16) -> anyhow::Result<()> {
+/// rearrange the user's own layout. Returns where the window now is, cut to what fits on zr-0.
+pub(crate) fn resize(
+    identifier: &str,
+    headless: Option<&Headless>,
+    w: u16,
+    h: u16,
+) -> anyhow::Result<hyprland::Rect> {
     if !headless.is_some_and(|z| z.holds(identifier)) {
         bail!(
             "resize to {w}x{h} refused: [{identifier}] is not on {}, so it keeps its size",
@@ -835,7 +842,7 @@ fn resize(identifier: &str, headless: Option<&Headless>, w: u16, h: u16) -> anyh
         "[{identifier}] resize to {w}x{h} requested, placed at {:.0},{:.0} {:.0}x{:.0}",
         at.x, at.y, at.w, at.h
     );
-    Ok(())
+    Ok(at)
 }
 
 /// The window's position is asked fresh each time, since it can move without a new HELLO; its size comes from

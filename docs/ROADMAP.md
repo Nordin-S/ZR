@@ -466,8 +466,12 @@ desktop shell. Denied windows never leave the host (verified).
       in tracking space); the scene adds each panel's direction from the head (azimuth, negative left; elevation;
       distance). `move_panel` (direction and distance from the head, facing the user; sent as PLACE, answered with
       PLACED so the layout keeps it) and `show_window`. Checked live without the headset: show and hide moved a test
-      window off zr-0 and back, and a move was refused while the headset wasn't reporting. Headset side not yet
-      checked. Not yet: operating apps, pixels)
+      window off zr-0 and back, and a move was refused while the headset wasn't reporting. On the headset, with
+      the user in it: "what's on my left panel?" answered from VIEW (named, since visible to AI; the other panel
+      stayed unnamed), panels put side by side and swapped, and each move saved to the layout and restored on the
+      next run. `move_panel` also sizes (`width_m`/`height_m`, one keeps the aspect): zr-host resizes the window
+      at the headset's 0.625 mm per px; two panels sized to a 32" TV came back as 0.708 x 0.398 m. Not yet:
+      operating apps, pixels)
 - [x] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
       (2026-11-04, wire v10: WINDOW carries `ai`, the headset's AI message is the only way to change it. Each window
       has its own hand-menu page (On a panel, Visible to AI); a visible window's panel shows a breathing gold

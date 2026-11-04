@@ -3,19 +3,29 @@
 //!
 //! Privacy is enforced here, not in `zr-mcp` or on the headset: a window's title goes out only while the user has
 //! made that window visible to AI (`ai_visible`, set only from the headset). Denied windows never reach the registry,
-//! so they never appear at all. Nothing here can change what is visible. AI may move panels and show or hide
-//! windows on them, which reveals nothing of their content.
+//! so they never appear at all. Nothing here can change what is visible. AI may move and size panels and show or
+//! hide windows on them, which reveals nothing of their content.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
+use crate::hyprland;
 use crate::layout::Pose;
 use crate::windows::{self, Panel, Window};
+use crate::zr0::Headless;
+
+/// Panel metres per logical window pixel, as the headset sizes panels (ZrStream.metersPerPixel): a panel's size is
+/// its window's, so text keeps one physical size, and sizing a panel means resizing its window.
+const METERS_PER_PIXEL: f64 = 0.000625;
+/// The window sizes the headset lets the user drag a panel to (PanelResize in ZrStream.cs), in logical px.
+const MIN_PX: (f64, f64) = (320.0, 200.0);
+const MAX_PX: (f64, f64) = (3072.0, 1728.0);
 
 pub fn path() -> anyhow::Result<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").context("no XDG_RUNTIME_DIR")?;
@@ -23,7 +33,7 @@ pub fn path() -> anyhow::Result<PathBuf> {
 }
 
 /// Serve the scene on its own thread. A failure to set up leaves zr-host streaming without it.
-pub fn serve(windows: windows::Shared) {
+pub fn serve(windows: windows::Shared, headless: Option<Arc<Headless>>) {
     let listener = match listen() {
         Ok(l) => l,
         Err(e) => return println!("scene: not served ({e:#}); AI can't read the scene"),
@@ -32,8 +42,9 @@ pub fn serve(windows: windows::Shared) {
         for sock in listener.incoming() {
             let Ok(sock) = sock else { continue };
             let windows = windows.clone();
+            let headless = headless.clone();
             std::thread::spawn(move || {
-                if let Err(e) = answer(sock, &windows) {
+                if let Err(e) = answer(sock, &windows, headless.as_deref()) {
                     println!("scene: client: {e:#}");
                 }
             });
@@ -56,14 +67,17 @@ fn listen() -> anyhow::Result<UnixListener> {
     Ok(listener)
 }
 
-fn answer(sock: UnixStream, windows: &windows::Shared) -> anyhow::Result<()> {
+fn answer(
+    sock: UnixStream,
+    windows: &windows::Shared,
+    headless: Option<&Headless>,
+) -> anyhow::Result<()> {
     let mut out = sock.try_clone()?;
     for line in BufReader::new(sock).lines() {
         let line = line?;
         let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(req) => {
-                request(windows, &req).unwrap_or_else(|e| json!({ "error": format!("{e:#}") }))
-            }
+            Ok(req) => request(windows, headless, &req)
+                .unwrap_or_else(|e| json!({ "error": format!("{e:#}") })),
             Err(e) => json!({ "error": format!("not JSON: {e}") }),
         };
         writeln!(out, "{reply}")?;
@@ -71,7 +85,11 @@ fn answer(sock: UnixStream, windows: &windows::Shared) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn request(windows: &windows::Shared, req: &Value) -> anyhow::Result<Value> {
+fn request(
+    windows: &windows::Shared,
+    headless: Option<&Headless>,
+    req: &Value,
+) -> anyhow::Result<Value> {
     let id = || -> anyhow::Result<u32> {
         let id = req["window"].as_u64().context("no window id")?;
         u32::try_from(id).context("window id out of range")
@@ -79,9 +97,10 @@ fn request(windows: &windows::Shared, req: &Value) -> anyhow::Result<Value> {
     let number = |key: &str| req[key].as_f64().with_context(|| format!("no {key}"));
     match req["op"].as_str() {
         Some("windows") => Ok(scene(&windows.lock().unwrap())),
-        // Moving or showing a panel reveals nothing of a window, so neither needs it visible to AI.
+        // Moving, sizing or showing a panel reveals nothing of a window, so none needs it visible to AI.
         Some("move") => {
-            let (az, el, d) = (
+            let (id, az, el, d) = (
+                id()?,
                 number("azimuth_deg")?,
                 number("elevation_deg")?,
                 number("distance_m")?,
@@ -92,13 +111,32 @@ fn request(windows: &windows::Shared, req: &Value) -> anyhow::Result<Value> {
             {
                 bail!("azimuth must be -180..180, elevation -60..60, distance 0.3..8 m");
             }
-            let mut w = windows.lock().unwrap();
-            let head = w
-                .view()
-                .context("the headset isn't reporting where the user is")?
-                .head;
-            w.place(id()?, facing(&head, az, el, d))?;
-            Ok(json!({ "ok": true }))
+            let size = (req["width_m"].as_f64(), req["height_m"].as_f64());
+            let (identifier, pose) = {
+                let w = windows.lock().unwrap();
+                let identifier = w
+                    .shown(id)
+                    .with_context(|| format!("window {id} isn't on a panel"))?;
+                let head = w
+                    .view()
+                    .context("the headset isn't reporting where the user is")?
+                    .head;
+                (identifier, facing(&head, az, el, d))
+            };
+            let mut reply = json!({ "ok": true });
+            // Sized first, so the pose the headset echoes back is saved with the new size. Hyprland is asked
+            // outside the registry's lock, which the window list and every stream also take.
+            if size != (None, None) {
+                let now = hyprland::placement(&identifier)?.window;
+                let (w, h) = window_px(size, (now.w, now.h))?;
+                let at = crate::stream::resize(&identifier, headless, w, h)?;
+                reply["size_m"] = json!([
+                    round(at.w * METERS_PER_PIXEL),
+                    round(at.h * METERS_PER_PIXEL)
+                ]);
+            }
+            windows.lock().unwrap().place(id, pose)?;
+            Ok(reply)
         }
         Some("show") => {
             let on = req["on_panel"].as_bool().context("no on_panel")?;
@@ -148,6 +186,35 @@ fn entry(w: &Window, panel: Option<(Pose, Panel)>) -> Value {
         });
     }
     e
+}
+
+/// The window size in logical px for a panel of this width and/or height in metres; given one, the window keeps
+/// the aspect it has now (`now`, in px). Cut to the sizes the headset itself allows.
+fn window_px(
+    (width, height): (Option<f64>, Option<f64>),
+    now: (f64, f64),
+) -> anyhow::Result<(u16, u16)> {
+    let range = |px: (f64, f64)| px.0 * METERS_PER_PIXEL..=px.1 * METERS_PER_PIXEL;
+    let (wr, hr) = (range((MIN_PX.0, MAX_PX.0)), range((MIN_PX.1, MAX_PX.1)));
+    if width.is_some_and(|w| !wr.contains(&w)) || height.is_some_and(|h| !hr.contains(&h)) {
+        bail!(
+            "width must be {:.2}..{:.2} m, height {:.3}..{:.2} m",
+            wr.start(),
+            wr.end(),
+            hr.start(),
+            hr.end()
+        );
+    }
+    let (w, h) = match (width, height) {
+        (Some(w), Some(h)) => (w / METERS_PER_PIXEL, h / METERS_PER_PIXEL),
+        (Some(w), None) => (w / METERS_PER_PIXEL, w / METERS_PER_PIXEL * now.1 / now.0),
+        (None, Some(h)) => (h / METERS_PER_PIXEL * now.0 / now.1, h / METERS_PER_PIXEL),
+        (None, None) => now,
+    };
+    Ok((
+        w.round().clamp(MIN_PX.0, MAX_PX.0) as u16,
+        h.round().clamp(MIN_PX.1, MAX_PX.1) as u16,
+    ))
 }
 
 fn round(v: f64) -> f64 {
@@ -232,6 +299,25 @@ mod tests {
             position: [0.5, 1.6, -1.0],
             rotation: [0.0, h.sin() as f32, 0.0, h.cos() as f32],
         }
+    }
+
+    #[test]
+    fn a_panel_size_becomes_a_window_size_keeping_the_aspect_when_one_side_is_given() {
+        let now = (1920.0, 1080.0);
+        // A 32" 16:9 TV: 0.708 x 0.398 m.
+        assert_eq!(
+            window_px((Some(0.708), Some(0.398)), now).unwrap(),
+            (1133, 637)
+        );
+        assert_eq!(window_px((Some(0.6), None), now).unwrap(), (960, 540));
+        assert_eq!(window_px((None, Some(0.3375)), now).unwrap(), (960, 540));
+        // Keeping the aspect may land past the headset's limits on the other side: cut there.
+        assert_eq!(
+            window_px((Some(1.9), None), (1000.0, 1000.0)).unwrap(),
+            (3040, 1728)
+        );
+        assert!(window_px((Some(0.1), None), now).is_err());
+        assert!(window_px((Some(1.0), Some(2.0)), now).is_err());
     }
 
     #[test]

@@ -359,7 +359,10 @@ than quaternion maths it might get wrong. `move_panel` takes the same terms and 
 upright and facing the user, sent as PLACE; the headset answers every PLACE with PLACED, so a move by AI is kept
 like the user's (and a pose restored at open is saved again, harmlessly). Moving panels and putting windows on
 panels reveal nothing of a window, so they don't need it visible to AI. Once a second is plenty for questions; a
-panel being carried is up to a second stale.
+panel being carried is up to a second stale. `move_panel` can also size a panel. A panel's size is its window's
+(the headset's fixed metres per logical px, so text keeps one physical size), so zr-host resizes the window, as for
+a resize by hand, before it sends PLACE; the PLACED echo then saves the new size with the pose. That needs no new
+message, at the cost of zr-host knowing the headset's 0.625 mm per px.
 
 Planned:
 

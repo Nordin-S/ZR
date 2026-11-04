@@ -88,8 +88,11 @@ fn tools() -> Value {
         {
             "name": "move_panel",
             "description": "Move a window's panel to a direction and distance from where the user's head is now \
-                (the same terms as list_windows' from_head), upright and facing the user. The window must be on \
-                a panel. The move is kept like one the user made.",
+                (the same terms as list_windows' from_head), upright and facing the user, and optionally size it. \
+                The window must be on a panel. A panel's size is its window's size (text keeps one physical \
+                size), so sizing a panel resizes the window on the desktop and its app may lay out anew. Give \
+                width_m, height_m or both; with one, the window keeps its aspect. The reply's size_m is the size \
+                the panel got, which may be cut to what fits. The move is kept like one the user made.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -100,6 +103,10 @@ fn tools() -> Value {
                         "description": "Positive = up; 0 = eye level" },
                     "distance_m": { "type": "number", "minimum": 0.3, "maximum": 8,
                         "description": "From the user's eyes; about 1-2 m is comfortable for reading" },
+                    "width_m": { "type": "number", "minimum": 0.2, "maximum": 1.92,
+                        "description": "The panel's width in metres" },
+                    "height_m": { "type": "number", "minimum": 0.125, "maximum": 1.08,
+                        "description": "The panel's height in metres" },
                 },
                 "required": ["window", "azimuth_deg", "elevation_deg", "distance_m"],
                 "additionalProperties": false,
@@ -133,6 +140,8 @@ fn call(params: &Value) -> Value {
             "azimuth_deg": args["azimuth_deg"],
             "elevation_deg": args["elevation_deg"],
             "distance_m": args["distance_m"],
+            "width_m": args["width_m"],
+            "height_m": args["height_m"],
         })),
         Some("show_window") => {
             ask(json!({ "op": "show", "window": args["window"], "on_panel": args["on_panel"] }))
