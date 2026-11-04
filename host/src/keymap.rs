@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 
 use crate::hyprland;
 
@@ -131,6 +131,22 @@ impl Keymap {
         self.chars
             .get(&if c == '\n' { '\r' } else { c })
             .map(Vec::as_slice)
+    }
+
+    /// The key presses that type `text`, refused before anything is typed if a character has neither a key nor
+    /// a Compose sequence.
+    pub fn text(&self, text: &str) -> anyhow::Result<Vec<Combo>> {
+        let mut taps = Vec::new();
+        for c in text.chars() {
+            let strokes = self.strokes(c).with_context(|| {
+                format!("no key or Compose sequence types {c:?} with this keymap")
+            })?;
+            taps.extend(strokes.iter().map(|s| Combo {
+                mods: if s.shift { vec![KEY_LEFTSHIFT] } else { vec![] },
+                key: s.key,
+            }));
+        }
+        Ok(taps)
     }
 
     /// `ctrl+shift+t`, `Return`, `alt+F4`: modifiers (ctrl, shift, alt, super), then one key: a named key or a
@@ -422,6 +438,9 @@ mod tests {
         // Without a Compose key, å isn't typable: the Swedish group isn't used.
         assert_eq!(k.strokes('å'), None);
         assert_eq!(k.strokes('😀'), None);
+        assert_eq!(k.text("aA").unwrap().len(), 2);
+        assert_eq!(k.text("aA").unwrap()[1].mods, vec![KEY_LEFTSHIFT]);
+        assert!(k.text("aå").is_err());
     }
 
     #[test]

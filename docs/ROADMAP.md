@@ -69,10 +69,12 @@ Goal: interact with the window from VR.
       stick click middle), stick → SCROLL; works on the Quest 2. The streamed cursor is the aiming feedback)
 - [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
       (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet.
-      Keyboard 2026-11-04 (`input.rs` Keyboard, `keymap.rs`): text through the user's keymap, characters outside
-      its first group by the user's Compose sequences; `zr-host type` / `zr-host keys` check it on the laptop.
-      Typed into a key-logging kitty: "Hej då! Smörgåsbord, ÅÄÖ: 5€ é ñ ü 😄 <>{}|\~`", Return, ctrl+a,
-      shift+Tab and ctrl+d arrived byte for byte; 47 characters in 1.2 s after the device's 0.5 s start)
+      Keys 2026-11-04 (`input::send_keys`, `keymap.rs`): per window through Hyprland's `send_shortcut`, no focus
+      change; the uinput keyboard is the fallback. Text through the user's keymap, characters outside its first
+      group by the user's Compose sequences; `zr-host type` / `zr-host keys` check it on the laptop. Into an
+      unfocused key-logging kitty: 543 presses (Swedish, symbols, €, é) in 56-70 ms, byte for byte in three
+      runs, focus and cursor unmoved. The uinput path, focused: "Hej då! Smörgåsbord, ÅÄÖ: 5€ é ñ ü 😄" and
+      combos arrived the same, 47 characters in 1.2 s)
 - [x] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
       (`InputModes.cs`: ray onto the panel → Pointer, B → Scene until the ray leaves the panel, grip on the
       panel grabs and moves it. Works on the Quest 2)

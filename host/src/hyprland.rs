@@ -159,6 +159,17 @@ pub fn option_str(name: &str) -> anyhow::Result<String> {
         .to_string())
 }
 
+/// Press and release one key in a window without focusing it (Hyprland's `send_shortcut`, which hands it to the
+/// window's surface, past any input method). `code` is evdev's; `mods` Hyprland's names (SHIFT, CTRL, ...).
+pub fn send_key(identifier: &str, mods: &[&str], code: u16) -> anyhow::Result<()> {
+    dispatch(&format!(
+        "hl.dsp.send_shortcut({{ mods = \"{}\", key = \"code:{}\", window = \"stableid:{identifier}\" }})",
+        mods.join(" "),
+        // Hyprland takes xkb keycodes, evdev's plus 8.
+        u32::from(code) + 8
+    ))
+}
+
 pub fn cursor() -> anyhow::Result<(f64, f64)> {
     let pos = parse(&request("j/cursorpos")?)?;
     Ok((
