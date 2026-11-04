@@ -40,7 +40,9 @@ public class ZrHubSound : MonoBehaviour
             Add("Orb", orb, Vector3.up * OrbHeight, 0.3f, 0.8f, 6),
             ticker = Add("Tick", tick, Vector3.up * OrbHeight, 0.2f, 0.6f, 6, false),
             machinery = Add("Rings", rings, Vector3.up * RingHeight, 0.3f, 1.5f, 8),
-            fieldHum = Add("Field", field, new Vector3(0, 1, FieldIn), 0.35f, 0.5f, 4),
+            // Full level from 1.5 m: the walk area (6.8 m) keeps the eyes at least ~1.4 m from the field. Heard
+            // from 7 m, about halfway in to the core (the user, 2026-11-04: the walls too quiet at 0.35, 0.5-4 m).
+            fieldHum = Add("Field", field, new Vector3(0, 1, FieldIn), 0.8f, 1.5f, 7),
             Add("Wormhole", wormhole, Vector3.up * WormholeHeight, 0.5f, 8, 40),
         };
         levels = new float[sources.Length];

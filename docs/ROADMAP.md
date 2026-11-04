@@ -412,7 +412,13 @@ desktop shell. Denied windows never leave the host (verified).
       far side showing through, pulses running out along it, a glare across the chip; the glass darker inside, its
       gold rim thinner. The bake left as committed (the user: the 8K bake only once the scene is done; the orb is
       unbaked and the baked meshes' UVs are unchanged).
-      Still to do: the final full bake, the GPU check at 0.8, the 8K sky, the 6-panel measurement.
+      Parked 2026-11-04 at the user's call, to go on with the roadmap; taken up before the P8 exit test:
+  - [ ] GPU load at render scale 0.8 (the 6.8-7.1 ms MISS above was at 1.0; since then the core's rings draw live
+        probe reflections and the orb's board and flares are new, so it needs measuring again)
+  - [ ] The 8K render of the space sky (on the headset at 4K until then)
+  - [ ] The 6-panel measurement in the Hub at 90 Hz (the P8 exit criterion), with `./dev.sh multi 6`
+  - [ ] The final full bake, last, once the scene is done (the orb is unbaked and the baked meshes' UVs are
+        unchanged since the last bake, so nothing waits on it)
 - [x] Look capture, 2026-11-03 (`./dev.sh look`): fixed viewpoints per environment (`Look.txt`) rendered in the editor
       at the Quest's quality level and 3x supersampled (the difference is a shimmer map), on the headset by `ZrLook`
       (the OS screenshot is black for the app; Vulkan needs the MSAA target resolved before readback), and
@@ -429,7 +435,9 @@ desktop shell. Denied windows never leave the host (verified).
       in place of the map sweep's ping); the core rings' machinery, louder and higher as the waves lift them faster;
       the force field's electric hum, on the field where it is nearest you; the wormhole's rumble overhead. The ships
       went: none are seen, and in space no sound carries to the deck; meteors and shooting stars stay silent for the
-      same reason. Not yet heard on the headset or measured. Interaction sounds (hand menu, grabbing panels,
+      same reason. Heard on the headset by the user, 2026-11-04: all fine except the force field, too quiet, so it
+      went from 0.35 at full level within 0.5 m, silent past 4 m, to 0.8 within 1.5 m (the nearest the walk area
+      allows) out to 7 m. Its CPU cost not measured. Interaction sounds (hand menu, grabbing panels,
       teleport) wait for the menu's redesign (the user's call, 2026-11-04)
 - Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
   model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
