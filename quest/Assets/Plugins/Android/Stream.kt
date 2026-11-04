@@ -38,7 +38,8 @@ private const val LAUNCH = 17
 private const val STATUS = 18
 private const val ACTION = 19
 private const val AI = 20
-private const val VERSION = 10
+private const val VIEW = 21
+private const val VERSION = 11
 /** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
 private const val MIN_CODED = 128
 /**
@@ -544,6 +545,27 @@ class Windows(private val host: String, private val port: Int, private val key: 
         val o = out ?: return
         val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 5).put(AI.toByte()).putInt(window).put((if (visible) 1 else 0).toByte())
+        try {
+            synchronized(o) { o.write(b.array()) }
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Where the user's head and the panels are now, in tracking space (proto/wire.md, VIEW): `head` is position then
+     * rotation (7 floats); per panel, `ids[i]` and 9 floats in `panels` (position, rotation, width and height in m).
+     */
+    fun view(head: FloatArray, ids: IntArray, panels: FloatArray) {
+        val o = out ?: return
+        val len = 1 + 28 + 2 + ids.size * 40
+        val b = ByteBuffer.allocate(4 + len).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(len).put(VIEW.toByte())
+        for (v in head) b.putFloat(v)
+        b.putShort(ids.size.toShort())
+        for (i in ids.indices) {
+            b.putInt(ids[i])
+            for (k in 0 until 9) b.putFloat(panels[i * 9 + k])
+        }
         try {
             synchronized(o) { o.write(b.array()) }
         } catch (_: Exception) {

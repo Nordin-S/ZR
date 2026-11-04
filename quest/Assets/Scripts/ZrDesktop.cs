@@ -79,6 +79,10 @@ public class ZrDesktop : MonoBehaviour
         Debug.Log($"zr: window {id}: {(visible ? "visible to AI" : "hidden from AI")} asked");
     }
 
+    // How often the host hears where the head and the panels are (proto/wire.md, VIEW), for AI's questions about them.
+    const float ViewSeconds = 1f;
+    float viewSentAt;
+
     // The pairing key (proto/wire.md, Security), pushed over USB by `dev.sh pair`; nothing connects without it.
     string key;
 
@@ -128,6 +132,35 @@ public class ZrDesktop : MonoBehaviour
         string e;
         while ((e = windows.Call<string>("poll")) != null)
             Apply(e);
+        if (Time.time - viewSentAt >= ViewSeconds)
+        {
+            viewSentAt = Time.time;
+            SendView();
+        }
+    }
+
+    /// The head and every panel in tracking space, the space the host keeps poses in.
+    void SendView()
+    {
+        if (rig == null)
+            return;
+        Transform space = rig.trackingSpace, eye = rig.centerEyeAnchor;
+        Vector3 hp = space.InverseTransformPoint(eye.position);
+        Quaternion hq = Quaternion.Inverse(space.rotation) * eye.rotation;
+        var head = new[] { hp.x, hp.y, hp.z, hq.x, hq.y, hq.z, hq.w };
+        var ids = new int[panels.Count];
+        var poses = new float[panels.Count * 9];
+        int i = 0;
+        foreach (var (id, panel) in panels)
+        {
+            Vector3 p = space.InverseTransformPoint(panel.transform.position);
+            Quaternion q = Quaternion.Inverse(space.rotation) * panel.transform.rotation;
+            Vector3 size = panel.transform.localScale;
+            ids[i] = id;
+            new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, size.x, size.y }.CopyTo(poses, i * 9);
+            i++;
+        }
+        windows.Call("view", head, ids, poses);
     }
 
     void Apply(string e)
@@ -204,7 +237,8 @@ public class ZrDesktop : MonoBehaviour
         panel.AiVisible = ai;
     }
 
-    /// Where this window's panel was left last time; the host sends it right after the window's WINDOW.
+    /// Where this window's panel goes: where it was left last time (the host sends it right after the window's
+    /// WINDOW), or where AI moved it. Reported back as PLACED either way, so the host keeps it as a move of the user's.
     void Place(int id, string[] f)
     {
         if (!panels.TryGetValue(id, out var panel))
@@ -217,7 +251,8 @@ public class ZrDesktop : MonoBehaviour
             panel.transform.SetPositionAndRotation(space.TransformPoint(position), space.rotation * rotation);
         else
             panel.transform.SetPositionAndRotation(position, rotation);
-        Debug.Log($"zr: window {id} placed where it was left");
+        Placed(panel);
+        Debug.Log($"zr: window {id} placed");
     }
 
     void Placed(ZrStream panel)

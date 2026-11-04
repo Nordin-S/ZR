@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::layout::Pose;
 use crate::policy::Policy;
 use crate::wl::Client;
 
@@ -30,6 +31,24 @@ pub enum Change {
     Open(Window),
     /// Closed, or no longer allowed by the policy: either way it's gone for the headset.
     Closed(u32),
+    /// Move a shown window's panel here (tracking space): asked by AI through the scene socket.
+    Place(u32, Pose),
+}
+
+/// Where the headset last said the user's head and the panels are (wire VIEW, about once a second), all in its
+/// tracking space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub head: Pose,
+    pub panels: Vec<Panel>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Panel {
+    pub id: u32,
+    pub pose: Pose,
+    /// Width and height in metres.
+    pub size: [f32; 2],
 }
 
 pub type Shared = Arc<Mutex<Registry>>;
@@ -51,6 +70,7 @@ pub struct Registry {
     windows: Vec<Window>,
     next_id: u32,
     subscribers: Vec<Sender<Change>>,
+    view: Option<View>,
 }
 
 impl Registry {
@@ -62,7 +82,28 @@ impl Registry {
             windows: Vec::new(),
             next_id: 1,
             subscribers: Vec::new(),
+            view: None,
         }
+    }
+
+    pub fn view(&self) -> Option<&View> {
+        self.view.as_ref()
+    }
+
+    /// The headset's latest VIEW; its panels are kept only for windows still shown.
+    pub fn set_view(&mut self, mut view: View) {
+        view.panels
+            .retain(|p| self.windows.iter().any(|w| w.id == p.id && w.shown));
+        self.view = Some(view);
+    }
+
+    /// Ask the headset to move a shown window's panel.
+    pub fn place(&mut self, id: u32, pose: Pose) -> anyhow::Result<()> {
+        if self.shown(id).is_none() {
+            anyhow::bail!("window {id} isn't on a panel");
+        }
+        self.notify(vec![Change::Place(id, pose)]);
+        Ok(())
     }
 
     /// The current windows, and every change after them.
@@ -219,6 +260,10 @@ impl Registry {
                     w.title
                 ),
                 Change::Closed(id) => println!("window {id} closed"),
+                Change::Place(id, p) => println!(
+                    "window {id}: panel moved to {:.2},{:.2},{:.2}",
+                    p.position[0], p.position[1], p.position[2]
+                ),
             }
             // Subscribers whose headset is gone drop out here.
             self.subscribers.retain(|s| s.send(change.clone()).is_ok());

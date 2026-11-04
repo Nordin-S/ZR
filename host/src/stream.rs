@@ -71,7 +71,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     let status = status::watch(&policy);
     let windows = windows::watch(policy, targets)?;
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
-    crate::scene::serve(windows.clone(), layout.clone());
+    crate::scene::serve(windows.clone());
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),
         Err(e) => {
@@ -161,6 +161,7 @@ fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>, layout: layo
                         headless.restore(&identifier);
                     }
                 }
+                Change::Place(..) => {}
             }
         }
     });
@@ -308,6 +309,7 @@ fn list(
                 placed.remove(&id);
                 layout.lock().unwrap().release(id);
             }
+            Change::Place(..) => {}
         }
         Ok(())
     };
@@ -342,6 +344,7 @@ fn list(
                 wire::PLACED => save_placed(&windows, &layout, &payload),
                 wire::SHOW => show(&windows, &payload),
                 wire::AI => ai(&windows, &payload),
+                wire::VIEW => view(&windows, &payload),
                 wire::LAUNCH => launch(&windows, &apps, &payload),
                 wire::ACTION => action(&status, &payload),
                 other => Err(anyhow::anyhow!(
@@ -413,6 +416,38 @@ fn ai(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
     windows.lock().unwrap().set_ai_visible(id, visible)
 }
 
+/// VIEW: where the user's head and the panels are now (tracking space), about once a second.
+fn view(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
+    let mut f = Fields::new(payload);
+    let pose = |f: &mut Fields| -> anyhow::Result<Pose> {
+        let mut v = [0f32; 7];
+        for x in &mut v {
+            *x = f.f32()?;
+        }
+        Ok(Pose {
+            position: [v[0], v[1], v[2]],
+            rotation: [v[3], v[4], v[5], v[6]],
+        })
+    };
+    let head = pose(&mut f)?;
+    let n = f.u16()?;
+    let mut panels = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let id = f.u32()?;
+        let p = pose(&mut f)?;
+        panels.push(windows::Panel {
+            id,
+            pose: p,
+            size: [f.f32()?, f.f32()?],
+        });
+    }
+    windows
+        .lock()
+        .unwrap()
+        .set_view(windows::View { head, panels });
+    Ok(())
+}
+
 fn apps_message(apps: &[App]) -> Message {
     let mut m = Message::new(wire::APPS).u16(apps.len() as u16);
     for a in apps {
@@ -480,8 +515,10 @@ fn save_placed(
     Ok(())
 }
 
+/// What the window-list connection sends for a change: WINDOW, or PLACE for a panel moved by AI.
 fn window_message(change: &Change) -> Message {
     match change {
+        Change::Place(id, pose) => place_message(*id, *pose),
         Change::Open(w) => Message::new(wire::WINDOW)
             .u32(w.id)
             .u8(if w.shown { wire::SHOWN } else { wire::LISTED })
@@ -999,6 +1036,87 @@ mod tests {
         expect(2, wire::SHOWN, "kitty", "ö");
         registry.lock().unwrap().sync([("2a", "kitty", "ö")]);
         expect(1, wire::CLOSED, "", "");
+    }
+
+    #[test]
+    fn ai_visibility_view_and_moves_by_ai_over_a_socket() {
+        let registry = Arc::new(Mutex::new(windows::Registry::new(
+            Policy::allow_all(),
+            vec!["zr-test".into()],
+        )));
+        registry.lock().unwrap().sync([("1f", "zr-test", "a")]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let shared = registry.clone();
+        std::thread::spawn(move || {
+            let _ = open(&shared, host(&listener)).unwrap().serve(
+                &shared,
+                &status::none(),
+                None,
+                &Arc::new(Mutex::new(Layout::empty(None))),
+            );
+        });
+        let mut headset = headset(addr);
+        Message::new(wire::LIST)
+            .u16(wire::VERSION)
+            .send(&mut headset)
+            .unwrap();
+        assert_eq!(
+            read_message(&mut headset)[..7],
+            [wire::WINDOW, 1, 0, 0, 0, wire::SHOWN, 0]
+        );
+        assert_eq!(read_message(&mut headset)[0], wire::APPS);
+
+        // The user lets AI see it: confirmed with the flag set.
+        Message::new(wire::AI)
+            .u32(1)
+            .u8(1)
+            .send(&mut headset)
+            .unwrap();
+        assert_eq!(
+            read_message(&mut headset)[..7],
+            [wire::WINDOW, 1, 0, 0, 0, wire::SHOWN, 1]
+        );
+
+        // VIEW: the head, and the panel of window 1 (a panel of an unknown window 9 is dropped).
+        let mut view = Message::new(wire::VIEW);
+        for v in [0.0, 1.6, 0.0, 0.0, 0.0, 0.0, 1.0] {
+            view = view.f32(v);
+        }
+        view = view.u16(2);
+        for id in [1, 9] {
+            view = view.u32(id);
+            for v in [-1.0, 1.6, 1.0, 0.0, 0.0, 0.0, 1.0, 1.2, 0.7] {
+                view = view.f32(v);
+            }
+        }
+        view.send(&mut headset).unwrap();
+        let mut seen = None;
+        for _ in 0..200 {
+            seen = registry.lock().unwrap().view().cloned();
+            if seen.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let seen = seen.expect("VIEW reached the registry");
+        assert_eq!(seen.head.position, [0.0, 1.6, 0.0]);
+        assert_eq!(seen.panels.len(), 1);
+        assert_eq!((seen.panels[0].id, seen.panels[0].size), (1, [1.2, 0.7]));
+
+        // AI moves the panel: PLACE goes to the headset.
+        let pose = Pose {
+            position: [0.5, 1.5, 2.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        registry.lock().unwrap().place(1, pose).unwrap();
+        let place = read_message(&mut headset);
+        assert_eq!(place[..5], [wire::PLACE, 1, 0, 0, 0]);
+        assert_eq!(place[5..9], 0.5f32.to_le_bytes());
+        assert!(
+            registry.lock().unwrap().place(9, pose).is_err(),
+            "no such panel"
+        );
     }
 
     fn read_message(sock: &mut Stream) -> Vec<u8> {

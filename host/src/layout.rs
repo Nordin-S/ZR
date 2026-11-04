@@ -103,12 +103,6 @@ impl Layout {
         self.apps.get(app_id)?.get(slot).copied().flatten()
     }
 
-    /// What's saved for the slot this window already holds, without taking one: for readers like the scene.
-    pub fn held(&self, id: u32) -> Option<Saved> {
-        let (app_id, slot) = self.slots.get(&id)?;
-        self.apps.get(app_id)?.get(*slot).copied().flatten()
-    }
-
     /// The window closed: its slot is free for the app's next window.
     pub fn release(&mut self, id: u32) {
         self.slots.remove(&id);

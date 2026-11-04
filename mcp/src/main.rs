@@ -1,4 +1,5 @@
-//! `zr-mcp`: an MCP server (stdio, JSON-RPC 2.0, one message per line) that lets an AI agent read the zr scene.
+//! `zr-mcp`: an MCP server (stdio, JSON-RPC 2.0, one message per line) that lets an AI agent read the zr scene and
+//! arrange its panels.
 //! It holds no state and enforces nothing itself: it asks zr-host's scene socket (host/src/scene.rs), which decides
 //! what AI may see. So an agent talking to this sees window titles only for windows the user made visible to AI.
 //!
@@ -52,7 +53,9 @@ fn handle(line: &str) -> Option<Value> {
                 "instructions": "zr is the user's XR desktop: their Linux windows on panels in a VR headset. \
                     Window titles (and later contents) are visible only for windows the user made visible to AI \
                     in VR; for the others you see only the app. Don't ask the user to turn visibility on unless \
-                    the task needs it.",
+                    the task needs it. Directions are from the user's head: \
+                    negative azimuth is their left. You can move panels and put windows on panels or take them \
+                    off; you can't change what is visible to AI.",
             })
         }
         "ping" => json!({}),
@@ -68,21 +71,72 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 }
 
 fn tools() -> Value {
-    json!([{
-        "name": "list_windows",
-        "description": "The user's desktop windows that zr offers to the headset. Each has an id, its app_id, \
-            whether it is on a panel in VR (on_panel), and whether the user made it visible to AI (visible_to_ai). \
-            Only windows visible to AI carry their title. A panel's pose is in the headset's tracking space \
-            (metres, y up; rotation a quaternion x, y, z, w), where the user last left it, if they moved it.",
-        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-        "annotations": { "readOnlyHint": true },
-    }])
+    json!([
+        {
+            "name": "list_windows",
+            "description": "The user's desktop windows that zr offers to the headset, and where the user's head is. \
+                Each window has an id, its app_id, whether it is on a panel in VR (on_panel), and whether the user \
+                made it visible to AI (visible_to_ai); only windows visible to AI carry their title. A window on a \
+                panel has the panel's pose and size, and panel.from_head: azimuth_deg (negative = to the user's \
+                left, positive = right, measured from where the user's head faces on the floor plane), \
+                elevation_deg (positive = up) and distance_m. Poses are in the headset's tracking space (metres, \
+                x right, y up, z forward; rotation a quaternion x, y, z, w). Without a headset connected there is \
+                no head and no panel poses.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true },
+        },
+        {
+            "name": "move_panel",
+            "description": "Move a window's panel to a direction and distance from where the user's head is now \
+                (the same terms as list_windows' from_head), upright and facing the user. The window must be on \
+                a panel. The move is kept like one the user made.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "azimuth_deg": { "type": "number", "minimum": -180, "maximum": 180,
+                        "description": "Negative = left of where the user faces, positive = right" },
+                    "elevation_deg": { "type": "number", "minimum": -60, "maximum": 60,
+                        "description": "Positive = up; 0 = eye level" },
+                    "distance_m": { "type": "number", "minimum": 0.3, "maximum": 8,
+                        "description": "From the user's eyes; about 1-2 m is comfortable for reading" },
+                },
+                "required": ["window", "azimuth_deg", "elevation_deg", "distance_m"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "show_window",
+            "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
+                window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "on_panel": { "type": "boolean" },
+                },
+                "required": ["window", "on_panel"],
+                "additionalProperties": false,
+            },
+        },
+    ])
 }
 
 /// A tool's result; errors go back as a tool result the model can read, not as a protocol error.
 fn call(params: &Value) -> Value {
+    let args = &params["arguments"];
     let outcome = match params["name"].as_str() {
         Some("list_windows") => ask(json!({ "op": "windows" })),
+        Some("move_panel") => ask(json!({
+            "op": "move",
+            "window": args["window"],
+            "azimuth_deg": args["azimuth_deg"],
+            "elevation_deg": args["elevation_deg"],
+            "distance_m": args["distance_m"],
+        })),
+        Some("show_window") => {
+            ask(json!({ "op": "show", "window": args["window"], "on_panel": args["on_panel"] }))
+        }
         other => Err(anyhow::anyhow!("unknown tool {other:?}")),
     };
     match outcome {
@@ -133,6 +187,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 3);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }

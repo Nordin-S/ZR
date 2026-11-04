@@ -352,6 +352,15 @@ off for every window when it first appears (it isn't kept across runs) and only 
 needed (initialize, tools/list, tools/call over newline-delimited JSON-RPC) is ~100 lines, and an SDK would bring
 an async runtime.
 
+Where things are (slice 2): the headset sends VIEW about once a second, the head and every panel in tracking space.
+zr-host gives each panel its direction from the head, measured from where the head faces on the floor plane
+(azimuth, negative to the user's left; elevation; distance), so "my left panel" is a lookup for the agent rather
+than quaternion maths it might get wrong. `move_panel` takes the same terms and zr-host turns them into a pose
+upright and facing the user, sent as PLACE; the headset answers every PLACE with PLACED, so a move by AI is kept
+like the user's (and a pose restored at open is saved again, harmlessly). Moving panels and putting windows on
+panels reveal nothing of a window, so they don't need it visible to AI. Once a second is plenty for questions; a
+panel being carried is up to a second stale.
+
 Planned:
 
 `zr-host` is the single source of truth for: windows (id, app, title, pose, size, ai_visible), scene

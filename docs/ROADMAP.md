@@ -461,7 +461,13 @@ desktop shell. Denied windows never leave the host (verified).
       (Slice 1, 2026-11-04: zr-host serves the scene on `$XDG_RUNTIME_DIR/zr/scene.sock` (`scene.rs`, JSON lines);
       `zr-mcp` (`mcp/`, MCP over stdio, no SDK) has `list_windows`: id, app_id, on a panel, visible to AI, the
       title only when visible, and the panel's last saved pose. Checked against the live session with two test
-      windows. Not yet: live panel and head poses (for "my left panel"), arranging, operating, pixels)
+      windows.
+      Slice 2, 2026-11-04, wire v11: the headset sends VIEW once a second (the head and every panel, pose and size,
+      in tracking space); the scene adds each panel's direction from the head (azimuth, negative left; elevation;
+      distance). `move_panel` (direction and distance from the head, facing the user; sent as PLACE, answered with
+      PLACED so the layout keeps it) and `show_window`. Checked live without the headset: show and hide moved a test
+      window off zr-0 and back, and a move was refused while the headset wasn't reporting. Headset side not yet
+      checked. Not yet: operating apps, pixels)
 - [x] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
       (2026-11-04, wire v10: WINDOW carries `ai`, the headset's AI message is the only way to change it. Each window
       has its own hand-menu page (On a panel, Visible to AI); a visible window's panel shows a breathing gold
