@@ -38,6 +38,18 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 19 | ACTION | headset → host | `str module`, `str action`, `str arg`: act on a status module (below) |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes, never a STATUS state).
+## Security
+
+Every connection, over USB or Wi-Fi, is paired and encrypted below the messages. The host makes a 32-byte pairing
+key once (`~/.local/state/zr/pair.key`, hex, mode 600); `dev.sh pair` pushes it over USB into the app's files
+folder. A connection starts with 16 random bytes from the headset, answered by 16 from the host. Each side derives
+two keys with HKDF-SHA256: salt the headset's nonce then the host's, input the pairing key, info `zr headset to
+host` and `zr host to headset`. From then on every write is one record: `u32 length` (little-endian) of what
+follows, then the AES-256-GCM ciphertext and its 16-byte tag; the nonce is 4 zero bytes and the direction's record
+counter as a little-endian u64, from 0. The messages below are the plaintext of those records, one message per
+record. A record that doesn't decrypt ends the connection, so a peer without the key never gets past its first
+message; fresh nonces per connection mean no recorded record can be replayed into another.
+
 ## Flow
 
 Window list: the headset connects and sends LIST. The host answers with a WINDOW for each window it offers, then
@@ -69,6 +81,7 @@ hidden by the policy's `hide_modules`.
 | tray | `count`; per tray item `item, key, name` (key: its watcher entry, D-Bus name and path), each followed by its menu's entries `entry, menu id, depth, enabled 0\|1, label` in menu order, submenus beneath their parent one deeper, separators left out | `activate <key>` (the icon's click), `menu <key> <menu id>` |
 | theme | `name, dark\|light` (the current Omarchy theme); per palette key `key, #rrggbb`, as `omarchy-theme-color --all` resolves them | none |
 | notifications | `count`; per notification, newest first (at most 20): `id, app, summary, body, unix seconds` (body as plain text). A notification that expires on the desktop stays; one closed there goes | `dismiss <id>`, `clear` |
+| environment | `name` of the environment the user picked on the headset (the headset owns the list; empty: none picked yet, the headset shows its default). Kept in `~/.local/state/zr/environment` | `set <name>` |
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or

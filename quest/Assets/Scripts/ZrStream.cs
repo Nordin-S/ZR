@@ -7,7 +7,8 @@ using UnityEngine;
 [RequireComponent(typeof(OVROverlay))]
 public class ZrStream : MonoBehaviour
 {
-    public string host = "127.0.0.1"; // reached over USB through `adb reverse`
+    public string host = "127.0.0.1"; // ZrDesktop sets it, and the key, when it clones this panel for a window
+    [HideInInspector] public string key;
     public int port = 7600;
     [HideInInspector] public int windowId; // set by ZrDesktop when it clones this panel for a window
     // Called when the user has finished moving or resizing the panel, so its pose can be kept for next time.
@@ -23,8 +24,13 @@ public class ZrStream : MonoBehaviour
     // distances from the controller.
     public float depthMetersPerSecond = 1.5f;
     public float minDepth = 0.25f, maxDepth = 8f;
+    // The window as an underlay, behind the scene, seen through a hole the panel punches in the eye buffer
+    // (zr/PanelHole): controllers and the environment's objects then show in front of it where they are nearer.
+    // Off: an overlay, over everything in the scene, the way panels were drawn until P8.
+    public bool underlay = true;
 
     OVROverlay overlay;
+    GameObject hole;
     AndroidJavaObject stream;
     long shownSize; // the plugin's packed stream size the overlay was built for
     long shownCrop;
@@ -52,17 +58,38 @@ public class ZrStream : MonoBehaviour
     Vector2Int shrinkTo;
     float previewUntil;
 
+    /// Pointed at, held or being edited: the controller's sticks are this panel's.
+    public bool InUse => modes.Current != InputModes.Mode.Scene;
+
     void Start()
     {
         overlay = GetComponent<OVROverlay>();
-        // Behind the debug console, the headset's pointer and the hand menu.
+        // Behind the debug console, the headset's pointer and the hand menu, which stay overlays; as an underlay it
+        // is in front of passthrough, which OVRPassthroughLayer puts at the back of the underlays.
         overlay.compositionDepth = ZrHandMenu.CompositionDepth + 1;
+        var holeShader = ZrPanelTheme.Current.holeShader;
+        if (underlay && holeShader == null)
+            Debug.LogWarning("zr: panel theme has no hole shader; panels stay overlays");
+        underlay &= holeShader != null;
+        overlay.currentOverlayType = underlay ? OVROverlay.OverlayType.Underlay : OVROverlay.OverlayType.Overlay;
+        if (underlay)
+        {
+            // The panel's own quad (-0.5..0.5, scaled to the panel), where the overlay shows the window.
+            hole = new GameObject("hole");
+            hole.transform.SetParent(transform, false);
+            hole.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            var r = hole.AddComponent<MeshRenderer>();
+            r.sharedMaterial = new Material(holeShader);
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            hole.SetActive(false);
+        }
         frame = gameObject.AddComponent<ZrPanelFrame>();
         // The external surface's size is fixed when the layer is created, so the overlay waits for HELLO.
         overlay.enabled = false;
         rig = FindFirstObjectByType<OVRCameraRig>();
 #if UNITY_ANDROID && !UNITY_EDITOR
-        stream = new AndroidJavaObject("dev.zr.Stream", host, port, windowId);
+        stream = new AndroidJavaObject("dev.zr.Stream", host, port, windowId, key);
         stream.Call("start");
 #endif
     }
@@ -354,6 +381,13 @@ public class ZrStream : MonoBehaviour
     {
         bool sent = stream.Call<bool>("resize", w, h);
         Debug.Log(sent ? $"zr: window {windowId}: RESIZE {w}x{h} sent" : $"zr: window {windowId}: RESIZE {w}x{h} not sent, no connection");
+    }
+
+    // Only while the layer is there: a hole with no window behind it shows black.
+    void LateUpdate()
+    {
+        if (hole != null && hole.activeSelf != overlay.enabled)
+            hole.SetActive(overlay.enabled);
     }
 
     int LogicalW => (int)((shownSize >> 16) & 0xffff);

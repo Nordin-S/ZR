@@ -12,6 +12,7 @@ using UnityEngine.UI;
 /// - Sound: volume (right stick left and right on its row), mute, and the media player's controls.
 /// - Notifications: the desktop's, newest first; trigger dismisses one, or all (ZrToast shows new ones briefly).
 /// - Tray: the desktop's tray items; one leads to Open (the icon's click) and its menu, submenus indented.
+/// - Environment: the world around the panels (ZrEnvironment), the one shown marked.
 /// Long lists scroll with the right stick while the ray is on the menu. The host's status modules feed these
 /// (proto/wire.md, STATUS); a page whose module is unavailable isn't offered.
 ///
@@ -50,7 +51,7 @@ public class ZrHandMenu : MonoBehaviour
     float volumeChangedAt, volumeSentAt;
     int volumeSent = -1;
 
-    enum Page { Main, Windows, Apps, Wifi, Bluetooth, Sound, Notifications, Tray, TrayItem }
+    enum Page { Main, Windows, Apps, Wifi, Bluetooth, Sound, Notifications, Tray, TrayItem, Environment }
     Page page = Page.Main;
     string trayItem; // the tray item's key on the TrayItem page
     float scroll; // first list row shown, in rows
@@ -122,7 +123,7 @@ public class ZrHandMenu : MonoBehaviour
         if (on)
         {
             ZrPointer.Show(point, layer.Quad.rotation, Vector3.Distance(aim.position, point));
-            if (row < actions.Count && (actions[row] != null || hovers[row] != null))
+            if (row >= 0 && row < actions.Count && (actions[row] != null || hovers[row] != null))
                 hovered = row;
         }
         if (hovered >= 0)
@@ -231,6 +232,8 @@ public class ZrHandMenu : MonoBehaviour
                     Row("Bluetooth  ›", () => Go(Page.Bluetooth));
                 if (sound != null || media != null)
                     Row("Sound  ›", () => Go(Page.Sound));
+                if (ZrEnvironment.Instance != null)
+                    Row($"Environment: {ZrEnvironment.Instance.Current}  ›", () => Go(Page.Environment));
                 if (ZrTheme.DesktopTheme != null)
                     Row($"Theme: {(ZrTheme.Omarchy ? ZrTheme.DesktopTheme : "zr")}", () => ZrTheme.Omarchy = !ZrTheme.Omarchy);
                 Row($"Console: {(ZrConsole.Shown ? "on" : "off")}", () => ZrConsole.Shown = !ZrConsole.Shown);
@@ -245,6 +248,16 @@ public class ZrHandMenu : MonoBehaviour
                     Row($"{(w.Shown ? "●" : "○")} {w.App} — {w.Title}", () => desktop.Show(id, !w.Shown));
                 });
                 break;
+            case Page.Environment:
+            {
+                var env = ZrEnvironment.Instance;
+                List("Environment", env.environments.Length, i =>
+                {
+                    string name = env.environments[i].Name;
+                    Row($"{(name == env.Current ? "●" : "○")} {name}", () => env.Pick(name));
+                });
+                break;
+            }
             case Page.Apps:
                 List("Apps", desktop.Apps.Count, i =>
                 {

@@ -1,0 +1,89 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: PlatformDeck
+  m_Shader: {fileID: 4800000, guid: 772f01e4a51ac0468a9d0b4e68d1a965, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords:
+  - _SURFACES
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: e5abf82abd5a8322da14b2bebcb0e21a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Detail:
+        m_Texture: {fileID: 2800000, guid: 06ec2e455439e51ccbcc37d5df463701, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Sky:
+        m_Texture: {fileID: 8900000, guid: dccd1da0ddf9a717a8ab01276cb12208, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SurfaceColor:
+        m_Texture: {fileID: 18700000, guid: 5fbc190008e60360b9b6bd473d42f640, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SurfaceData:
+        m_Texture: {fileID: 18700000, guid: 8c98f2a8362beef06b382c0a14266fdd, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Surfaces:
+        m_Texture: {fileID: 18700000, guid: 4f06b3c6483342ea2a77eed7f57841e4, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Ambient: 0.5
+    - _Blur: 3.5
+    - _DetailGloss: 1
+    - _DetailNormal: 0.08
+    - _DetailScale: 4
+    - _Facing: 0.015
+    - _Fresnel: 4
+    - _Gloss: 0.22
+    - _LightScale: 0.25
+    - _ProbeCeiling: 7.4
+    - _ProbeFloor: 0
+    - _ProbeRadius: 9
+    - _Realtime: 0
+    - _RoughMin: 0
+    - _StencilRef: 1
+    - _SurfaceGloss: 0.6
+    - _SurfaceNormal: 1
+    - _SurfaceShade: 0.6
+    - _SurfaceSpecular: 2
+    - _UseSurfaces: 1
+    m_Colors:
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _GlintAt: {r: 0, g: 1, b: 0, a: 0}
+    - _GlintColor: {r: 0, g: 0, b: 0, a: 0}
+    - _Grooves: {r: 0, g: 0, b: 0, a: 0}
+    - _ProbeCenter: {r: 0, g: 1.5, b: 0, a: 0}
+    - _SkyTint: {r: 0.6, g: 0.75, b: 1, a: 1}
+    - _SurfaceAlbedo: {r: 1, g: 1, b: 1, a: 1}
+    - _SurfaceGlow: {r: 0.75, g: 2.5500002, b: 3, a: 3}
+    - _SurfaceMetal: {r: 1, g: 0.5, b: 1, a: 1}
+    - _SurfaceNormal: {r: 0.25, g: 1.5, b: 2, a: 1}
+    - _SurfaceRough: {r: 2.2, g: 1, b: 2, a: 1}
+    - _SurfaceSize: {r: 7, g: 3, b: 1, a: 1}
+    - _SurfaceSlice: {r: 0, g: 7, b: 4, a: 0}
+    - _Wave: {r: 0, g: 0, b: 0, a: 0}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

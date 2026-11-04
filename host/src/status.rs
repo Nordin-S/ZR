@@ -1,4 +1,4 @@
-//! The VR shell's status modules (battery, Wi-Fi, Bluetooth, volume, media, tray, theme, notifications): read from the desktop's own services,
+//! The VR shell's status modules (battery, Wi-Fi, Bluetooth, volume, media, tray, theme, notifications, environment): read from the desktop's own services,
 //! sent to the headset when they change, and acted on when the user asks there.
 //!
 //! Each module's state is one string (proto/wire.md, STATUS): lines of tab-separated fields, the first line a
@@ -15,6 +15,7 @@ use anyhow::{Context, bail};
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+use crate::environment;
 use crate::notifications;
 use crate::policy::Policy;
 use crate::theme;
@@ -29,8 +30,10 @@ pub const MODULES: &[&str] = &[
     tray::MODULE,
     theme::MODULE,
     notifications::MODULE,
+    environment::MODULE,
 ];
-/// The modules read by polling; notifications arrive as they happen (notifications.rs).
+/// The modules read by polling; notifications arrive as they happen (notifications.rs), the environment changes
+/// only when the headset sets it.
 const POLLED: &[&str] = &[
     "battery",
     "wifi",
@@ -119,6 +122,12 @@ pub fn watch(policy: &Policy) -> Shared {
             String::new()
         };
         s.set(notifications::MODULE, state);
+        let state = if s.shown.contains(&environment::MODULE) {
+            environment::read()
+        } else {
+            String::new()
+        };
+        s.set(environment::MODULE, state);
     }
     let shared = status.clone();
     let policy = policy.clone();
@@ -164,6 +173,10 @@ pub fn print(policy: &Policy) {
         }
         if *module == notifications::MODULE {
             println!("  {module}: watched while streaming");
+            continue;
+        }
+        if *module == environment::MODULE {
+            println!("  {module}: {}", environment::read());
             continue;
         }
         match read(&buses, policy, module) {
@@ -213,6 +226,8 @@ pub fn act(status: &Shared, module: &str, action: &str, arg: &str) -> anyhow::Re
     std::thread::spawn(move || {
         let done = if module == notifications::MODULE {
             session(&buses).and_then(|bus| notifications::act(&status, bus, &action, &arg))
+        } else if module == environment::MODULE {
+            environment::act(&status, &action, &arg)
         } else if module == tray::MODULE {
             session(&buses).and_then(|bus| tray::act(bus, &policy, &action, &arg))
         } else {

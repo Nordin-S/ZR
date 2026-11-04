@@ -1,0 +1,19 @@
+# Viewpoints for `dev.sh look` (ZrLook): <name> <x> <y> <z> <yaw> <pitch> <vertical fov>, Unity world, metres and
+# degrees, yaw 0 along +z (the user's forward), positive pitch looks down. Eye height 1.6 m on the deck.
+# reference: art/hub/reference/Neon Horizon Command Deck.png
+# Framed like the reference: back from the core, across it to the horizon.
+deck 0 1.6 -5.5 0 12 60
+# The tiles underfoot and their reflections, toward the ledge.
+floor 1.2 1.6 -4 25 50 60
+# Out through the force field: the tiers stepping down and the planet.
+edge 0 1.6 5.5 0 25 60
+# From the ledge, the centre being the core's: the sky behind, and the ceiling over the core.
+horizon 0 1.6 -3.6 180 0 60
+ceiling 0 1.6 -3.6 0 -55 70
+# The core, after the user's reference image (art/hub/reference/core.png): the orb, and its rings from the ledge.
+core 0 1.6 -3.5 0 9 40
+rings 0 1.6 -3.5 0 30 50
+# Straight up through the ceiling's opening into the wormhole.
+wormhole 0 1.6 -0.8 0 -84 80
+# Across the deck to a side's force field, a pillar at its end.
+field 1.5 1.6 1 40 -8 70

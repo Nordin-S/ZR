@@ -25,3 +25,13 @@
 
 # Test logs (./dev.sh multi)
 /logs/
+
+# Blender keeps the previous save next to a .blend
+*.blend1
+__pycache__/
+
+# API keys for asset sources (BlenderKit, Freesound); filled in by hand
+/.env
+
+# Downloaded asset sources (art/hub/materials.py); BlenderKit files may not be redistributed
+/art/hub/cache/

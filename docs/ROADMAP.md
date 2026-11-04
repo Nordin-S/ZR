@@ -294,18 +294,165 @@ zr-host like panel layouts.
 desktop shell. Denied windows never leave the host (verified).
 
 ## P7 — Wireless
+- [x] Link security: every connection paired (key pushed over USB, `dev.sh pair`) and AES-256-GCM encrypted;
+      zr-host listens on all interfaces (proto/wire.md, Security). Streaming over Wi-Fi works, 2026-10-29
+- [ ] Measure TCP over Wi-Fi against USB (presented → decoded p50/p95, `logs/stream-*.log`) before building
+      anything bigger; UDP/FEC only if TCP misses the +15 ms
 - [ ] UDP transport, FEC, adaptive bitrate per window, jitter buffer tuning
+- Findings 2026-10-29: the laptop's Intel card can't host an AP on 5 GHz ("No IR"), so no concurrent hotspot.
+  The user's own Cloudflare WARP routes and firewalls the home network: `./dev.sh warp off` for Wi-Fi sessions,
+  `on` after. Bare link laptop ↔ Quest via the router: ping p50 3.5 / p95 8.2 / p99 10.8 ms. ufw allows TCP 7600
+  from the Quest (192.168.50.78) only
 - [ ] Wi-Fi setup guidance (dedicated 5 GHz / 6 GHz, laptop hotspot option), link monitor in VR
+- [ ] Regression, found 2026-10-30 over USB (`logs/multi-20261030-005045/`): 6 test windows (60 fps sources) send a
+      flat ~38 fps each, presented → sent p95 ~20 ms, where P4 measured ~58 fps. Independent of the headset's load.
+      Not located: candidates are the P7 encryption, or the Unity editor, Blender and Brave sharing the laptop GPU
+      (58% util, NVENC 49%). Find it before the Wi-Fi vs USB measurement, which it would skew
 
 **Exit:** P2/P3 latency targets within +15 ms over Wi-Fi. No visible artifacts at normal motion.
 
 ## P8 — Environments & content pipeline
-- [ ] Install Blender (repo) + blender-mcp; install a Unity MCP server (pick one at that time)
-- [ ] Quest 2 performance budget doc (draw calls, tris, baked lighting, texture memory)
-- [ ] Environment/theme system (swappable scenes, skyboxes, passthrough mode)
-- [ ] Underlay + hole-punch panel mode so 3D objects can appear in front of panels
-- [ ] In-scene texture panel path (SurfaceTexture → OES) for curvature/effects, also the fallback if
-      overlay layers misbehave
+- [x] Install Blender (repo) + blender-mcp; install a Unity MCP server (pick one at that time). Blender 5.2.1 with
+      Blender Lab's MCP; Unity's `unity mcp` (ARCHITECTURE decisions, Content tools). Both answer, 2026-10-30
+- [x] Quest 2 performance budget doc (draw calls, tris, baked lighting, texture memory): `docs/QUEST-BUDGET.md`,
+      measured with `./dev.sh budget` at 90 Hz with 6 panels, 2026-10-30. App GPU ≤ 6.5 ms: ≤ 300 draws, ≤ 200k
+      tris, baked into Unlit/Simple Lit (URP Lit +3.2 ms over the view). Texture memory not stress-tested yet
+- [x] Environment/theme system (swappable scenes, skyboxes, passthrough mode), 2026-10-30. `ZrEnvironment` loads one
+      additive scene at a time (its skybox, ambient and lightmaps with it) or shows passthrough as an underlay;
+      picked on the hand menu, kept by zr-host (`environment` status module). First environment: Void, a gradient
+      sky and fading floor grid in the VR UI theme's colours. The app now runs at 90 Hz. Quest 2 controller models
+      (Meta's `OVRControllerPrefab`) are on the rig. Measured with 6 panels at 90 Hz, after the panels connected:
+      Void 90 fps, ~1 stale frame per 10 s, app GPU p50 2.09 / p95 2.35 ms (`logs/multi-20261030-014942/`);
+      Passthrough 90 fps, app GPU p50 1.29 / p95 1.63 ms, one 1 s gap where the app submitted no frames (system
+      side, GPU at 37%; `logs/multi-20261030-015159/`)
+- [ ] A second themed environment for the exit test, made in Blender (baked lighting, docs/QUEST-BUDGET.md): the Hub,
+      a TRON-style command deck (`art/hub/`, Git LFS). First version 2026-10-30: deck, glass ring floor, inlays and
+      tower modelled in Blender, lighting baked in Cycles with the strips' glow added to the textures (no bloom on
+      the Quest), `zr/BakedGloss` for fresnel sky reflections; the user's reference panorama as the sky, its painted
+      floor faded out. ~1.9k triangles, 5 meshes; 90 fps, app GPU 1.86 ms with one panel. Final version
+      2026-10-30: our own sky, an 8K Cycles panorama from the summit (`Panorama` scene in `hub.blend`: city with
+      glowing outlines, megastructures and beams, mountains, clouds, dusk sky; a 2048 cubemap on the Quest, also
+      what `zr/BakedGloss` reflects); consoles with a sloped desk and glowing edge strips, re-baked; three
+      holographic displays (`zr/Holo`, procedural bars and scan line, additive) and drifting motes (`zr/Spark`,
+      ≤160 particles). With one panel: 90 fps, 0 stale, app GPU ~1.7 ms (`logs/multi-20261030-031006/`).
+      Second version 2026-11-01, after the user's review: the user's "Neon Spire City" panorama as the sky
+      (`HubSkyNeon`; since 2026-11-01 the user's 8K version, its edges' glow lines trimmed and the seam blended, 8192×4096, a 2048 cube on the Quest), and a new hexagonal command
+      deck after `art/hub/reference/Neon Horizon Command Deck.png`, generated by `art/hub/platform.py` (build,
+      bake, export; Unity side: zr → Import Hub Platform): bevelled obsidian tiles with circuit traces, a
+      recessed holo-map centre (`zr/HoloMap`: sweep and pulse), glass rails, six chevron pillars and a panelled
+      roof with a ring emblem; strips with soft halos and mirrored in the floor (`zr/Glow`, ARCHITECTURE
+      decisions). ~7k triangles in 9 meshes, baked into 4K + 2K + 1K textures. Moving around the deck with the
+      sticks (ARCHITECTURE decisions, Moving in environments). In the Hub, no panels: 90 fps, app GPU 2.8-3.0 ms
+      (halos and reflections +0.7 ms). The first version's deck and consoles are switched off until new consoles
+      are in. Still to do: pillar detail, consoles, the 6-panel measurement.
+      Toward the reference's look, 2026-11-01: armour-plated pillars; a baked, parallax-corrected reflection probe
+      of the whole deck under the mirrored strips; a world-projected detail tile (`art/hub/detail.py`) that
+      bends and smudges reflections; the ceiling after the user's ceiling reference
+      (`art/hub/reference/sealing.jpeg`): ribs with lit edges down the ridges and conduits along them, louvred
+      light panels, hanging machines with cooling fins and monitors (`zr/HoloScreen`, line-art screens), pipes
+      along each slope, steel cables sagging across the louvres into lit junction boxes, and the map recessed in a
+      lit well, where the beam starts; rail-post feet with lights, eave vents; the bake at 384 samples into
+      float, rolled off above 0.7 instead of clipping; a light beam from the ceiling's map to the floor's
+      (`zr/Beam`); the sky graded toward blue dusk with horizon haze (`zr/SkyGrade`, so the 8K panorama gets the
+      same grade). Then, at the user's call, no fake glows or fake reflections: halos, mirrored strips and bloom
+      are gone; each strip's glow is baked into the textures round it, tight, and the floor reflects only the
+      probe, subtle and blurred (ARCHITECTURE decisions). Consoles were built after the user's console
+      reference, then dropped at the user's call: the windows are the environment's working surfaces, and
+      consoles only took floor. The first version's deck and displays are deleted; the walk area is 6.9 m, just
+      inside the rail plinth's step. ~17.7k triangles. Not yet measured
+      Real materials, 2026-11-01 (ARCHITECTURE decisions, Surface materials): the user picked from BlenderKit and
+      ambientCG candidates; `art/hub/materials.py` downloads the picks (keys in the gitignored `.env`, files in the
+      gitignored `art/hub/cache/`), bakes each BlenderKit material in a background Blender and packs seven of them
+      into a texture array (`HubSurfaces.png`, 4 x 2 tiles of 1K). The bake keeps each face's kind (floor,
+      panels, trim) and UVs in metres; `zr/BakedGloss` repeats the kind's tile at its real size over the baked
+      light. In use: Hexagon Floor Tile on the deck, Sci-Fi Panel 15 on pillars and roof, Brushed black metal on
+      pipes and cables; the others stay in the array to try. The detail tile's smudges are now ambientCG's
+      SurfaceImperfections003 and Fingerprints009. MEASURE
+      Toward the reference with look capture, 2026-11-03: the sky turned so the spire is ahead and the sun to the
+      right, and the bake lit by it turned the same way; glossy black metal on the floor and gloss panels above
+      (ARCHITECTURE decisions, Surface materials); stronger floor reflections; a draft bake (`./dev.sh hub-bake
+      draft`, a quarter size at 64 samples, ~3 min) and per-object sizes (a 4K deck matches 8K within 0.001 mean in
+      the look views, 12 min against ~20 for the whole bake).
+      The core, 2026-11-03 (ARCHITECTURE decisions, Hub centre), after three concept renders and the user's pick
+      of a hybrid: the map, its chamfer, the outer light channel and the beam are gone; a round ledge into a well
+      of seven machined rings with fourteen lines of light and three floating holograms, a glass orb of layered
+      amber circuitry over them; tiles morphing from the ledge's circle to the hexagon; a glass parapet with a lit
+      cap, the deck stepping down past it in four lit tiers, the pillars rising from the second; the ceiling's well
+      capped with rings of light. The frame, the same day (ARCHITECTURE decisions, Hub frame): leaning monoliths
+      that bend into the ceiling's ribs, lit from the deck to the centre, and a ceiling of plain panels in place of
+      the armoured pillars, louvres, machines, screens, pipes and cables; the old Hub model, its consoles, holograms,
+      beam and map assets deleted. The sky, the same day (ARCHITECTURE decisions, Hub sky): space with a planet
+      below lit by a grid of cyan light, the user's pick of two (`art/hub/sky.py`), on the headset at 4K with a
+      draft bake for the user to check before the 8K render. After the user's check, the same day: the parapet's
+      glass and rail replaced by a honeycomb force field between the pillars (ARCHITECTURE decisions, Hub field);
+      the ceiling's well opened onto a wormhole, framed in steps, with conduits and junction boxes lit amber (Hub
+      ceiling); pillars and ceiling in the floor's polished black; the floor's relief turned down (its mirror
+      waved); the planet a 3D sphere that turns under drifting clouds, meteors burning up in its air and shooting
+      stars now and then (`ZrSpace`), and the sky's nebulae in blue and amber (Hub sky). Headset, Hub, no panels:
+      90 fps, app GPU 6.8 ms, over the 6.5 ms budget before the panels' 1.8 ms. MISS: to cut before the exit test.
+      Then, after the user's second check: the field's energy moved to its edges like the reference's (white-hot
+      edges, solid cells there, arcs along them, the middle nearly clear), pillars and ceiling twice as bright,
+      reflections fainter (2x specular, not 3x) and blurrier. App GPU 6.9-7.1 ms. The field's random cell flares
+      and its edges' vibration on sliders (`_Flares` 0.2, `_Vibration` 0.5, the user's values). The core in motion
+      (`ZrCoreMotion`): the rings turning slowly, neighbours opposite ways, and rising and falling 3 cm in a wave
+      toward the orb; the holograms turning and floating; the orb drifting 4 cm, its shells and the chip's frames
+      turning against each other.
+      Full bake the same night (8K deck, 384 samples, 26 min on the GTX 1660 Ti). Render scale back to 0.8 (it
+      had been changed to 1.0 by accident, so the 6.8-7.1 ms above were measured at 1.56x the pixels).
+      The orb and its platform toward the reference, 2026-11-04 over the user's headset checks (ARCHITECTURE
+      decisions, Hub centre): 36 one-piece rings of different widths, flush and stepping up toward the orb, in
+      BlenderKit's Black Opaque Glass, unbaked (all reflection), fine turned grooves in their shading so they read as
+      more; 16 dotted gold lights, white-hot inside, dots at random in place, size and brightness; the orb's glint on
+      them as a gold streak (anisotropic, held under gold so it never clips white); each ring rising and falling as
+      a whole with three waves running in toward the orb (per vertex, with small waves round the rings, it read as
+      a fluid: the user had it taken out). The orb with a thin gold fresnel, a cool highlight on top, the room
+      reflected, its underside lit by the glowing plate, and a flare where it meets the plate (`zr/Halo`).
+      Core triangles: rings 39k, lights 12k. The orb's inside the same day: the shells and wire cubes replaced by one
+      circuit board on the glass (`art/hub/orb.py`, `zr/Orb`) that faces the viewer and curves round the sphere, its
+      far side showing through, pulses running out along it, a glare across the chip; the glass darker inside, its
+      gold rim thinner. The bake left as committed (the user: the 8K bake only once the scene is done; the orb is
+      unbaked and the baked meshes' UVs are unchanged).
+      Parked 2026-11-04 at the user's call, to go on with the roadmap; taken up before the P8 exit test:
+  - [ ] GPU load at render scale 0.8 (the 6.8-7.1 ms MISS above was at 1.0; since then the core's rings draw live
+        probe reflections and the orb's board and flares are new, so it needs measuring again)
+  - [ ] The 8K render of the space sky (on the headset at 4K until then)
+  - [ ] The 6-panel measurement in the Hub at 90 Hz (the P8 exit criterion), with `./dev.sh multi 6`
+  - [ ] The final full bake, last, once the scene is done (the orb is unbaked and the baked meshes' UVs are
+        unchanged since the last bake, so nothing waits on it)
+- [x] Look capture, 2026-11-03 (`./dev.sh look`): fixed viewpoints per environment (`Look.txt`) rendered in the editor
+      at the Quest's quality level and 3x supersampled (the difference is a shimmer map), on the headset by `ZrLook`
+      (the OS screenshot is black for the app; Vulkan needs the MSAA target resolved before readback), and
+      path-traced in Blender (`art/hub/look.py`), then measured against the reference (`art/look_sheet.py`).
+      First run: editor and headset agree within 0.01 luma on 4 of 5 views. On the floor view they differ by 0.06,
+      because the map's sweep is animated and sat elsewhere. That animation also moves the shimmer score about
+      ±0.006 between runs.
+- [ ] Environment sound, the Hub first (2026-11-01, the user's call: Blade Runner-like, headphones on the Quest,
+      generated rather than recorded). `art/hub/audio.py` makes the clips and `ZrHubSound` plays them; ducked while
+      the desktop plays media (ARCHITECTURE decisions). In space, 2026-11-03 (the user's call): the city ambience
+      became a deep-space hum (open fifths on D, a sub, a faint high shimmer, a long dark reverb), the wind at the
+      rails went. 2026-11-04, the sounds placed to match the scene as it now is: the orb's glassy hum (in place of the
+      beam's buzz) and a tick each time a pulse leaves its chip, on the pulse's own clock (`ZrCoreMotion`: `_ZrPulse`,
+      in place of the map sweep's ping); the core rings' machinery, louder and higher as the waves lift them faster;
+      the force field's electric hum, on the field where it is nearest you; the wormhole's rumble overhead. The ships
+      went: none are seen, and in space no sound carries to the deck; meteors and shooting stars stay silent for the
+      same reason. Heard on the headset by the user, 2026-11-04: all fine except the force field, too quiet, so it
+      went from 0.35 at full level within 0.5 m, silent past 4 m, to 0.8 within 1.5 m (the nearest the walk area
+      allows) out to 7 m. Its CPU cost not measured. Interaction sounds (hand menu, grabbing panels,
+      teleport) wait for the menu's redesign (the user's call, 2026-11-04)
+- Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
+  model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
+  as is (floor-level tracking origin, rig at the origin)
+- [x] Underlay + hole-punch panel mode so 3D objects can appear in front of panels, 2026-11-04, now the panels'
+      default (ARCHITECTURE decisions, Panel layers): the window an underlay, its panel punching a hole in the eye
+      buffer (`zr/PanelHole`); additive shaders write no alpha, so glows light a window instead of blacking it out.
+      Checked on the headset by the user: controllers in front of panels, text as sharp, no fringe at the edges.
+      Cost, 6 panels in the Hub, worn and held still on the same view, steady stretch at 90 fps
+      (`logs/multi-20261104-112956/`, `-113230/`): app GPU p50 5.25 / p95 5.30 ms as underlays against
+      4.82 / 5.02 ms as overlays, so ~0.4 ms. Overlapping panels still stack by compositionDepth, not distance
+- In-scene texture panel path for curvature/effects, also the fallback if overlay layers misbehave: deferred
+  2026-11-04 (the user's call) until curved panels or a layer problem need it; nothing does yet, and the layers
+  passed the underlay check. Moved to the polish pass. Found when starting it: the app renders with Vulkan only, so
+  the planned SurfaceTexture → OES (GLES) path doesn't exist here
 
 **Exit:** 2+ themed environments at stable 90 Hz with 6 panels open.
 
@@ -334,6 +481,11 @@ Once the phases are through, go back over every part and refine it. Collected as
 - Scroll speed and dead zone are fixed guesses (12 notches/s, 0.2)
 - Input-mode logic is checked with an ad-hoc harness, not committed tests (same for `PanelResize`)
 - Resize speed (600 px/s) is a guess; the headset's resize cap copies zr-0's size by hand
+- In-scene texture panel path, moved out of P8 (2026-11-04), built only when curved panels or a compositor-layer
+  problem need it. On Vulkan: the decoder into an `ImageReader` (AHardwareBuffer per frame), a C++ Unity plugin
+  (IL2CPP-compiled, `IUnityGraphicsVulkan`) importing each buffer with a YCbCr sampler conversion and converting it
+  into an RGBA texture on Unity's render thread, synced by the buffers' fences (Unity's shaders can't sample the
+  decoder's format). Less sharp than a layer: the window is resampled into the eye buffer at render scale 0.8
 - Hand menu and console look like a first draft (flat rows, legacy font, size and tilt guessed): take the VR UI
   to a high-end, AAA look once the P6 modules are in, together with theme sync
 
@@ -356,7 +508,7 @@ Exit tests moved here to run once, together, on the finished system:
 | Unity editor unstable on Hyprland/XWayland | P0 | Found in P0 before any pipeline code exists. Fallback: Godot 4 |
 | No Quest Link on Linux ⇒ slow iteration | P0+ | Desktop mock mode; keep headset-only code thin; incremental builds |
 | CUDA import of Hyprland-allocated dmabufs (modifiers) | P1 | Allocate buffers ourselves with modifiers CUDA accepts; Vulkan interop fallback |
-| OVROverlay external surface glitches (reconnect on shape change) | P2 | Done: overlay recreated on each HELLO (no reconnect) and cropped to the decoder's picture. In-scene texture fallback planned in P8 |
+| OVROverlay external surface glitches (reconnect on shape change) | P2 | Done: overlay recreated on each HELLO (no reconnect) and cropped to the decoder's picture. In-scene texture fallback deferred to the polish pass (2026-11-04) |
 | Hyprland updates break plugin ABI | P5 | `IgnorePkg` pin, nested testing, automatic fallback to protocol path |
 | NVENC session cap with many windows | P4 | Atlas stream for background windows |
 | Quest 2 GPU budget vs "high fidelity" goals | P8 | Mobile-first art budget; Unity project stays portable to Quest 3 |

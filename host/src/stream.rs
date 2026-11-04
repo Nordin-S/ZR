@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,7 @@ use crate::hyprland::{self, Rect};
 use crate::input::{self, Pointer, Run, Runs, SharedRuns};
 use crate::layout::{self, Layout, Pose};
 use crate::policy::Policy;
+use crate::secure::{self, Stream};
 use crate::stats::Samples;
 use crate::status;
 use crate::windows::{self, Change};
@@ -62,7 +63,10 @@ enum Input {
 pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()> {
     // First, so an exit at any point after zr-0 appears still puts the windows back.
     let exits = catch_exit_signals()?;
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let key = secure::key()?;
+    // Every interface: the headset comes over USB (adb reverse, so loopback) or Wi-Fi. Connections must still prove
+    // the pairing key (secure.rs), and the firewall decides who can connect at all.
+    let listener = TcpListener::bind(("0.0.0.0", port))?;
     println!("policy: {}", policy.source);
     let status = status::watch(&policy);
     let windows = windows::watch(policy, targets)?;
@@ -81,8 +85,10 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
         spawn_adopter(windows.clone(), h.clone(), layout.clone());
     }
     spawn_exit(exits, headless.clone());
-    println!("listening on 127.0.0.1:{port} (USB: adb reverse tcp:{port} tcp:{port})");
-    let result = accept(listener, windows, status, headless.clone(), layout);
+    println!(
+        "listening on port {port} (USB: adb reverse tcp:{port} tcp:{port}; Wi-Fi: this host's address)"
+    );
+    let result = accept(listener, key, windows, status, headless.clone(), layout);
     if let Some(h) = headless {
         h.release();
     }
@@ -91,6 +97,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
 
 fn accept(
     listener: TcpListener,
+    key: secure::Key,
     windows: windows::Shared,
     status: status::Shared,
     headless: Option<Arc<Headless>>,
@@ -104,7 +111,8 @@ fn accept(
         let layout = layout.clone();
         // A failed session (headset gone, window closed) never stops the server or the other windows.
         std::thread::spawn(move || {
-            let what = match open(&windows, sock) {
+            let _ = sock.set_nodelay(true);
+            let what = match secure::accept(sock, &key).and_then(|sock| open(&windows, sock)) {
                 Ok(what) => what,
                 Err(e) => return println!("connection from {peer} refused: {e:#}"),
             };
@@ -215,8 +223,8 @@ fn spawn_exit(exits: i32, headless: Option<Arc<Headless>>) {
 
 /// What a connection is for, from the headset's first message.
 enum Session {
-    List(TcpStream),
-    Window(u32, String, TcpStream),
+    List(Stream),
+    Window(u32, String, Stream),
 }
 
 impl std::fmt::Display for Session {
@@ -245,8 +253,7 @@ impl Session {
     }
 }
 
-fn open(windows: &windows::Shared, mut sock: TcpStream) -> anyhow::Result<Session> {
-    sock.set_nodelay(true)?;
+fn open(windows: &windows::Shared, mut sock: Stream) -> anyhow::Result<Session> {
     let (kind, payload) = wire::read(&mut sock)?;
     let mut f = Fields::new(&payload);
     let version = f.u16()?;
@@ -277,13 +284,13 @@ fn list(
     windows: &windows::Shared,
     status: &status::Shared,
     layout: &layout::Shared,
-    mut sock: TcpStream,
+    mut sock: Stream,
 ) -> anyhow::Result<()> {
     let (current, changes) = windows.lock().unwrap().subscribe();
     // Only a newly shown window is placed: WINDOW also announces a title change, which mustn't pull its panel back.
     // A listed window has no panel to place until it's shown, and is placed again each time it is.
     let mut placed = HashSet::new();
-    let mut send = |sock: &mut TcpStream, change: Change| -> anyhow::Result<()> {
+    let mut send = |sock: &mut Stream, change: Change| -> anyhow::Result<()> {
         window_message(&change).send(sock)?;
         match change {
             Change::Open(w) if w.shown && placed.insert(w.id) => {
@@ -481,7 +488,7 @@ fn serve(
     windows: &windows::Shared,
     id: u32,
     target: &str,
-    sock: TcpStream,
+    sock: Stream,
     headless: Option<Arc<Headless>>,
 ) -> anyhow::Result<()> {
     let writer = Arc::new(Mutex::new(sock.try_clone()?));
@@ -497,7 +504,7 @@ fn serve(
 fn stream(
     target: &str,
     still_shown: impl Fn() -> bool,
-    writer: &Mutex<TcpStream>,
+    writer: &Mutex<Stream>,
     events: &Receiver<Event>,
     input: Receiver<Input>,
     headless: Option<Arc<Headless>>,
@@ -597,8 +604,8 @@ fn stream(
 
 /// Read headset messages on their own thread so clock pings are answered while capture blocks.
 fn spawn_reader(
-    mut sock: TcpStream,
-    writer: Arc<Mutex<TcpStream>>,
+    mut sock: Stream,
+    writer: Arc<Mutex<Stream>>,
     input: mpsc::Sender<Input>,
 ) -> Receiver<Event> {
     let (tx, rx) = mpsc::channel();
@@ -904,7 +911,19 @@ pub fn parse_args(args: &[&str]) -> anyhow::Result<(Vec<String>, u16)> {
 mod tests {
     use super::*;
     use std::io::Read;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
+
+    const KEY: secure::Key = [5; 32];
+
+    /// The headset's end of a paired connection.
+    fn headset(addr: std::net::SocketAddr) -> Stream {
+        secure::connect(TcpStream::connect(addr).unwrap(), &KEY).unwrap()
+    }
+
+    /// The host's end of the next connection.
+    fn host(listener: &TcpListener) -> Stream {
+        secure::accept(listener.accept().unwrap().0, &KEY).unwrap()
+    }
 
     #[test]
     fn window_list_over_a_socket() {
@@ -917,8 +936,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let shared = registry.clone();
         std::thread::spawn(move || {
-            let (sock, _) = listener.accept().unwrap();
-            let _ = open(&shared, sock).unwrap().serve(
+            let _ = open(&shared, host(&listener)).unwrap().serve(
                 &shared,
                 &status::none(),
                 None,
@@ -926,7 +944,7 @@ mod tests {
             );
         });
 
-        let mut headset = TcpStream::connect(addr).unwrap();
+        let mut headset = headset(addr);
         Message::new(wire::LIST)
             .u16(wire::VERSION)
             .send(&mut headset)
@@ -969,7 +987,7 @@ mod tests {
         expect(1, wire::CLOSED, "", "");
     }
 
-    fn read_message(sock: &mut TcpStream) -> Vec<u8> {
+    fn read_message(sock: &mut Stream) -> Vec<u8> {
         let mut len = [0u8; 4];
         sock.read_exact(&mut len).unwrap();
         let mut msg = vec![0u8; u32::from_le_bytes(len) as usize];
@@ -1000,13 +1018,15 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (shared, kept) = (registry.clone(), layout.clone());
         std::thread::spawn(move || {
-            let (sock, _) = listener.accept().unwrap();
-            let _ = open(&shared, sock)
-                .unwrap()
-                .serve(&shared, &status::none(), None, &kept);
+            let _ = open(&shared, host(&listener)).unwrap().serve(
+                &shared,
+                &status::none(),
+                None,
+                &kept,
+            );
         });
 
-        let mut headset = TcpStream::connect(addr).unwrap();
+        let mut headset = headset(addr);
         Message::new(wire::LIST)
             .u16(wire::VERSION)
             .send(&mut headset)
@@ -1070,9 +1090,13 @@ mod tests {
             Message::new(wire::OPEN).u16(wire::VERSION).u32(1),
             Message::new(wire::LIST).u16(wire::VERSION - 1),
         ] {
-            let mut headset = TcpStream::connect(addr).unwrap();
-            msg.send(&mut headset).unwrap();
-            let (sock, _) = listener.accept().unwrap();
+            let client = std::thread::spawn(move || {
+                let mut headset = headset(addr);
+                msg.send(&mut headset).unwrap();
+                headset
+            });
+            let sock = host(&listener);
+            let _headset = client.join().unwrap();
             assert!(open(&registry, sock).is_err());
         }
     }
@@ -1092,8 +1116,10 @@ mod tests {
     #[test]
     fn resize_reaches_the_input_thread() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut headset = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (sock, _) = listener.accept().unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || headset(addr));
+        let sock = host(&listener);
+        let mut headset = client.join().unwrap();
         let (tx, rx) = mpsc::channel();
         let _events = spawn_reader(sock.try_clone().unwrap(), Arc::new(Mutex::new(sock)), tx);
         Message::new(wire::RESIZE)

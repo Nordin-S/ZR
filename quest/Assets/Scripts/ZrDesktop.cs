@@ -8,7 +8,9 @@ using UnityEngine;
 /// put across runs while the world positions of the rig don't.
 public class ZrDesktop : MonoBehaviour
 {
-    public string host = "127.0.0.1"; // reached over USB through `adb reverse`
+    // Over USB through `adb reverse`; a `host` file in the app's files folder (dev.sh pushes it) names the host's
+    // Wi-Fi address instead.
+    public string host = "127.0.0.1";
     public int port = 7600;
     // Disabled at start and cloned per window; its pose is where the first window appears.
     public ZrStream template;
@@ -35,6 +37,18 @@ public class ZrDesktop : MonoBehaviour
     /// Status modules by name (battery, wifi, ...): their state as the host sent it (proto/wire.md, STATUS).
     public readonly Dictionary<string, string> Status = new Dictionary<string, string>();
 
+    /// Whether any panel is pointed at, held or being edited (ZrStream.InUse).
+    public bool PanelInUse
+    {
+        get
+        {
+            foreach (var panel in panels.Values)
+                if (panel.InUse)
+                    return true;
+            return false;
+        }
+    }
+
     /// Act on a status module (proto/wire.md, ACTION); the new state follows from the host.
     public void Act(string module, string action, string arg = "")
     {
@@ -56,16 +70,44 @@ public class ZrDesktop : MonoBehaviour
         Debug.Log($"zr: window {id}: {(shown ? "show" : "hide")} asked");
     }
 
+    // The pairing key (proto/wire.md, Security), pushed over USB by `dev.sh pair`; nothing connects without it.
+    string key;
+
     void Awake()
     {
         template.gameObject.SetActive(false);
+        string dir = Application.persistentDataPath;
+        key = Read(System.IO.Path.Combine(dir, "pair.key"));
+        string configured = Read(System.IO.Path.Combine(dir, "host"));
+        if (!string.IsNullOrEmpty(configured))
+            host = configured;
+        if (key == null)
+            Debug.LogWarning($"zr: no pairing key in {dir} (run ./dev.sh pair on the host); not connecting");
+        Debug.Log($"zr: host {host}:{port}");
+    }
+
+    static string Read(string path)
+    {
+        try
+        {
+            return System.IO.File.Exists(path) ? System.IO.File.ReadAllText(path).Trim() : null;
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning($"zr: {path}: {e.Message}");
+            return null;
+        }
     }
 
     void Start()
     {
         rig = FindFirstObjectByType<OVRCameraRig>();
+        // The Quest 2's highest rate that fits the environment budget (docs/QUEST-BUDGET.md); the default is 72.
+        OVRPlugin.systemDisplayFrequency = 90f;
 #if UNITY_ANDROID && !UNITY_EDITOR
-        windows = new AndroidJavaObject("dev.zr.Windows", host, port);
+        if (key == null)
+            return;
+        windows = new AndroidJavaObject("dev.zr.Windows", host, port, key);
         windows.Call("start");
 #endif
     }
@@ -137,6 +179,8 @@ public class ZrDesktop : MonoBehaviour
             slots[id] = slot;
             panel = Instantiate(template, template.transform.parent);
             panel.windowId = id;
+            panel.host = host;
+            panel.key = key;
             panel.Placed = Placed;
             // Swing the template's pose around a vertical axis through the user.
             var swing = Quaternion.Euler(0, Slots.Yaw(slot, spacingDegrees), 0);

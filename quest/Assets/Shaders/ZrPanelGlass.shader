@@ -15,7 +15,8 @@ Shader "zr/PanelGlass"
         Pass
         {
             Tags { "LightMode" = "UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
+            // Alpha as coverage (premultiplied eye buffer, ZrEnvironment), so a farther panel shows through it as it should.
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             ZWrite Off
             Cull Off
 

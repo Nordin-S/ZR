@@ -47,7 +47,8 @@ eval_cs() {
     printf '%s\n' "$out"
 }
 
-apk() {
+# Picks up changed scripts and assets, waits out the recompile and fails if the scripts don't compile.
+refresh() {
     wait_ready
     # The editor only notices changed scripts when focused, so after a `git pull` it may still hold the old
     # ones, and the player build then fails with "script class layout is incompatible".
@@ -62,19 +63,28 @@ return (UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplicati
 EOF
     wait_ready
 
+    # The editor's own verdict on its last compile: console.get keeps the whole session's log, so errors already
+    # fixed would still match there. It only says which errors they are.
+    local failed
+    failed="$(eval_cs <<'EOF'
+return UnityEditor.EditorUtility.scriptCompilationFailed.ToString();
+EOF
+)"
+    if [[ "$failed" == *True* ]]; then
+        printf 'scripts fail to compile; errors in the editor console:\n%s\n' \
+            "$(unity_cmd command console.get | grep -o -E '[^"]*error CS[0-9]+[^"]*' | sort -u || true)" >&2
+        return 1
+    fi
+}
+
+apk() {
+    refresh || return 1
     # Meta's build hooks read this, and build.target.switch doesn't set it; if it stays Standalone, the
     # duplicate libopenxr_loader.so isn't removed and Gradle fails.
     eval_cs >/dev/null <<'EOF'
 UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup = UnityEditor.BuildTargetGroup.Android;
 return UnityEditor.EditorUserBuildSettings.selectedBuildTargetGroup.ToString();
 EOF
-
-    local errors
-    errors="$(unity_cmd command console.get | grep -E "error CS[0-9]+" || true)"
-    if [[ -n "$errors" ]]; then
-        printf 'compile errors in the editor console:\n%s\n' "$errors" >&2
-        return 1
-    fi
 
     # build.status describes the latest build, which right after build.run can still be the previous one.
     local previous
@@ -122,6 +132,34 @@ install() {
     [[ -f "$apk" ]] || { echo "no APK yet: ./dev.sh apk" >&2; return 1; }
     adb install -r "$apk"
     reverse
+    pair
+}
+
+# The app's files folder on the Quest (Application.persistentDataPath), where it reads the pairing key and the host.
+files=/sdcard/Android/data/$package/files
+
+# Give the headset the pairing key (made on first use); every connection must prove it (proto/wire.md, Security).
+pair() {
+    host
+    adb push "$("$root/host/target/release/zr-host" pair)" "$files/pair.key" >/dev/null
+    echo "pairing key on the Quest"
+}
+
+# Point the headset at this laptop's address on the Quest's Wi-Fi network; `usb` goes back to adb reverse.
+wifi() {
+    local quest laptop
+    quest="$(adb shell ip -4 -o addr show wlan0 | awk '{ split($4, a, "/"); print a[1] }')"
+    [[ -n "$quest" ]] || { echo "the Quest has no Wi-Fi address" >&2; return 1; }
+    laptop="$(ip route get "$quest" | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')"
+    [[ "$(ip route get "$quest")" != *CloudflareWARP* ]] || { echo "WARP routes the Quest's network: ./dev.sh warp off" >&2; return 1; }
+    echo "$laptop" | adb shell "cat > $files/host"
+    echo "headset will connect to $laptop:$port (Quest at $quest); restart the app: ./dev.sh launch"
+}
+
+usb() {
+    adb shell rm -f "$files/host"
+    reverse
+    echo "headset will connect over USB (adb reverse); restart the app: ./dev.sh launch"
 }
 
 reverse() {
@@ -139,7 +177,12 @@ stream() {
     [[ $# -ge 1 ]] || { echo "usage: ./dev.sh stream <identifier|app_id>... (see ./dev.sh probe)" >&2; return 1; }
     # The host is useful without the headset (zr-0, window handling), and the tunnel can follow later.
     reverse || echo "no headset over USB yet; plug it in and run ./dev.sh reverse" >&2
-    "$root/host/target/release/zr-host" stream "$@" --port "$port"
+    # Also kept in logs/, so the per-window reports (fps, latency p50/p95) can be read back after a run. tee ignores
+    # Ctrl+C (-i) and outlives zr-host: its exit messages, while it puts windows back, must not hit a closed pipe.
+    mkdir -p "$root/logs"
+    local log="$root/logs/stream-$(date +%Y%m%d-%H%M%S).log"
+    echo "logging to $log"
+    "$root/host/target/release/zr-host" stream "$@" --port "$port" 2>&1 | tee -i "$log"
 }
 
 # P4 exit test: N windows streamed at once. Opens test windows with classes of their own (half full-motion
@@ -282,6 +325,180 @@ multi_summary() {
     awk '{ n++; s += $1; if ($1 > m) m = $1 } END { if (n) printf "zr-host CPU: avg %.0f%%, max %d%% of one core\n", s / n, m }' "$out/cpu.log"
 }
 
+# P8 performance budget (docs/QUEST-BUDGET.md): the app's budget probe steps through draw call, triangle and
+# shading loads at 90 Hz; this lines its step markers up with VrApi's per-second stats. Run `./dev.sh multi 6`
+# alongside for the panels the P8 exit test has open.
+budget() {
+    local secs="${1:-15}" out
+    out="$root/logs/budget-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$out"
+    # Refresh rate, then <seconds> <draws> <triangles per draw> <unlit|simple|lit|shadows> <wall|size in m>.
+    # Draw calls: 2 cm quads, next to no pixels. Shading: a wall covering the view once. Triangles: that wall, unlit.
+    # The first step also covers the panels connecting, so it runs longer.
+    {
+        echo 90
+        echo "$((secs + 10)) 0 0 lit 0.02"
+        for d in 200 500 1000 2000; do echo "$secs $d 2 lit 0.02"; done
+        for m in unlit simple lit shadows; do echo "$secs 50 200 $m wall"; done
+        for t in 2000 5000 10000 20000 30000; do echo "$secs 50 $t unlit wall"; done
+        echo "$secs 0 0 lit 0.02"
+    } >"$out/steps"
+    adb push "$out/steps" "$files/budget" >/dev/null
+    adb shell am force-stop "$package"
+    adb logcat -c
+    adb logcat -v time -s VrApi:I Unity:I >"$out/logcat.log" 2>&1 &
+    local logcat=$!
+    launch
+    local total=$((($(wc -l <"$out/steps") - 1) * secs + 25))
+    echo "probing for ${total}s; keep the headset on and still, looking ahead"
+    sleep "$total"
+    kill "$logcat" 2>/dev/null || true
+    # Without the file the app is back to normal on its next start.
+    adb shell rm -f "$files/budget"
+    budget_summary "$out"
+}
+
+# Per step, skipping its first 5 s while clocks and the compositor settle: headset fps (min), stale frames, app GPU
+# time and GPU% (VrApi), GPU clock level, and Unity's CPU main thread and frame times (p50/p95).
+budget_summary() {
+    local out="$1"
+    echo "== logs in $out"
+    awk '
+        function secs(t,   a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
+        function pct(list, q,   a, k, i, j, t) {
+            k = split(list, a, " ")
+            for (i = 2; i <= k; i++) for (j = i; j > 1 && a[j - 1] + 0 > a[j] + 0; j--) { t = a[j]; a[j] = a[j - 1]; a[j - 1] = t }
+            return k ? a[int((k - 1) * q) + 1] : 0
+        }
+        function val(key,   r) { if (match($0, key "=[0-9.]+")) { r = substr($0, RSTART + length(key) + 1, RLENGTH - length(key) - 1); return r + 0 } return "" }
+        /zr budget: step / { step = $0; sub(/.*zr budget: step /, "", step); n++; label[n] = step; start[n] = secs($2); next }
+        /zr budget: done/ { stop = 1; next }
+        stop || !n || secs($2) < start[n] + 5 { next }
+        /zr budget: cpu / { main[n] = main[n] " " val("main"); frame[n] = frame[n] " " val("frame"); next }
+        /VrApi/ {
+            if (match($0, /FPS=[0-9]+/)) { f = substr($0, RSTART + 4, RLENGTH - 4) + 0; fps[n] += f; secs_n[n]++; if (!(n in low) || f < low[n]) low[n] = f }
+            stale[n] += val("Stale"); app[n] = app[n] " " val("App"); gpu[n] += val("GPU%")
+            if (match($0, /CPU4\/GPU=[0-9]+\/[0-9]+/)) { split(substr($0, RSTART + 9, RLENGTH - 9), lv, "/"); if (lv[2] > lvl[n]) lvl[n] = lv[2] }
+        }
+        END {
+            printf "%-58s %9s %5s %15s %5s %4s %15s %15s\n", "step", "fps(min)", "stale", "app GPU p50/95", "GPU%", "lvl", "main p50/95", "frame p50/95"
+            for (i = 1; i <= n; i++) {
+                if (!secs_n[i]) { printf "%-58s no VrApi lines\n", label[i]; continue }
+                printf "%-58s %4.1f(%2d) %5d %7.2f/%5.2f ms %4.0f%% %4d %7.2f/%5.2f %7.2f/%5.2f\n", label[i], fps[i] / secs_n[i], low[i],
+                    stale[i], pct(app[i], 0.5), pct(app[i], 0.95), 100 * gpu[i] / secs_n[i], lvl[i],
+                    pct(main[i], 0.5), pct(main[i], 0.95), pct(frame[i], 0.5), pct(frame[i], 0.95)
+            }
+        }' "$out/logcat.log"
+}
+
+# Look capture: an environment's viewpoints (quest/Assets/Environments/<env>/Look.txt) rendered in the editor at the
+# Quest's quality (and 3x supersampled, for shimmer), on the headset (ZrLook), and path-traced in Blender
+# (art/<env>/look.py), then laid side by side with the reference and measured (art/look_sheet.py). `eye` captures
+# the headset's current view instead of the fixed ones.
+look() {
+    local what="${1:-all}" env="${2:-Hub}" out views lower reference
+    out="$root/logs/look-$(date +%Y%m%d-%H%M%S)"
+    views="$root/quest/Assets/Environments/$env/Look.txt"
+    lower="${env,,}"
+    [[ -f "$views" ]] || { echo "no viewpoints: $views" >&2; return 1; }
+    reference="$(sed -n 's/^# reference: *//p' "$views" | head -1)"
+    mkdir -p "$out"
+    case "$what" in
+        all | editor) look_editor "$env" "$views" "$out/editor" || [[ "$what" == all ]] || return 1 ;;&
+        all | quest) look_quest "$env" "$views" "$out/quest" || [[ "$what" == all ]] || return 1 ;;&
+        all | blender) look_blender "$lower" "$views" "$out/blender" || [[ "$what" == all ]] || return 1 ;;&
+        eye) printf 'eye\n' >"$out/eye.txt" && look_quest "$env" "$out/eye.txt" "$out/quest" || return 1 ;;&
+        all | editor | quest | blender | eye) ;;
+        *) echo "usage: ./dev.sh look [all|editor|quest|blender|eye] [environment]" >&2; return 1 ;;
+    esac
+    python3 -I "$root/art/look_sheet.py" "$out" ${reference:+"$root/$reference"} | tee "$out/stats.txt"
+}
+
+# The Hub's platform rebuilt, baked and exported by Blender (art/hub/platform.py), then imported into the open editor
+# (zr -> Import Hub Platform, which re-bakes the reflection probe). `draft`: quarter-size textures at 64 samples, for
+# tuning; `PlatformDeck=4096` and the like override a texture's size.
+hub_bake() {
+    local log
+    log="$root/logs/hub-bake-$(date +%Y%m%d-%H%M%S).log"
+    mkdir -p "$root/logs"
+    echo "blender: baking the Hub platform ($*), log in $log..."
+    blender -b "$root/art/hub/hub.blend" --python "$root/art/hub/platform.py" -- "$@" >"$log" 2>&1 || true
+    grep -E "^zr:|Error" "$log" || true
+    grep -q "^zr: baked" "$log" || return 1
+    refresh || return 1
+    local file
+    file="$(mktemp --suffix=.cs)"
+    echo 'ZrHubPlatformImport.Import(); return "imported";' >"$file"
+    (cd "$root/quest" && unity command --timeout 600 eval_file "$file") | grep -o '"result":"[^"]*"'
+    rm -f "$file"
+}
+
+look_editor() {
+    local env="$1" views="$2" out="$3"
+    refresh || return 1
+    echo "editor: rendering $env's views..."
+    local file
+    file="$(mktemp --suffix=.cs)"
+    cat >"$file" <<EOF
+return ZrLookCapture.Capture("Assets/Environments/$env/$env.unity", "$views", "$out");
+EOF
+    (cd "$root/quest" && unity command --timeout 300 eval_file "$file") | grep -o '"result":"[^"]*"' || {
+        rm -f "$file"
+        echo "editor capture failed; editor console:" >&2
+        unity_cmd command console.get | grep -o -E '[^"]*(Exception|error)[^"]*' | tail -5 >&2
+        return 1
+    }
+    rm -f "$file"
+}
+
+# The app checks for the request once a second; a headset off the head may not run frames, so it waits a minute.
+look_quest() {
+    local env="$1" views="$2" out="$3"
+    adb get-state >/dev/null 2>&1 || { echo "quest: no headset over adb" >&2; return 1; }
+    adb shell pidof "$package" >/dev/null || { launch && sleep 12; }
+    adb shell rm -rf "$files/looks"
+    { echo "environment $env"; cat "$views"; } | adb shell "cat > $files/look"
+    echo "quest: capturing (the headset must be awake: on the head, or its sensor covered)..."
+    local i
+    for i in $(seq 1 60); do
+        adb shell test -f "$files/looks/done" && break
+        sleep 1
+    done
+    adb shell test -f "$files/looks/done" || {
+        adb shell rm -f "$files/look"
+        echo "quest: no capture after 60 s (app running and in front? headset awake?)" >&2
+        return 1
+    }
+    mkdir -p "$out"
+    adb pull "$files/looks/." "$out" >/dev/null
+    rm -f "$out/done"
+    echo "quest: $(ls "$out" | wc -l) views"
+}
+
+look_blender() {
+    local env="$1" views="$2" out="$3"
+    [[ -f "$root/art/$env/look.py" ]] || { echo "blender: no art/$env/look.py" >&2; return 1; }
+    mkdir -p "$out"
+    echo "blender: path-tracing $env's views (minutes)..."
+    blender -b "$root/art/$env/$env.blend" --python "$root/art/$env/look.py" -- "$views" "$out" "${LOOK_SAMPLES:-128}" \
+        >"$out/blender.log" 2>&1 || { tail -20 "$out/blender.log" >&2; return 1; }
+    grep "zr look:" "$out/blender.log"
+}
+
+# Cloudflare WARP (the user's own) routes and firewalls the home network into its tunnel, so the laptop can't reach
+# the Quest over Wi-Fi while it's connected. Off for Wi-Fi sessions, on again after.
+warp() {
+    case "${1:-status}" in
+        off) warp-cli --accept-tos disconnect ;;
+        on) warp-cli --accept-tos connect ;;
+        status) ;;
+        *) echo "usage: ./dev.sh warp [off|on|status]" >&2; return 1 ;;
+    esac
+    # The client applies a change asynchronously; report where it ended up.
+    sleep 2
+    warp-cli --accept-tos status | head -1
+}
+
 case "${1:-help}" in
     host) host ;;
     apk) apk ;;
@@ -295,15 +512,23 @@ case "${1:-help}" in
     stream) shift && stream "$@" ;;
     multi) shift && multi "$@" ;;
     multi-report) multi_summary "${2:?usage: ./dev.sh multi-report logs/multi-<time>}" ;;
+    budget) budget "${2:-15}" ;;
+    budget-report) budget_summary "${2:?usage: ./dev.sh budget-report logs/budget-<time>}" ;;
+    look) shift && look "$@" ;;
+    hub-bake) shift && hub_bake "$@" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
     logs) adb logcat -s zr Unity ;;
+    warp) warp "${2:-status}" ;;
+    pair) pair ;;
+    wifi) wifi ;;
+    usb) usb ;;
     *)
         cat <<EOF
 usage: ./dev.sh <command>
 
   host            cargo build --release in host/
   apk             build quest/Builds/zr.apk with the open Unity editor
-  install         install the APK on the Quest and set up adb reverse
+  install         install the APK on the Quest, set up adb reverse and push the pairing key
   launch          start the app on the Quest
   reverse         redo adb reverse tcp:$port (after a USB reconnect)
   build           host + apk
@@ -316,9 +541,24 @@ usage: ./dev.sh <command>
                   (default 120), then summarise headset fps, per-window fps/latency, NVENC and CPU (logs/)
   multi-report <dir>
                   the summary again, from a multi run's logs
+  budget [secs]   P8 performance budget: the app steps through draw call, triangle and shading loads at 90 Hz
+                  (secs per step, default 15); per-step headset fps, GPU and CPU times (logs/). Run multi 6 alongside
+  budget-report <dir>
+                  the summary again, from a budget run's logs
+  hub-bake [draft] [Object=size]...
+                  rebuild, bake and export the Hub platform in Blender, then import it into the editor (draft:
+                  quarter-size textures at 64 samples, a minute or two, for tuning; never commit one)
+  look [all|editor|quest|blender|eye] [env]
+                  render the environment's viewpoints (Assets/Environments/<env>/Look.txt, default Hub) in the
+                  editor at Quest quality, on the headset and path-traced in Blender; side by side with the
+                  reference and measured, in logs/look-<time>/ (eye: the headset's current view)
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
   logs            headset logs (adb logcat -s zr Unity)
+  pair            push the pairing key to the Quest (install does this too)
+  wifi            make the headset connect to this laptop over Wi-Fi (needs WARP off); then ./dev.sh launch
+  usb             back to USB (adb reverse); then ./dev.sh launch
+  warp [off|on]   disconnect Cloudflare WARP for a Wi-Fi session (it blocks the home network), reconnect after
 EOF
         ;;
 esac

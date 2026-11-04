@@ -1,0 +1,37 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: PlanetAir
+  m_Shader: {fileID: 4800000, guid: f9451503cb5f90588b7dfcf93f907e1b, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Ints: []
+    m_Floats:
+    - _Day: 1.8
+    - _Edge: 0.26
+    - _Night: 0.25
+    - _Power: 5
+    m_Colors:
+    - _Amber: {r: 1, g: 0.5, b: 0.14999998, a: 1}
+    - _Blue: {r: 0.19999996, g: 0.5, b: 1, a: 1}
+    - _SunDir: {r: 0.4702587, g: 0.060033027, b: 0.8804844, a: 0}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1
