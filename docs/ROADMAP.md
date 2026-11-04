@@ -499,6 +499,19 @@ desktop shell. Denied windows never leave the host (verified).
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 A pet/avatar reacts to scene and desktop events.
 
+## VR keyboard (next, the user's call 2026-11-04)
+Typing from VR without the laptop: the grouped-letter keyboard specified in
+`docs/keyboard-feature/VR Grouped-Letter Keyboard — Implementation Spec.md` (8 letter pads, 4 per hand, predictive
+words from `en_lexicon.json` minus `lexicon_blocklist.txt`; look in `virtual keyboard concept.png`). Keys reach
+the window through `input::send_keys` (per window, no focus change; ARCHITECTURE.md, Inbound pipeline), so the
+host side exists; the work is mostly on the headset plus one wire message carrying text and keys to a window.
+
+- [ ] Read the spec and fit it to zr: which window it types into, the wire message, where prediction runs
+- [ ] Smallest slice first: pads in VR, a word typed into a streamed window
+- [ ] The rest of the spec, to its acceptance criteria
+
+**Exit:** the spec's acceptance criteria, typing into a streamed terminal and browser from VR.
+
 ## Polish pass (after the roadmap)
 Once the phases are through, go back over every part and refine it. Collected as they come up:
 
