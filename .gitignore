@@ -22,6 +22,7 @@
 *.aab
 /quest/.utmp/
 /host/target/
+/mcp/target/
 
 # Test logs (./dev.sh multi)
 /logs/

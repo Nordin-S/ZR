@@ -26,6 +26,8 @@ public class ZrDesktop : MonoBehaviour
     {
         public string App, Title;
         public bool Shown;
+        // The user lets AI see this window (proto/wire.md, AI); the host keeps it, off until turned on here.
+        public bool Ai;
     }
 
     /// Every window the host offers, by id: the hand menu's list.
@@ -52,23 +54,40 @@ public class ZrDesktop : MonoBehaviour
     /// Act on a status module (proto/wire.md, ACTION); the new state follows from the host.
     public void Act(string module, string action, string arg = "")
     {
-        windows?.Call("action", module, action, arg);
-        Debug.Log($"zr: {module} {action} {arg}");
+        Sent(windows?.Call<bool>("action", module, action, arg), $"{module} {action} {arg}");
     }
 
     /// Ask the host to start an app; its window opens on a panel.
     public void Launch(string id)
     {
-        windows?.Call("launch", id);
-        Debug.Log($"zr: launch {id} asked");
+        Sent(windows?.Call<bool>("launch", id), $"launch {id}");
     }
 
     /// Ask the host to show a window on a panel, or take it off; the panel follows the host's answer.
     public void Show(int id, bool shown)
     {
-        windows?.Call("show", id, shown);
-        Debug.Log($"zr: window {id}: {(shown ? "show" : "hide")} asked");
+        Sent(windows?.Call<bool>("show", id, shown), $"window {id}: {(shown ? "show" : "hide")}");
     }
+
+    /// Let AI see a window, or stop it; the window's marker follows the host's answer.
+    public void SetAi(int id, bool visible)
+    {
+        Sent(windows?.Call<bool>("ai", id, visible), $"window {id}: {(visible ? "visible to AI" : "hidden from AI")}");
+    }
+
+    /// The user's actions answer only when the host does, so one that couldn't be sent is said so, in yellow on the
+    /// console, instead of seeming to be ignored.
+    static void Sent(bool? sent, string what)
+    {
+        if (sent == true)
+            Debug.Log($"zr: {what} asked");
+        else
+            Debug.LogWarning($"zr: {what} not sent: no connection to the host");
+    }
+
+    // How often the host hears where the head and the panels are (proto/wire.md, VIEW), for AI's questions about them.
+    const float ViewSeconds = 1f;
+    float viewSentAt;
 
     // The pairing key (proto/wire.md, Security), pushed over USB by `dev.sh pair`; nothing connects without it.
     string key;
@@ -119,6 +138,35 @@ public class ZrDesktop : MonoBehaviour
         string e;
         while ((e = windows.Call<string>("poll")) != null)
             Apply(e);
+        if (Time.time - viewSentAt >= ViewSeconds)
+        {
+            viewSentAt = Time.time;
+            SendView();
+        }
+    }
+
+    /// The head and every panel in tracking space, the space the host keeps poses in.
+    void SendView()
+    {
+        if (rig == null)
+            return;
+        Transform space = rig.trackingSpace, eye = rig.centerEyeAnchor;
+        Vector3 hp = space.InverseTransformPoint(eye.position);
+        Quaternion hq = Quaternion.Inverse(space.rotation) * eye.rotation;
+        var head = new[] { hp.x, hp.y, hp.z, hq.x, hq.y, hq.z, hq.w };
+        var ids = new int[panels.Count];
+        var poses = new float[panels.Count * 9];
+        int i = 0;
+        foreach (var (id, panel) in panels)
+        {
+            Vector3 p = space.InverseTransformPoint(panel.transform.position);
+            Quaternion q = Quaternion.Inverse(space.rotation) * panel.transform.rotation;
+            Vector3 size = panel.transform.localScale;
+            ids[i] = id;
+            new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, size.x, size.y }.CopyTo(poses, i * 9);
+            i++;
+        }
+        windows.Call<bool>("view", head, ids, poses);
     }
 
     void Apply(string e)
@@ -139,12 +187,12 @@ public class ZrDesktop : MonoBehaviour
             case "list":
             {
                 int id = int.Parse(f[1]);
-                bool shown = f[0] == "open";
+                bool shown = f[0] == "open", ai = f[2] == "1";
                 // A title may hold tabs; everything after the app_id is the title.
-                string title = string.Join("\t", f, 3, f.Length - 3);
-                Windows[id] = new Window { App = f[2], Title = title, Shown = shown };
+                string title = string.Join("\t", f, 4, f.Length - 4);
+                Windows[id] = new Window { App = f[3], Title = title, Shown = shown, Ai = ai };
                 if (shown)
-                    Open(id, f[2], title);
+                    Open(id, f[3], title, ai);
                 else
                     // No longer shown (or never was): its stream ends on the host, and its panel goes.
                     Close(id);
@@ -171,7 +219,7 @@ public class ZrDesktop : MonoBehaviour
         }
     }
 
-    void Open(int id, string app, string title)
+    void Open(int id, string app, string title, bool ai)
     {
         if (!panels.TryGetValue(id, out var panel))
         {
@@ -192,9 +240,11 @@ public class ZrDesktop : MonoBehaviour
             Debug.Log($"zr: window {id} opened in slot {slot}");
         }
         panel.name = $"{id} {app}: {title}";
+        panel.AiVisible = ai;
     }
 
-    /// Where this window's panel was left last time; the host sends it right after the window's WINDOW.
+    /// Where this window's panel goes: where it was left last time (the host sends it right after the window's
+    /// WINDOW), or where AI moved it. Reported back as PLACED either way, so the host keeps it as a move of the user's.
     void Place(int id, string[] f)
     {
         if (!panels.TryGetValue(id, out var panel))
@@ -207,7 +257,8 @@ public class ZrDesktop : MonoBehaviour
             panel.transform.SetPositionAndRotation(space.TransformPoint(position), space.rotation * rotation);
         else
             panel.transform.SetPositionAndRotation(position, rotation);
-        Debug.Log($"zr: window {id} placed where it was left");
+        Placed(panel);
+        Debug.Log($"zr: window {id} placed");
     }
 
     void Placed(ZrStream panel)
@@ -215,7 +266,7 @@ public class ZrDesktop : MonoBehaviour
         Transform space = rig != null ? rig.trackingSpace : null;
         Vector3 p = space != null ? space.InverseTransformPoint(panel.transform.position) : panel.transform.position;
         Quaternion q = space != null ? Quaternion.Inverse(space.rotation) * panel.transform.rotation : panel.transform.rotation;
-        windows?.Call("placed", panel.windowId, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
+        windows?.Call<bool>("placed", panel.windowId, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
     }
 
     void Close(int id)

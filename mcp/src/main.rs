@@ -1,0 +1,274 @@
+//! `zr-mcp`: an MCP server (stdio, JSON-RPC 2.0, one message per line) that lets an AI agent read the zr scene and
+//! arrange its panels.
+//! It holds no state and enforces nothing itself: it asks zr-host's scene socket (host/src/scene.rs), which decides
+//! what AI may see. So an agent talking to this sees window titles only for windows the user made visible to AI.
+//!
+//! Registered with an MCP client as a local stdio server, e.g. `claude mcp add zr -- <path>/zr-mcp`.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+
+use anyhow::{Context, bail};
+use serde_json::{Value, json};
+
+/// Protocol revisions this server speaks; the newest is offered when the client asks for one not listed.
+const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+fn main() -> anyhow::Result<()> {
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = handle(&line) {
+            writeln!(stdout, "{reply}")?;
+            stdout.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// The reply to one message; none for notifications.
+fn handle(line: &str) -> Option<Value> {
+    let msg: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => return Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
+    };
+    let id = msg.get("id")?.clone();
+    let method = msg["method"].as_str().unwrap_or("");
+    let result = match method {
+        "initialize" => {
+            let asked = msg["params"]["protocolVersion"].as_str().unwrap_or("");
+            let version = PROTOCOLS
+                .iter()
+                .find(|v| **v == asked)
+                .unwrap_or(&PROTOCOLS[0]);
+            json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "zr", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "zr is the user's XR desktop: their Linux windows on panels in a VR headset. \
+                    Window titles (and later contents) are visible only for windows the user made visible to AI \
+                    in VR; for the others you see only the app. Don't ask the user to turn visibility on unless \
+                    the task needs it. Directions are from the user's head: \
+                    negative azimuth is their left. You can move and size panels and put windows on panels or \
+                    take them off. In windows on a panel and visible to AI you can also type, press keys and \
+                    click; you can't see their contents yet, so prefer what keys alone do reliably (a command in \
+                    a terminal, a shortcut). You can't change what is visible to AI.",
+            })
+        }
+        "ping" => json!({}),
+        "tools/list" => json!({ "tools": tools() }),
+        "tools/call" => call(&msg["params"]),
+        _ => return Some(error(id, -32601, &format!("method not found: {method}"))),
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn tools() -> Value {
+    json!([
+        {
+            "name": "list_windows",
+            "description": "The user's desktop windows that zr offers to the headset, and where the user's head is. \
+                Each window has an id, its app_id, whether it is on a panel in VR (on_panel), and whether the user \
+                made it visible to AI (visible_to_ai); only windows visible to AI carry their title. A window on a \
+                panel has the panel's pose and size, and panel.from_head: azimuth_deg (negative = to the user's \
+                left, positive = right, measured from where the user's head faces on the floor plane), \
+                elevation_deg (positive = up) and distance_m. Poses are in the headset's tracking space (metres, \
+                x right, y up, z forward; rotation a quaternion x, y, z, w). Without a headset connected there is \
+                no head and no panel poses.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true },
+        },
+        {
+            "name": "move_panel",
+            "description": "Move a window's panel to a direction and distance from where the user's head is now \
+                (the same terms as list_windows' from_head), upright and facing the user, and optionally size it. \
+                The window must be on a panel. A panel's size is its window's size (text keeps one physical \
+                size), so sizing a panel resizes the window on the desktop and its app may lay out anew. Give \
+                width_m, height_m or both; with one, the window keeps its aspect. The reply's size_m is the size \
+                the panel got, which may be cut to what fits. The move is kept like one the user made.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "azimuth_deg": { "type": "number", "minimum": -180, "maximum": 180,
+                        "description": "Negative = left of where the user faces, positive = right" },
+                    "elevation_deg": { "type": "number", "minimum": -60, "maximum": 60,
+                        "description": "Positive = up; 0 = eye level" },
+                    "distance_m": { "type": "number", "minimum": 0.3, "maximum": 8,
+                        "description": "From the user's eyes; about 1-2 m is comfortable for reading" },
+                    "width_m": { "type": "number", "minimum": 0.2, "maximum": 1.92,
+                        "description": "The panel's width in metres" },
+                    "height_m": { "type": "number", "minimum": 0.125, "maximum": 1.08,
+                        "description": "The panel's height in metres" },
+                },
+                "required": ["window", "azimuth_deg", "elevation_deg", "distance_m"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "type_text",
+            "description": "Type text into a window, as the user's keyboard would, without taking the user's focus. \
+                The window must be on a panel and visible to AI. Newlines are Return. Characters the user's \
+                keyboard can't type (no key or Compose sequence) are refused before anything is typed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "text": { "type": "string" },
+                },
+                "required": ["window", "text"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "press_keys",
+            "description": "Press keys in a window in turn, e.g. [\"ctrl+s\"] or [\"ctrl+a\", \"ctrl+c\"], without \
+                taking the user's focus. The window must be on a panel and visible to AI. A key is modifiers \
+                (ctrl, shift, alt) joined by + to one key: a character, or Return, Tab, Escape, Backspace, \
+                Delete, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown, Insert, F1-F12. Super is \
+                refused: those are the desktop's shortcuts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "keys": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                },
+                "required": ["window", "keys"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "click",
+            "description": "Click in a window at a point given as fractions of its width and height from its top \
+                left (0.5, 0.5 is the centre). The window must be on a panel and visible to AI. The click \
+                focuses the window, as any click does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "x": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "y": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
+                },
+                "required": ["window", "x", "y"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "show_window",
+            "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
+                window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "on_panel": { "type": "boolean" },
+                },
+                "required": ["window", "on_panel"],
+                "additionalProperties": false,
+            },
+        },
+    ])
+}
+
+/// A tool's result; errors go back as a tool result the model can read, not as a protocol error.
+fn call(params: &Value) -> Value {
+    let args = &params["arguments"];
+    let outcome = match params["name"].as_str() {
+        Some("list_windows") => ask(json!({ "op": "windows" })),
+        Some("move_panel") => ask(json!({
+            "op": "move",
+            "window": args["window"],
+            "azimuth_deg": args["azimuth_deg"],
+            "elevation_deg": args["elevation_deg"],
+            "distance_m": args["distance_m"],
+            "width_m": args["width_m"],
+            "height_m": args["height_m"],
+        })),
+        Some("type_text") => {
+            ask(json!({ "op": "type", "window": args["window"], "text": args["text"] }))
+        }
+        Some("press_keys") => {
+            ask(json!({ "op": "keys", "window": args["window"], "keys": args["keys"] }))
+        }
+        Some("click") => ask(json!({
+            "op": "click",
+            "window": args["window"],
+            "x": args["x"],
+            "y": args["y"],
+            "button": args["button"],
+        })),
+        Some("show_window") => {
+            ask(json!({ "op": "show", "window": args["window"], "on_panel": args["on_panel"] }))
+        }
+        other => Err(anyhow::anyhow!("unknown tool {other:?}")),
+    };
+    match outcome {
+        Ok(v) => json!({
+            "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap() }],
+            "structuredContent": v,
+        }),
+        Err(e) => {
+            json!({ "content": [{ "type": "text", "text": format!("{e:#}") }], "isError": true })
+        }
+    }
+}
+
+/// One request to zr-host's scene socket.
+fn ask(request: Value) -> anyhow::Result<Value> {
+    let path = socket()?;
+    let mut sock = UnixStream::connect(&path).with_context(|| {
+        format!(
+            "zr-host isn't serving the scene at {} (is `zr-host stream` running?)",
+            path.display()
+        )
+    })?;
+    writeln!(sock, "{request}")?;
+    let mut line = String::new();
+    BufReader::new(&sock).read_line(&mut line)?;
+    let reply: Value = serde_json::from_str(&line).context("zr-host's answer isn't JSON")?;
+    if let Some(e) = reply.get("error") {
+        bail!("zr-host: {e}");
+    }
+    Ok(reply)
+}
+
+/// Where zr-host serves it (host/src/scene.rs).
+fn socket() -> anyhow::Result<PathBuf> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").context("no XDG_RUNTIME_DIR")?;
+    Ok(PathBuf::from(dir).join("zr/scene.sock"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initializes_lists_tools_and_ignores_notifications() {
+        let init = handle(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#)
+            .unwrap();
+        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+        assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+        let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
+        assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
+        let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
+        assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn an_unknown_tool_is_a_tool_error() {
+        let r = handle(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"x"}}"#)
+            .unwrap();
+        assert_eq!(r["result"]["isError"], true);
+    }
+}

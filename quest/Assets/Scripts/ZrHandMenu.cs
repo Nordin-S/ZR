@@ -5,8 +5,8 @@ using UnityEngine.UI;
 /// The hand menu above the left controller, opened and closed with a tap on the left menu button and operated with
 /// the right controller's ray and trigger. The main page starts with a status line (clock, battery, Wi-Fi, volume)
 /// and has the debug console on or off; it leads to:
-/// - Windows: every window the host offers, those on panels marked; trigger shows a window on a panel or takes it
-///   off.
+/// - Windows: every window the host offers, those on panels marked (◆ those visible to AI); each leads to its page,
+///   which shows it on a panel or takes it off, and lets AI see it or not (off until turned on here).
 /// - Apps: the launcher; trigger starts the app, its window opens on a panel, and the menu closes.
 /// - Wi-Fi, Bluetooth: on or off, and the saved networks in range or the paired devices to connect to.
 /// - Sound: volume (right stick left and right on its row), mute, and the media player's controls.
@@ -51,9 +51,10 @@ public class ZrHandMenu : MonoBehaviour
     float volumeChangedAt, volumeSentAt;
     int volumeSent = -1;
 
-    enum Page { Main, Windows, Apps, Wifi, Bluetooth, Sound, Notifications, Tray, TrayItem, Environment }
+    enum Page { Main, Windows, Window, Apps, Wifi, Bluetooth, Sound, Notifications, Tray, TrayItem, Environment }
     Page page = Page.Main;
     string trayItem; // the tray item's key on the TrayItem page
+    int window; // the window's id on the Window page
     float scroll; // first list row shown, in rows
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -244,10 +245,29 @@ public class ZrHandMenu : MonoBehaviour
                 List("Windows", windows.Count, i =>
                 {
                     var (id, w) = (windows[i].Key, windows[i].Value);
-                    // A filled dot marks the windows on panels.
-                    Row($"{(w.Shown ? "●" : "○")} {w.App} — {w.Title}", () => desktop.Show(id, !w.Shown));
+                    // A filled dot marks the windows on panels, a diamond those AI may see.
+                    Row($"{(w.Shown ? "●" : "○")}{(w.Ai ? "◆" : "")} {w.App} — {w.Title}  ›", () =>
+                    {
+                        Go(Page.Window);
+                        window = id;
+                    });
                 });
                 break;
+            case Page.Window:
+            {
+                // Closed or denied meanwhile: back to the list.
+                if (!desktop.Windows.TryGetValue(window, out var w))
+                {
+                    Go(Page.Windows);
+                    break;
+                }
+                int id = window;
+                Row($"‹ {w.App}", () => Go(Page.Windows));
+                Row(w.Title, null);
+                Row($"On a panel: {(w.Shown ? "yes" : "no")}", () => desktop.Show(id, !w.Shown));
+                Row($"Visible to AI: {(w.Ai ? "on ◆" : "off")}", () => desktop.SetAi(id, !w.Ai));
+                break;
+            }
             case Page.Environment:
             {
                 var env = ZrEnvironment.Instance;

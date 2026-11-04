@@ -1,4 +1,4 @@
-# zr wire protocol v9
+# zr wire protocol v11
 
 The host listens on `127.0.0.1:7600`; over USB the headset reaches it through `adb reverse tcp:7600 tcp:7600`.
 The headset opens one connection for the window list and one per window it shows. Separate connections keep
@@ -27,15 +27,17 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 8 | SCROLL | headset → host | `i16 vertical`, `i16 horizontal` in 1/120 wheel notches; positive is up / right |
 | 9 | LIST | headset → host | `u16 version`: first message of the window-list connection |
 | 10 | OPEN | headset → host | `u16 version`, `u32 window`: first message of a window's connection |
-| 11 | WINDOW | host → headset | `u32 window`, `u8 state` (0 closed, 1 listed, 2 shown), `str app_id`, `str title` |
+| 11 | WINDOW | host → headset | `u32 window`, `u8 state` (0 closed, 1 listed, 2 shown), `u8 ai` (1 while the user lets AI see the window), `str app_id`, `str title` |
 | 12 | RESIZE | headset → host | `u16 logical_width`, `u16 logical_height`: the window size the user dragged the panel to |
-| 13 | PLACE | host → headset | `u32 window`, `f32 x, y, z` position, `f32 x, y, z, w` rotation: where this window's panel was left last time, in the headset's tracking space |
-| 14 | PLACED | headset → host | same payload as PLACE: the panel's pose after the user moved or resized it |
+| 13 | PLACE | host → headset | `u32 window`, `f32 x, y, z` position, `f32 x, y, z, w` rotation: where this window's panel goes, in the headset's tracking space: where it was left last time, or where AI moved it |
+| 14 | PLACED | headset → host | same payload as PLACE: the panel's pose after the user moved or resized it, or after a PLACE |
 | 15 | SHOW | headset → host | `u32 window`, `u8 shown` (1 show on a panel, 0 take off its panel): the user picked the window in the switcher |
 | 16 | APPS | host → headset | `u16 count`, then per app `str id` (desktop entry id), `str name`: the launcher's apps, sorted by name; sent once on the window-list connection, after the initial windows |
 | 17 | LAUNCH | headset → host | `str id`: start this app (one APPS offered); its window opens shown |
 | 18 | STATUS | host → headset | `str module`, `str state`: a status module's state (below); on the window-list connection after APPS, then whenever it changes |
 | 19 | ACTION | headset → host | `str module`, `str action`, `str arg`: act on a status module (below) |
+| 20 | AI | headset → host | `u32 window`, `u8 visible` (1 let AI see the window, 0 stop): the user's choice on the window's page |
+| 21 | VIEW | headset → host | `f32 x, y, z`, `f32 x, y, z, w`: the user's head; `u16 count`, then per panel `u32 window`, its position and rotation as in PLACE, `f32 width, height` in metres. All in tracking space, about once a second on the window-list connection, so AI can ask where things are |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes, never a STATUS state).
 ## Security
@@ -60,7 +62,8 @@ window is never sent, and one denied after a title change is sent as closed. A s
 opened (OPEN); a listed one only has its app_id and title on the headset, and OPEN for it is refused. Windows
 named on the host's command line start shown; the headset shows and hides windows with SHOW on the window-list
 connection, which the host confirms with a WINDOW in the new state. A stream ends when its window is no longer
-shown.
+shown. AI visibility works the same way: off for every window, turned on or off only by the headset's AI message and
+confirmed by WINDOW; the host shows AI (`zr-mcp`, through its scene socket) a window's title only while it's on.
 
 Launcher: after the initial windows the host sends APPS: the desktop entries a launcher would show, minus apps
 whose windows the policy denies by app_id. LAUNCH starts one (`uwsm-app`, as the desktop does). The next new window
@@ -140,7 +143,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v11 added VIEW and PLACE from AI; v10 added AI and WINDOW's `ai`; v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use anyhow::bail;
 
 /// Sent in HELLO, LIST and OPEN; each side refuses versions it doesn't know.
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 11;
 
 pub const HELLO: u8 = 1;
 pub const VIDEO: u8 = 2;
@@ -26,15 +26,17 @@ pub const APPS: u8 = 16;
 pub const LAUNCH: u8 = 17;
 pub const STATUS: u8 = 18;
 pub const ACTION: u8 = 19;
+pub const AI: u8 = 20;
+pub const VIEW: u8 = 21;
 
 /// WINDOW states.
 pub const CLOSED: u8 = 0;
 pub const LISTED: u8 = 1;
 pub const SHOWN: u8 = 2;
 
-/// Largest message we accept from the headset; everything it sends is short (the longest an ACTION naming a tray
-/// item's D-Bus name and path), so anything bigger is a broken stream.
-const MAX_INCOMING: usize = 1024;
+/// Largest message we accept from the headset; everything it sends is short (the longest a VIEW, 40 bytes per
+/// panel, which this fits for ~100 panels), so anything bigger is a broken stream.
+const MAX_INCOMING: usize = 4096;
 /// Longest string sent; window titles beyond this are of no use on a panel.
 const MAX_STR: usize = 512;
 

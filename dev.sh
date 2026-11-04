@@ -283,6 +283,15 @@ multi_stop() {
     # Only what this test started: never kill by program name, the user's own windows share it.
     local pid
     for pid in "${MULTI_PIDS[@]}" "${MULTI_BG[@]}"; do kill "$pid" 2>/dev/null || true; done
+    # ffplay on a hidden workspace can miss SIGTERM (found 2026-11-04: three left running after a 6-window test),
+    # so test windows still there after 2 s get SIGKILL.
+    for _ in $(seq 1 8); do
+        local left=0
+        for pid in "${MULTI_PIDS[@]}"; do running "$pid" && left=1; done
+        ((left)) || break
+        sleep 0.25
+    done
+    for pid in "${MULTI_PIDS[@]}"; do running "$pid" && kill -KILL "$pid" 2>/dev/null; done
     MULTI_PIDS=() MULTI_BG=()
 }
 

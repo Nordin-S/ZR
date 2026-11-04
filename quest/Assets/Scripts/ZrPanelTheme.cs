@@ -61,6 +61,14 @@ public class ZrPanelTheme : ScriptableObject
     public float transitionSeconds = 0.15f;
     public AnimationCurve transitionCurve = AnimationCurve.EaseInOut(0, 0, 1, 1);
 
+    [Header("Visible to AI: the marker in the top edge's gap")]
+    // The orb's gold: the orb is Claude's presence in the Hub.
+    [ColorUsage(false, true)] public Color aiColor = new Color(1f, 0.75f, 0.3f);
+    public float aiIntensity = 1.2f;
+    // Its size in metres, and how long one slow breath of its glow takes.
+    public float aiMarkerSize = 0.03f;
+    public float aiBreathSeconds = 4f;
+
     [Header("Shaders (referenced here so builds include them)")]
     public Shader borderShader;
     public Shader glassShader;

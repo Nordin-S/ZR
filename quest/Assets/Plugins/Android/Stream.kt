@@ -37,7 +37,9 @@ private const val APPS = 16
 private const val LAUNCH = 17
 private const val STATUS = 18
 private const val ACTION = 19
-private const val VERSION = 9
+private const val AI = 20
+private const val VIEW = 21
+private const val VERSION = 11
 /** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
 private const val MIN_CODED = 128
 /**
@@ -502,8 +504,9 @@ private class Clock {
 /**
  * The host's window list (LIST / WINDOW / PLACE in proto/wire.md), queued for Unity to [poll] once a frame. Events
  * are tab-separated strings, simple to pass through JNI: `reset` when a new list starts (after a reconnect window
- * ids may have been reused), `open\t<id>\t<app_id>\t<title>` for a new or retitled window shown on a panel,
- * `list\t<id>\t<app_id>\t<title>` for one only listed (no panel, nothing streamed), `close\t<id>`, and
+ * ids may have been reused), `open\t<id>\t<ai>\t<app_id>\t<title>` for a new or changed window shown on a panel,
+ * `list\t<id>\t<ai>\t<app_id>\t<title>` for one only listed (no panel, nothing streamed), where `<ai>` is 1 while
+ * the user lets AI see the window, `close\t<id>`, and
  * `place\t<id>\t<px>\t<py>\t<pz>\t<qx>\t<qy>\t<qz>\t<qw>` for where a new window's panel was left last time,
  * for the launcher `apps` (a new app list starts) followed by `app\t<id>\t<name>` per app, and
  * `status\t<module>\t<state>` for a status module (the state keeps its own tabs and newlines).
@@ -514,52 +517,99 @@ class Windows(private val host: String, private val port: Int, private val key: 
     @Volatile private var socket: Socket? = null
     @Volatile private var out: OutputStream? = null
 
+    // Each send says whether it went out: false while there's no connection (the host is down or restarting) or
+    // when the write failed, so Unity can tell the user an action was lost instead of dropping it silently.
+
     /** The user finished moving or resizing a panel: its pose in tracking space, for the host to keep. */
-    fun placed(window: Int, px: Float, py: Float, pz: Float, qx: Float, qy: Float, qz: Float, qw: Float) {
-        val o = out ?: return
+    fun placed(window: Int, px: Float, py: Float, pz: Float, qx: Float, qy: Float, qz: Float, qw: Float): Boolean {
+        val o = out ?: return false
         val b = ByteBuffer.allocate(5 + 32).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 32).put(PLACED.toByte()).putInt(window)
         for (v in floatArrayOf(px, py, pz, qx, qy, qz, qw)) b.putFloat(v)
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
     /** The user picked a window in the switcher: show it on a panel, or take it off its panel. */
-    fun show(window: Int, shown: Boolean) {
-        val o = out ?: return
+    fun show(window: Int, shown: Boolean): Boolean {
+        val o = out ?: return false
         val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 5).put(SHOW.toByte()).putInt(window).put((if (shown) 1 else 0).toByte())
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** The user let AI see a window, or stopped it; the host confirms with the window's WINDOW. */
+    fun ai(window: Int, visible: Boolean): Boolean {
+        val o = out ?: return false
+        val b = ByteBuffer.allocate(5 + 5).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(1 + 5).put(AI.toByte()).putInt(window).put((if (visible) 1 else 0).toByte())
+        return try {
+            synchronized(o) { o.write(b.array()) }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Where the user's head and the panels are now, in tracking space (proto/wire.md, VIEW): `head` is position then
+     * rotation (7 floats); per panel, `ids[i]` and 9 floats in `panels` (position, rotation, width and height in m).
+     */
+    fun view(head: FloatArray, ids: IntArray, panels: FloatArray): Boolean {
+        val o = out ?: return false
+        val len = 1 + 28 + 2 + ids.size * 40
+        val b = ByteBuffer.allocate(4 + len).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(len).put(VIEW.toByte())
+        for (v in head) b.putFloat(v)
+        b.putShort(ids.size.toShort())
+        for (i in ids.indices) {
+            b.putInt(ids[i])
+            for (k in 0 until 9) b.putFloat(panels[i * 9 + k])
+        }
+        return try {
+            synchronized(o) { o.write(b.array()) }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
     /** The user picked an app in the launcher: the host starts it, and its window opens on a panel. */
-    fun launch(app: String) {
-        val o = out ?: return
+    fun launch(app: String): Boolean {
+        val o = out ?: return false
         val id = app.toByteArray(Charsets.UTF_8)
         val b = ByteBuffer.allocate(5 + 2 + id.size).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 2 + id.size).put(LAUNCH.toByte()).putShort(id.size.toShort()).put(id)
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
     /** The user acted on a status module: a toggle, the volume, a media key (proto/wire.md, ACTION). */
-    fun action(module: String, action: String, arg: String) {
-        val o = out ?: return
+    fun action(module: String, action: String, arg: String): Boolean {
+        val o = out ?: return false
         val fields = listOf(module, action, arg).map { it.toByteArray(Charsets.UTF_8) }
         val len = 1 + fields.sumOf { 2 + it.size }
         val b = ByteBuffer.allocate(4 + len).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(len).put(ACTION.toByte())
         for (f in fields) b.putShort(f.size.toShort()).put(f)
-        try {
+        return try {
             synchronized(o) { o.write(b.array()) }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 
@@ -606,13 +656,14 @@ class Windows(private val host: String, private val port: Int, private val key: 
                         WINDOW -> {
                             val id = b.int
                             val state = b.get().toInt()
+                            val ai = b.get().toInt()
                             val appId = string(b)
                             val title = string(b)
                             events.add(
                                 when (state) {
                                     0 -> "close\t$id"
-                                    1 -> "list\t$id\t$appId\t$title"
-                                    else -> "open\t$id\t$appId\t$title"
+                                    1 -> "list\t$id\t$ai\t$appId\t$title"
+                                    else -> "open\t$id\t$ai\t$appId\t$title"
                                 }
                             )
                         }

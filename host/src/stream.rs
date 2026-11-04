@@ -84,6 +84,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     if let Some(h) = &headless {
         spawn_adopter(windows.clone(), h.clone(), layout.clone());
     }
+    crate::scene::serve(windows.clone(), headless.clone());
     spawn_exit(exits, headless.clone());
     println!(
         "listening on port {port} (USB: adb reverse tcp:{port} tcp:{port}; Wi-Fi: this host's address)"
@@ -160,6 +161,7 @@ fn spawn_adopter(windows: windows::Shared, headless: Arc<Headless>, layout: layo
                         headless.restore(&identifier);
                     }
                 }
+                Change::Place(..) => {}
             }
         }
     });
@@ -278,7 +280,8 @@ fn open(windows: &windows::Shared, mut sock: Stream) -> anyhow::Result<Session> 
 
 /// Send the window list and the launcher's apps, then every window change, until the headset hangs up. A new
 /// window's WINDOW is followed by PLACE when a pose was saved for it; the headset answers each finished move or
-/// resize with PLACED, and sends SHOW and LAUNCH when the user picks a window or an app. The status modules follow
+/// resize with PLACED, sends SHOW and LAUNCH when the user picks a window or an app, and AI when the user lets AI
+/// see a window or stops it. The status modules follow
 /// as STATUS, and ACTION acts on them.
 fn list(
     windows: &windows::Shared,
@@ -306,6 +309,7 @@ fn list(
                 placed.remove(&id);
                 layout.lock().unwrap().release(id);
             }
+            Change::Place(..) => {}
         }
         Ok(())
     };
@@ -339,6 +343,8 @@ fn list(
             let result = match kind {
                 wire::PLACED => save_placed(&windows, &layout, &payload),
                 wire::SHOW => show(&windows, &payload),
+                wire::AI => ai(&windows, &payload),
+                wire::VIEW => view(&windows, &payload),
                 wire::LAUNCH => launch(&windows, &apps, &payload),
                 wire::ACTION => action(&status, &payload),
                 other => Err(anyhow::anyhow!(
@@ -400,6 +406,46 @@ fn show(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
     let id = f.u32()?;
     let shown = f.u8()? != 0;
     windows.lock().unwrap().set_shown(id, shown)
+}
+
+/// AI: the user let AI see a window on the headset, or stopped it. The only way a window becomes visible to AI.
+fn ai(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
+    let mut f = Fields::new(payload);
+    let id = f.u32()?;
+    let visible = f.u8()? != 0;
+    windows.lock().unwrap().set_ai_visible(id, visible)
+}
+
+/// VIEW: where the user's head and the panels are now (tracking space), about once a second.
+fn view(windows: &windows::Shared, payload: &[u8]) -> anyhow::Result<()> {
+    let mut f = Fields::new(payload);
+    let pose = |f: &mut Fields| -> anyhow::Result<Pose> {
+        let mut v = [0f32; 7];
+        for x in &mut v {
+            *x = f.f32()?;
+        }
+        Ok(Pose {
+            position: [v[0], v[1], v[2]],
+            rotation: [v[3], v[4], v[5], v[6]],
+        })
+    };
+    let head = pose(&mut f)?;
+    let n = f.u16()?;
+    let mut panels = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let id = f.u32()?;
+        let p = pose(&mut f)?;
+        panels.push(windows::Panel {
+            id,
+            pose: p,
+            size: [f.f32()?, f.f32()?],
+        });
+    }
+    windows
+        .lock()
+        .unwrap()
+        .set_view(windows::View { head, panels });
+    Ok(())
 }
 
 fn apps_message(apps: &[App]) -> Message {
@@ -469,16 +515,20 @@ fn save_placed(
     Ok(())
 }
 
+/// What the window-list connection sends for a change: WINDOW, or PLACE for a panel moved by AI.
 fn window_message(change: &Change) -> Message {
     match change {
+        Change::Place(id, pose) => place_message(*id, *pose),
         Change::Open(w) => Message::new(wire::WINDOW)
             .u32(w.id)
             .u8(if w.shown { wire::SHOWN } else { wire::LISTED })
+            .u8(w.ai_visible as u8)
             .str(&w.app_id)
             .str(&w.title),
         Change::Closed(id) => Message::new(wire::WINDOW)
             .u32(*id)
             .u8(wire::CLOSED)
+            .u8(0)
             .str("")
             .str(""),
     }
@@ -750,7 +800,9 @@ fn spawn_input(
                     },
                     Some(pointer),
                 ) => pointer.scroll(vertical.into(), horizontal.into()),
-                (Input::Resize { w, h }, _) => resize(&identifier, headless.as_deref(), w, h),
+                (Input::Resize { w, h }, _) => {
+                    resize(&identifier, headless.as_deref(), w, h).map(|_| ())
+                }
                 (_, None) => continue,
             };
             match result {
@@ -768,8 +820,13 @@ fn spawn_input(
 }
 
 /// Only windows zr-host moved to zr-0 follow their panel's size: on a physical monitor, resizing one would
-/// rearrange the user's own layout.
-fn resize(identifier: &str, headless: Option<&Headless>, w: u16, h: u16) -> anyhow::Result<()> {
+/// rearrange the user's own layout. Returns where the window now is, cut to what fits on zr-0.
+pub(crate) fn resize(
+    identifier: &str,
+    headless: Option<&Headless>,
+    w: u16,
+    h: u16,
+) -> anyhow::Result<hyprland::Rect> {
     if !headless.is_some_and(|z| z.holds(identifier)) {
         bail!(
             "resize to {w}x{h} refused: [{identifier}] is not on {}, so it keeps its size",
@@ -785,7 +842,7 @@ fn resize(identifier: &str, headless: Option<&Headless>, w: u16, h: u16) -> anyh
         "[{identifier}] resize to {w}x{h} requested, placed at {:.0},{:.0} {:.0}x{:.0}",
         at.x, at.y, at.w, at.h
     );
-    Ok(())
+    Ok(at)
 }
 
 /// The window's position is asked fresh each time, since it can move without a new HELLO; its size comes from
@@ -958,6 +1015,7 @@ mod tests {
             let mut want = vec![wire::WINDOW];
             want.extend_from_slice(&id.to_le_bytes());
             want.push(open);
+            want.push(0); // not visible to AI: nothing on the headset turned it on
             for s in [app, title] {
                 want.extend_from_slice(&(s.len() as u16).to_le_bytes());
                 want.extend_from_slice(s.as_bytes());
@@ -985,6 +1043,87 @@ mod tests {
         expect(2, wire::SHOWN, "kitty", "ö");
         registry.lock().unwrap().sync([("2a", "kitty", "ö")]);
         expect(1, wire::CLOSED, "", "");
+    }
+
+    #[test]
+    fn ai_visibility_view_and_moves_by_ai_over_a_socket() {
+        let registry = Arc::new(Mutex::new(windows::Registry::new(
+            Policy::allow_all(),
+            vec!["zr-test".into()],
+        )));
+        registry.lock().unwrap().sync([("1f", "zr-test", "a")]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let shared = registry.clone();
+        std::thread::spawn(move || {
+            let _ = open(&shared, host(&listener)).unwrap().serve(
+                &shared,
+                &status::none(),
+                None,
+                &Arc::new(Mutex::new(Layout::empty(None))),
+            );
+        });
+        let mut headset = headset(addr);
+        Message::new(wire::LIST)
+            .u16(wire::VERSION)
+            .send(&mut headset)
+            .unwrap();
+        assert_eq!(
+            read_message(&mut headset)[..7],
+            [wire::WINDOW, 1, 0, 0, 0, wire::SHOWN, 0]
+        );
+        assert_eq!(read_message(&mut headset)[0], wire::APPS);
+
+        // The user lets AI see it: confirmed with the flag set.
+        Message::new(wire::AI)
+            .u32(1)
+            .u8(1)
+            .send(&mut headset)
+            .unwrap();
+        assert_eq!(
+            read_message(&mut headset)[..7],
+            [wire::WINDOW, 1, 0, 0, 0, wire::SHOWN, 1]
+        );
+
+        // VIEW: the head, and the panel of window 1 (a panel of an unknown window 9 is dropped).
+        let mut view = Message::new(wire::VIEW);
+        for v in [0.0, 1.6, 0.0, 0.0, 0.0, 0.0, 1.0] {
+            view = view.f32(v);
+        }
+        view = view.u16(2);
+        for id in [1, 9] {
+            view = view.u32(id);
+            for v in [-1.0, 1.6, 1.0, 0.0, 0.0, 0.0, 1.0, 1.2, 0.7] {
+                view = view.f32(v);
+            }
+        }
+        view.send(&mut headset).unwrap();
+        let mut seen = None;
+        for _ in 0..200 {
+            seen = registry.lock().unwrap().view().cloned();
+            if seen.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let seen = seen.expect("VIEW reached the registry");
+        assert_eq!(seen.head.position, [0.0, 1.6, 0.0]);
+        assert_eq!(seen.panels.len(), 1);
+        assert_eq!((seen.panels[0].id, seen.panels[0].size), (1, [1.2, 0.7]));
+
+        // AI moves the panel: PLACE goes to the headset.
+        let pose = Pose {
+            position: [0.5, 1.5, 2.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        registry.lock().unwrap().place(1, pose).unwrap();
+        let place = read_message(&mut headset);
+        assert_eq!(place[..5], [wire::PLACE, 1, 0, 0, 0]);
+        assert_eq!(place[5..9], 0.5f32.to_le_bytes());
+        assert!(
+            registry.lock().unwrap().place(9, pose).is_err(),
+            "no such panel"
+        );
     }
 
     fn read_message(sock: &mut Stream) -> Vec<u8> {

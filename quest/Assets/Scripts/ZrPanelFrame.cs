@@ -31,6 +31,13 @@ public class ZrPanelFrame : MonoBehaviour
     bool handlesShown;
     int hovered = -1;
 
+    // Shown while the user lets AI see the window, in the gap at the middle of the top edge.
+    Transform aiMarker;
+    Material aiMaterial;
+
+    /// The user lets AI see this window.
+    public bool AiVisible { get; set; }
+
     State state;
     // Values shown when the current transition started, and how far it has run.
     Color fromColor;
@@ -82,6 +89,9 @@ public class ZrPanelFrame : MonoBehaviour
             handles[i] = Part($"handle {i}", diamond, handleMaterials[i]).transform;
             handles[i].gameObject.SetActive(false);
         }
+        aiMaterial = new Material(theme.borderShader);
+        aiMarker = Part("ai", diamond, aiMaterial).transform;
+        aiMarker.gameObject.SetActive(false);
         (shownColor, shownIntensity) = (theme.inactiveColor, theme.inactiveIntensity);
     }
 
@@ -229,6 +239,16 @@ public class ZrPanelFrame : MonoBehaviour
         glass.SetFloat("_Opacity", t.backgroundOpacity);
         glass.SetColor("_Edge", shownColor * 0.25f);
 
+        if (aiMarker.gameObject.activeSelf != AiVisible)
+            aiMarker.gameObject.SetActive(AiVisible);
+        if (AiVisible)
+        {
+            float breath = 0.75f + 0.25f * Mathf.Cos(Time.time * 2 * Mathf.PI / Mathf.Max(t.aiBreathSeconds, 0.1f));
+            aiMaterial.SetColor("_Color", t.aiColor);
+            aiMaterial.SetFloat("_Intensity", t.aiIntensity * breath);
+            aiMarker.localScale = Vector3.one * t.aiMarkerSize;
+        }
+
         if (!handlesShown)
             return;
         for (int i = 0; i < handles.Length; i++)
@@ -251,6 +271,7 @@ public class ZrPanelFrame : MonoBehaviour
         };
         BuildBorder(corners, t.glowWidth / 2, t.cornerFlareLength, Mathf.Clamp01(t.edgeBreak));
         BuildGlass(corners, h);
+        aiMarker.localPosition = new Vector3(0, h, -0.002f);
         // Corner handles float out from the middle of their chamfer, edge handles from the middle of their edge.
         float o = t.handleOffset, diagonal = o * 0.7071f;
         for (int i = 0; i < handles.Length; i++)
@@ -370,7 +391,7 @@ public class ZrPanelFrame : MonoBehaviour
 
     void OnDestroy()
     {
-        foreach (Object o in new Object[] { border, glass, borderMesh, glassMesh, diamond })
+        foreach (Object o in new Object[] { border, glass, borderMesh, glassMesh, diamond, aiMaterial })
             if (o != null)
                 Destroy(o);
         if (handleMaterials != null)

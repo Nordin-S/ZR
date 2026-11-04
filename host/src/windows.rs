@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::layout::Pose;
 use crate::policy::Policy;
 use crate::wl::Client;
 
@@ -19,6 +20,9 @@ pub struct Window {
     pub title: String,
     /// On a panel: moved to zr-0 and captured. Otherwise only listed.
     pub shown: bool,
+    /// The user let AI see this window's title (and later its pixels). Off for every window until the user turns
+    /// it on from the headset; nothing on the AI side can turn it on.
+    pub ai_visible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +31,24 @@ pub enum Change {
     Open(Window),
     /// Closed, or no longer allowed by the policy: either way it's gone for the headset.
     Closed(u32),
+    /// Move a shown window's panel here (tracking space): asked by AI through the scene socket.
+    Place(u32, Pose),
+}
+
+/// Where the headset last said the user's head and the panels are (wire VIEW, about once a second), all in its
+/// tracking space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub head: Pose,
+    pub panels: Vec<Panel>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Panel {
+    pub id: u32,
+    pub pose: Pose,
+    /// Width and height in metres.
+    pub size: [f32; 2],
 }
 
 pub type Shared = Arc<Mutex<Registry>>;
@@ -48,6 +70,7 @@ pub struct Registry {
     windows: Vec<Window>,
     next_id: u32,
     subscribers: Vec<Sender<Change>>,
+    view: Option<View>,
 }
 
 impl Registry {
@@ -59,7 +82,28 @@ impl Registry {
             windows: Vec::new(),
             next_id: 1,
             subscribers: Vec::new(),
+            view: None,
         }
+    }
+
+    pub fn view(&self) -> Option<&View> {
+        self.view.as_ref()
+    }
+
+    /// The headset's latest VIEW; its panels are kept only for windows still shown.
+    pub fn set_view(&mut self, mut view: View) {
+        view.panels
+            .retain(|p| self.windows.iter().any(|w| w.id == p.id && w.shown));
+        self.view = Some(view);
+    }
+
+    /// Ask the headset to move a shown window's panel.
+    pub fn place(&mut self, id: u32, pose: Pose) -> anyhow::Result<()> {
+        if self.shown(id).is_none() {
+            anyhow::bail!("window {id} isn't on a panel");
+        }
+        self.notify(vec![Change::Place(id, pose)]);
+        Ok(())
     }
 
     /// The current windows, and every change after them.
@@ -89,6 +133,11 @@ impl Registry {
             .iter()
             .find(|w| w.id == id)
             .map(|w| w.app_id.clone())
+    }
+
+    /// Every window offered: the scene the AI side reads from (scene.rs filters it).
+    pub fn windows(&self) -> &[Window] {
+        &self.windows
     }
 
     pub fn policy(&self) -> &Policy {
@@ -136,6 +185,21 @@ impl Registry {
         Ok(())
     }
 
+    /// Let AI see a window, or stop it. Only the headset calls this, at the user's request.
+    pub fn set_ai_visible(&mut self, id: u32, visible: bool) -> anyhow::Result<()> {
+        let w = self
+            .windows
+            .iter_mut()
+            .find(|w| w.id == id)
+            .ok_or_else(|| anyhow::anyhow!("no window {id} (closed or denied?)"))?;
+        if w.ai_visible != visible {
+            w.ai_visible = visible;
+            let change = Change::Open(w.clone());
+            self.notify(vec![change]);
+        }
+        Ok(())
+    }
+
     /// Bring the list in line with the compositor's toplevels, given as (identifier, app_id, title).
     pub fn sync<'a>(&mut self, toplevels: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) {
         let mut changes = Vec::new();
@@ -165,6 +229,7 @@ impl Registry {
                         app_id: app_id.to_string(),
                         title: title.to_string(),
                         shown,
+                        ai_visible: false,
                     };
                     self.next_id += 1;
                     changes.push(Change::Open(w.clone()));
@@ -186,14 +251,19 @@ impl Registry {
         for change in changes {
             match &change {
                 Change::Open(w) => println!(
-                    "window {}{}: [{}] {} — {}",
+                    "window {}{}{}: [{}] {} — {}",
                     w.id,
                     if w.shown { "" } else { " (listed)" },
+                    if w.ai_visible { " (visible to AI)" } else { "" },
                     w.identifier,
                     w.app_id,
                     w.title
                 ),
                 Change::Closed(id) => println!("window {id} closed"),
+                Change::Place(id, p) => println!(
+                    "window {id}: panel moved to {:.2},{:.2},{:.2}",
+                    p.position[0], p.position[1], p.position[2]
+                ),
             }
             // Subscribers whose headset is gone drop out here.
             self.subscribers.retain(|s| s.send(change.clone()).is_ok());
@@ -240,6 +310,7 @@ mod tests {
             app_id: "zr-test".into(),
             title: title.into(),
             shown,
+            ai_visible: false,
         })
     }
 
@@ -326,6 +397,35 @@ mod tests {
         assert_eq!(r.shown(1), None);
 
         assert!(r.set_shown(9, true).is_err());
+    }
+
+    #[test]
+    fn ai_visibility_is_off_until_the_user_turns_it_on() {
+        let mut r = registry(&["zr-test"]);
+        let (_, rx) = r.subscribe();
+        r.sync([("1f", "zr-test", "a")]);
+        assert_eq!(rx.try_recv().unwrap(), opened(1, "1f", "a", true));
+        assert!(!r.windows()[0].ai_visible);
+
+        r.set_ai_visible(1, true).unwrap();
+        let Change::Open(w) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(w.ai_visible);
+        r.set_ai_visible(1, true).unwrap();
+        assert!(rx.try_recv().is_err(), "no change, nothing sent");
+        // A title change keeps it.
+        r.sync([("1f", "zr-test", "b")]);
+        let Change::Open(w) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(w.ai_visible);
+        // Denied, then allowed again: a new window, not visible.
+        r.sync([("1f", "zr-test", "bank")]);
+        r.sync([("1f", "zr-test", "c")]);
+        rx.try_iter().count();
+        assert_eq!((r.windows()[0].id, r.windows()[0].ai_visible), (2, false));
+        assert!(r.set_ai_visible(9, true).is_err());
     }
 
     #[test]

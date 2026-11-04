@@ -68,8 +68,13 @@ Goal: interact with the window from VR.
       Scaled monitors not yet checked. Headset: right-controller ray → UV → POINTER (trigger left, A right,
       stick click middle), stick → SCROLL; works on the Quest 2. The streamed cursor is the aiming feedback)
 - [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
-      (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet. Keyboard not yet: the
-      laptop keyboard covers the P3 exit, and nothing on the headset produces keys yet)
+      (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet.
+      Keys 2026-11-04 (`input::send_keys`, `keymap.rs`): per window through Hyprland's `send_shortcut`, no focus
+      change; the uinput keyboard is the fallback. Text through the user's keymap, characters outside its first
+      group by the user's Compose sequences; `zr-host type` / `zr-host keys` check it on the laptop. Into an
+      unfocused key-logging kitty: 543 presses (Swedish, symbols, €, é) in 56-70 ms, byte for byte in three
+      runs, focus and cursor unmoved. The uinput path, focused: "Hej då! Smörgåsbord, ÅÄÖ: 5€ é ñ ü 😄" and
+      combos arrived the same, 47 characters in 1.2 s)
 - [x] Input-mode state machine v1: Scene / Pointer, headset-local release gesture
       (`InputModes.cs`: ray onto the panel → Pointer, B → Scene until the ray leaves the panel, grip on the
       panel grabs and moves it. Works on the Quest 2)
@@ -457,8 +462,37 @@ desktop shell. Denied windows never leave the host (verified).
 **Exit:** 2+ themed environments at stable 90 Hz with 6 panels open.
 
 ## P9 — AI layer
-- [ ] Scene graph API in `zr-host`; `zr-mcp` server (read scene/windows, arrange panels, operate apps)
-- [ ] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
+- [x] Scene graph API in `zr-host`; `zr-mcp` server (read scene/windows, arrange panels, operate apps)
+      (Slice 1, 2026-11-04: zr-host serves the scene on `$XDG_RUNTIME_DIR/zr/scene.sock` (`scene.rs`, JSON lines);
+      `zr-mcp` (`mcp/`, MCP over stdio, no SDK) has `list_windows`: id, app_id, on a panel, visible to AI, the
+      title only when visible, and the panel's last saved pose. Checked against the live session with two test
+      windows.
+      Slice 2, 2026-11-04, wire v11: the headset sends VIEW once a second (the head and every panel, pose and size,
+      in tracking space); the scene adds each panel's direction from the head (azimuth, negative left; elevation;
+      distance). `move_panel` (direction and distance from the head, facing the user; sent as PLACE, answered with
+      PLACED so the layout keeps it) and `show_window`. Checked live without the headset: show and hide moved a test
+      window off zr-0 and back, and a move was refused while the headset wasn't reporting. On the headset, with
+      the user in it: "what's on my left panel?" answered from VIEW (named, since visible to AI; the other panel
+      stayed unnamed), panels put side by side and swapped, and each move saved to the layout and restored on the
+      next run. `move_panel` also sizes (`width_m`/`height_m`, one keeps the aspect): zr-host resizes the window
+      at the headset's 0.625 mm per px; two panels sized to a 32" TV came back as 0.708 x 0.398 m.
+      Operating apps, 2026-11-04: `type_text`, `press_keys`, `click`, only in a window on a panel and visible to
+      AI, enforced in `scene.rs`; super combos refused (the desktop's shortcuts). Keys per window through
+      `input::send_keys`, clicks through zr-hypr or else the uinput pointer, the cursor put back after. Checked on
+      the headset into a key-logging kitty the user made visible: "Hej från Claude! Smörgåsbord på Åland, 5€.",
+      Return, ctrl+a, shift+Tab, Up and F5 arrived byte for byte with the user's focus and cursor unmoved; clicks at
+      the centre and near the top left landed in cells 50,25 and 8,4 of its ~100x50; the same calls on the other,
+      not visible, window and super+q were refused. Not yet: pixels.
+      Seen once that afternoon: after the app had slept for over an hour while zr-host restarted, the user's first
+      AI toggle never reached the host; restarting the app fixed it. Not reproduced over a plain restart (the app
+      reset its list and the toggle got through). The app's sends to the host now say whether they went out, and an
+      action that couldn't be sent shows on the VR console ("... not sent: no connection to the host"), checked
+      with zr-host stopped)
+- [x] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
+      (2026-11-04, wire v10: WINDOW carries `ai`, the headset's AI message is the only way to change it. Each window
+      has its own hand-menu page (On a panel, Visible to AI); a visible window's panel shows a breathing gold
+      diamond in its top edge's gap. Checked on the headset by the user: turned on for one window, its title
+      reached `zr-mcp` and no other window's did. Pixels will be held to the same flag when AI can see them)
 - [ ] Voice input → agent → actions (input layer + `hyprctl` + AT-SPI)
 - [ ] NPCs: pet and avatar driven by AI intents; local animation and navigation on the headset
 
