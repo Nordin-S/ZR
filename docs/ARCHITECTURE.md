@@ -376,6 +376,13 @@ panel being carried is up to a second stale. `move_panel` can also size a panel.
 a resize by hand, before it sends PLACE; the PLACED echo then saves the new size with the pose. That needs no new
 message, at the cost of zr-host knowing the headset's 0.625 mm per px.
 
+Operating apps: `type_text`, `press_keys` and `click` act only in a window on a panel that the user made visible
+to AI. Acting in a window shows what it holds as surely as reading it, so the same flag gates it, checked in
+zr-host's scene socket before any key is looked up. Keys go to that window alone (`send_shortcut`, see Inbound
+pipeline), so the agent typing never takes the user's focus; super combos are refused as the desktop's. A click
+is given as fractions of the window, since the agent can't see it yet; without zr-hypr it moves the real cursor
+like a VR click does, and puts it back.
+
 Planned:
 
 `zr-host` is the single source of truth for: windows (id, app, title, pose, size, ai_visible), scene

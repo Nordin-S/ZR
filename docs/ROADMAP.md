@@ -475,8 +475,14 @@ desktop shell. Denied windows never leave the host (verified).
       the user in it: "what's on my left panel?" answered from VIEW (named, since visible to AI; the other panel
       stayed unnamed), panels put side by side and swapped, and each move saved to the layout and restored on the
       next run. `move_panel` also sizes (`width_m`/`height_m`, one keeps the aspect): zr-host resizes the window
-      at the headset's 0.625 mm per px; two panels sized to a 32" TV came back as 0.708 x 0.398 m. Not yet:
-      operating apps, pixels)
+      at the headset's 0.625 mm per px; two panels sized to a 32" TV came back as 0.708 x 0.398 m.
+      Operating apps, 2026-11-04: `type_text`, `press_keys`, `click`, only in a window on a panel and visible to
+      AI, enforced in `scene.rs`; super combos refused (the desktop's shortcuts). Keys per window through
+      `input::send_keys`, clicks through zr-hypr or else the uinput pointer, the cursor put back after. Checked on
+      the headset into a key-logging kitty the user made visible: "Hej från Claude! Smörgåsbord på Åland, 5€.",
+      Return, ctrl+a, shift+Tab, Up and F5 arrived byte for byte with the user's focus and cursor unmoved; clicks at
+      the centre and near the top left landed in cells 50,25 and 8,4 of its ~100x50; the same calls on the other,
+      not visible, window and super+q were refused. Not yet: pixels)
 - [x] Per-window AI visibility toggle (default off), enforced host-side, visible indicator in VR
       (2026-11-04, wire v10: WINDOW carries `ai`, the headset's AI message is the only way to change it. Each window
       has its own hand-menu page (On a panel, Visible to AI); a visible window's panel shows a breathing gold

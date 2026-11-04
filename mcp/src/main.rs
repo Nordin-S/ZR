@@ -54,8 +54,10 @@ fn handle(line: &str) -> Option<Value> {
                     Window titles (and later contents) are visible only for windows the user made visible to AI \
                     in VR; for the others you see only the app. Don't ask the user to turn visibility on unless \
                     the task needs it. Directions are from the user's head: \
-                    negative azimuth is their left. You can move panels and put windows on panels or take them \
-                    off; you can't change what is visible to AI.",
+                    negative azimuth is their left. You can move and size panels and put windows on panels or \
+                    take them off. In windows on a panel and visible to AI you can also type, press keys and \
+                    click; you can't see their contents yet, so prefer what keys alone do reliably (a command in \
+                    a terminal, a shortcut). You can't change what is visible to AI.",
             })
         }
         "ping" => json!({}),
@@ -113,6 +115,55 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "type_text",
+            "description": "Type text into a window, as the user's keyboard would, without taking the user's focus. \
+                The window must be on a panel and visible to AI. Newlines are Return. Characters the user's \
+                keyboard can't type (no key or Compose sequence) are refused before anything is typed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "text": { "type": "string" },
+                },
+                "required": ["window", "text"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "press_keys",
+            "description": "Press keys in a window in turn, e.g. [\"ctrl+s\"] or [\"ctrl+a\", \"ctrl+c\"], without \
+                taking the user's focus. The window must be on a panel and visible to AI. A key is modifiers \
+                (ctrl, shift, alt) joined by + to one key: a character, or Return, Tab, Escape, Backspace, \
+                Delete, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown, Insert, F1-F12. Super is \
+                refused: those are the desktop's shortcuts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "keys": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                },
+                "required": ["window", "keys"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "click",
+            "description": "Click in a window at a point given as fractions of its width and height from its top \
+                left (0.5, 0.5 is the centre). The window must be on a panel and visible to AI. The click \
+                focuses the window, as any click does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "The window's id from list_windows" },
+                    "x": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "y": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
+                },
+                "required": ["window", "x", "y"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "show_window",
             "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
                 window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
@@ -142,6 +193,19 @@ fn call(params: &Value) -> Value {
             "distance_m": args["distance_m"],
             "width_m": args["width_m"],
             "height_m": args["height_m"],
+        })),
+        Some("type_text") => {
+            ask(json!({ "op": "type", "window": args["window"], "text": args["text"] }))
+        }
+        Some("press_keys") => {
+            ask(json!({ "op": "keys", "window": args["window"], "keys": args["keys"] }))
+        }
+        Some("click") => ask(json!({
+            "op": "click",
+            "window": args["window"],
+            "x": args["x"],
+            "y": args["y"],
+            "button": args["button"],
         })),
         Some("show_window") => {
             ask(json!({ "op": "show", "window": args["window"], "on_panel": args["on_panel"] }))
@@ -196,7 +260,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }

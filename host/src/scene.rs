@@ -4,18 +4,22 @@
 //! Privacy is enforced here, not in `zr-mcp` or on the headset: a window's title goes out only while the user has
 //! made that window visible to AI (`ai_visible`, set only from the headset). Denied windows never reach the registry,
 //! so they never appear at all. Nothing here can change what is visible. AI may move and size panels and show or
-//! hide windows on them, which reveals nothing of their content.
+//! hide windows on them, which reveals nothing of their content. It may type, press keys and click only in a
+//! window on a panel that the user made visible to AI: acting in a window shows what it holds as surely as
+//! reading it would.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
 use crate::hyprland;
+use crate::input::{self, Pointer};
+use crate::keymap::{KEY_LEFTMETA, Keymap};
 use crate::layout::Pose;
 use crate::windows::{self, Panel, Window};
 use crate::zr0::Headless;
@@ -138,6 +142,45 @@ fn request(
             windows.lock().unwrap().place(id, pose)?;
             Ok(reply)
         }
+        Some("type") => {
+            let text = req["text"].as_str().context("no text")?;
+            let identifier = operable(windows, id()?)?;
+            let keys = Keymap::from_hyprland()?.text(text)?;
+            input::send_keys(&identifier, &keys)?;
+            Ok(json!({ "ok": true }))
+        }
+        Some("keys") => {
+            let specs = req["keys"].as_array().context("no keys")?;
+            let identifier = operable(windows, id()?)?;
+            let keymap = Keymap::from_hyprland()?;
+            let mut keys = Vec::new();
+            for spec in specs {
+                let spec = spec.as_str().context("keys must be strings")?;
+                let combo = keymap.combo(spec)?;
+                // Super is the desktop's (Hyprland's bindings), not the window's.
+                if combo.mods.contains(&KEY_LEFTMETA) {
+                    bail!("{spec:?}: super combos are desktop shortcuts, not the window's");
+                }
+                keys.push(combo);
+            }
+            input::send_keys(&identifier, &keys)?;
+            Ok(json!({ "ok": true }))
+        }
+        Some("click") => {
+            let (x, y) = (number("x")?, number("y")?);
+            if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                bail!("x and y are fractions of the window, 0..1 from its top left");
+            }
+            let button = match req["button"].as_str().unwrap_or("left") {
+                "left" => input::LEFT,
+                "right" => input::RIGHT,
+                "middle" => input::MIDDLE,
+                other => bail!("button {other:?}: left, right or middle"),
+            };
+            let identifier = operable(windows, id()?)?;
+            click(&identifier, x, y, button)?;
+            Ok(json!({ "ok": true }))
+        }
         Some("show") => {
             let on = req["on_panel"].as_bool().context("no on_panel")?;
             windows.lock().unwrap().set_shown(id()?, on)?;
@@ -145,6 +188,57 @@ fn request(
         }
         _ => bail!("unknown op in {req}"),
     }
+}
+
+/// The identifier of a window AI may act in: on a panel, and visible to AI.
+fn operable(windows: &windows::Shared, id: u32) -> anyhow::Result<String> {
+    let w = windows.lock().unwrap();
+    let w = w
+        .windows()
+        .iter()
+        .find(|w| w.id == id)
+        .with_context(|| format!("no window {id}"))?;
+    if !w.ai_visible {
+        bail!("window {id} isn't visible to AI; only the user can allow that, in VR");
+    }
+    if !w.shown {
+        bail!("window {id} isn't on a panel");
+    }
+    Ok(w.identifier.clone())
+}
+
+/// The uinput pointer for clicks without the plugin, kept once made: a new device takes half a second to be
+/// picked up.
+static POINTER: Mutex<Option<Pointer>> = Mutex::new(None);
+
+/// Press and release a button at (x, y), fractions of the window. With zr-hypr, straight to the window's
+/// surface; otherwise with the uinput pointer, like a VR click without the plugin (the window is raised and
+/// focused first), and the cursor is put back where the user had it.
+fn click(identifier: &str, x: f64, y: f64, button: u8) -> anyhow::Result<()> {
+    let placement = hyprland::placement(identifier)?;
+    let w = placement.window;
+    if hyprland::plugin() {
+        let (px, py) = (x * w.w, y * w.h);
+        for buttons in [button, 0] {
+            hyprland::plugin_pointer(identifier, px, py, buttons)?
+                .map_err(|refused| anyhow::anyhow!("zr-hypr refused the click: {refused}"))?;
+        }
+        return Ok(());
+    }
+    let mut pointer = POINTER.lock().unwrap();
+    if pointer.is_none() {
+        *pointer = Some(Pointer::open()?);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let pointer = pointer.as_mut().unwrap();
+    let (cx, cy) = hyprland::cursor()?;
+    let layout = placement.layout;
+    let (ax, ay) = input::aim(w, layout, x, y);
+    hyprland::focus(identifier)?;
+    pointer.update(ax, ay, 0)?;
+    pointer.update(ax, ay, button)?;
+    pointer.update(ax, ay, 0)?;
+    pointer.update((cx - layout.x) / layout.w, (cy - layout.y) / layout.h, 0)
 }
 
 /// Every window as AI may see it, and the user's head when the headset reports it.
@@ -299,6 +393,40 @@ mod tests {
             position: [0.5, 1.6, -1.0],
             rotation: [0.0, h.sin() as f32, 0.0, h.cos() as f32],
         }
+    }
+
+    #[test]
+    fn ai_acts_only_in_windows_on_a_panel_and_visible_to_it() {
+        let registry = Arc::new(Mutex::new(windows::Registry::new(
+            crate::policy::Policy::allow_all(),
+            vec!["shown".into()],
+        )));
+        registry
+            .lock()
+            .unwrap()
+            .sync([("1f", "shown", "a"), ("2f", "listed", "b")]);
+        let (shown, listed) = (1, 2);
+        let refused = |id| format!("{:#}", operable(&registry, id).unwrap_err());
+        assert!(refused(shown).contains("isn't visible to AI"));
+        registry
+            .lock()
+            .unwrap()
+            .set_ai_visible(listed, true)
+            .unwrap();
+        assert!(refused(listed).contains("isn't on a panel"));
+        registry
+            .lock()
+            .unwrap()
+            .set_ai_visible(shown, true)
+            .unwrap();
+        assert_eq!(operable(&registry, shown).unwrap(), "1f");
+        // The socket refuses before any key is looked up or sent.
+        let reply = request(
+            &registry,
+            None,
+            &json!({ "op": "type", "window": listed, "text": "x" }),
+        );
+        assert!(format!("{:#}", reply.unwrap_err()).contains("isn't on a panel"));
     }
 
     #[test]
