@@ -19,6 +19,8 @@ Shader "zr/PanelBorder"
         {
             Tags { "LightMode" = "UniversalForward" }
             Blend One One
+            // Light only: no alpha, so over a panel's hole (zr/PanelHole) or passthrough it adds to what shows through.
+            ColorMask RGB
             ZWrite Off
             Cull Off
 

@@ -2,8 +2,9 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// The chamfered frame around a streamed panel: a glowing border strip and smoked glass behind it, styled by
-/// [ZrPanelTheme] for the panel's state. The panel itself is an OVROverlay layer drawn over the whole scene, so
-/// the frame lies around the window rather than over it; glass behind the window would never be seen.
+/// [ZrPanelTheme] for the panel's state. The window itself is a compositor layer (an underlay seen through its
+/// hole, or an overlay over the whole scene), so the frame lies around the window rather than over it; glass behind
+/// the window would never be seen.
 public class ZrPanelFrame : MonoBehaviour
 {
     public enum State { Inactive, Active, Edit }

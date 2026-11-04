@@ -64,6 +64,7 @@ public class ZrPanelTheme : ScriptableObject
     [Header("Shaders (referenced here so builds include them)")]
     public Shader borderShader;
     public Shader glassShader;
+    public Shader holeShader;
 
     static ZrPanelTheme current;
 

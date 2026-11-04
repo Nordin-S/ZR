@@ -39,6 +39,12 @@ public class ZrEnvironment : MonoBehaviour
     {
         desktop = FindFirstObjectByType<ZrDesktop>();
         rig = FindFirstObjectByType<OVRCameraRig>();
+        // The eye buffer's alpha decides how much of the underlays (passthrough, panels) shows through it. Taken as
+        // premultiplied, additive glows (written without alpha) add their light over a window or the room behind
+        // them instead of vanishing, and the hole a panel punches is plain transparent black.
+        bool was = OVRManager.eyeFovPremultipliedAlphaModeEnabled;
+        OVRManager.eyeFovPremultipliedAlphaModeEnabled = true;
+        Debug.Log($"zr: eye buffer premultiplied alpha {was} -> {OVRManager.eyeFovPremultipliedAlphaModeEnabled}");
     }
 
     /// Show an environment and ask the host to keep it.
