@@ -439,9 +439,11 @@ public static class ZrHubPlatformImport
         }
         var s = sound.GetComponent<ZrHubSound>();
         s.ambience = Clip("HubAmbience", AudioClipLoadType.CompressedInMemory);
-        s.core = Clip("HubCore", AudioClipLoadType.DecompressOnLoad);
-        s.ping = Clip("HubPing", AudioClipLoadType.DecompressOnLoad);
-        s.ship = Clip("HubShip", AudioClipLoadType.DecompressOnLoad);
+        s.orb = Clip("HubOrb", AudioClipLoadType.DecompressOnLoad);
+        s.tick = Clip("HubTick", AudioClipLoadType.DecompressOnLoad);
+        s.rings = Clip("HubRings", AudioClipLoadType.DecompressOnLoad);
+        s.field = Clip("HubField", AudioClipLoadType.DecompressOnLoad);
+        s.wormhole = Clip("HubWormhole", AudioClipLoadType.DecompressOnLoad);
         EditorUtility.SetDirty(s);
     }
 

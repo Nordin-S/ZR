@@ -1,5 +1,6 @@
-"""The Hub's sounds, generated (no recordings): a deep-space hum as the ambience loop, and the sounds placed around the
-deck (ZrHubSound): the core's buzz, a ping and a ship passing in the distance.
+"""The Hub's sounds, generated (no recordings): a deep-space hum as the ambience loop, and the sounds ZrHubSound places
+where their sources are: the orb's glassy hum and the tick of a pulse leaving its chip, the core rings' whir, the force
+field's electric hum, the wormhole's rumble overhead.
 
 Every loop repeats without a seam by construction: oscillators run a whole number of cycles per loop, noise is
 shaped in the frequency domain over exactly the loop's length, and reverb is a circular convolution, so the tail at
@@ -158,45 +159,86 @@ def ambience():
 # --- placed sounds ----------------------------------------------------------------------------------------------
 
 
-def core():
-    """Low electric hum with a high shimmer and faint crackle, 6 s."""
-    seconds = 6
-    n = seconds * SR
-    t = np.arange(n) / SR
-    low = filt(saw(110 * t), lambda f: band(f, 60, 700, 2))
-    shimmer = (np.sin(2 * np.pi * 1760 * t) + 0.6 * np.sin(2 * np.pi * 1761.5 * t)) * slow(n, 2, 0.3, 1)
+def loop_time(seconds):
+    n = int(seconds * SR)
+    return n, np.arange(n) / SR
+
+
+def tone(t, f, seconds):
+    return np.sin(2 * np.pi * on_loop(f, seconds) * t)
+
+
+def orb():
+    """The orb's hum, 8 s: soft and glassy, for the smoked-glass orb (2026-11-04) in place of the beam's buzz. Low
+    sines on D beating slowly against their neighbours, a wine glass's inharmonic partials ringing faintly over them,
+    in a short bright room. No crackle: on the glass it read as harsh."""
+    seconds = 8.0
+    n, t = loop_time(seconds)
+    low = sum(level * (tone(t, midi(m), seconds) + tone(t, midi(m) + 0.25, seconds))
+              for m, level in ((38, 0.45), (50, 1.0), (57, 0.4)))
+    glass = sum(level * tone(t, midi(86) * k, seconds) * slow(n, c, 0, 1) ** 2
+                for k, level, c in ((1, 1.0, 1), (2.32, 0.5, 2), (4.25, 0.25, 3)))
+    x = 0.8 * low / low.std() + 0.22 * glass / glass.std()
+    return save("HubOrb", 0.8 * x + 0.4 * reverb(x, 2.0, 2500).mean(1))
+
+
+def tick():
+    """One shot, 2.5 s: a pulse of light leaving the orb's chip (ZrHubSound times it to zr/Orb's pulse). A soft
+    glassy tick, a small bell on D an octave over the orb's glass, its partials a glass's, and a little room."""
+    n, t = loop_time(2.5)
+    click = noise(n, lambda f: band(f, 2500, 8000, 2)) * np.exp(-t / 0.002)
+    bell = sum(level * np.sin(2 * np.pi * midi(98) * k * t) * np.exp(-t / d)
+               for k, level, d in ((1, 1.0, 0.18), (2.76, 0.35, 0.08), (5.4, 0.15, 0.04)))
+    x = (0.25 * click + bell) * np.minimum(t / 0.001, 1)
+    x[int(0.9 * SR):] = 0
+    wet = reverb(x, 1.4, 3500).mean(1)
+    return save("HubTick", 0.8 * x + 0.6 * wet / np.abs(wet).max() * np.abs(x).max())
+
+
+def rings():
+    """The core rings' machinery, 8 s: a gear's whine on A with its teeth's flutter, the whir of bearings, a low
+    rumble. ZrHubSound raises its level and pitch as the waves lift the rings faster, so it reads as what drives them
+    (the user's call, 2026-11-04: the platform a machine, not a fluid)."""
+    seconds = 8.0
+    n, t = loop_time(seconds)
+    teeth = 0.75 + 0.25 * np.abs(tone(t, 14, seconds))
+    gear = filt(saw(phase(n, on_loop(midi(45), seconds), wobble=0.4, cycles=3)), lambda f: band(f, 150, 1200, 2)) * teeth
+    whir = noise(n, lambda f: band(f, 250, 1400, 2)) * (0.75 + 0.25 * tone(t, 7, seconds))
+    rumble = noise(n, lambda f: band(f, 40, 160, 2))
+    return save("HubRings", 0.5 * gear / gear.std() + 0.6 * whir + 0.35 * rumble)
+
+
+def field():
+    """The force field's hum, 6 s: an electric buzz on D, a faint high sizzle swelling and fading, now and then a
+    small crackle. ZrHubSound puts it on the field where it is nearest you, so you hear it as you walk up to it."""
+    seconds = 6.0
+    n, t = loop_time(seconds)
+    f0 = on_loop(midi(50), seconds)
+    buzz = filt(saw(f0 * t) + 0.4 * saw(2 * f0 * t), lambda f: band(f, 100, 900, 2))
+    sizzle = noise(n, lambda f: band(f, 3000, 9000, 2)) * slow(n, 2, 0.3, 1)
     crackle = np.zeros(n)
-    hits = rnd.integers(0, n, 50)
-    crackle[hits] = rnd.uniform(-1, 1, 50)
-    crackle = filt(crackle, lambda f: band(f, 2000, 7000, 2))
-    return save("HubCore", 0.7 * low / low.std() + 0.18 * shimmer + 0.15 * crackle / crackle.std())
+    hits = rnd.integers(0, n, 14)
+    crackle[hits] = rnd.uniform(-1, 1, 14)
+    crackle = filt(crackle, lambda f: band(f, 1500, 6000, 2))
+    return save("HubField", 0.7 * buzz / buzz.std() + 0.12 * sizzle + 0.035 * crackle / crackle.std())
 
 
-def ping():
-    """A soft sonar ping with its echo, one shot of 4 s."""
-    n = 4 * SR
-    t = np.arange(n) / SR
-    f = midi(86)  # D6
-    x = (np.sin(2 * np.pi * f * t) + 0.25 * np.sin(2 * np.pi * 2 * f * t) * np.exp(-t / 0.1)) * np.exp(-t / 0.35)
-    x *= np.minimum(t / 0.004, 1)
-    x[int(1.6 * SR):] = 0
-    wet = reverb(x, 2.5, 3000)
-    return save("HubPing", (0.8 * x + 0.5 * wet.mean(1) / np.abs(wet).max() * np.abs(x).max()))
-
-
-def ship():
-    """A ship's engine for the flybys, 6 s loop: a low drone, a turbine whine and the roar of its exhaust."""
-    seconds = 6
-    n = seconds * SR
-    t = np.arange(n) / SR
-    drone = filt(saw(48 * t) + 0.5 * saw(72 * t), lambda f: band(f, 30, 350, 2))
-    whine = np.sin(2 * np.pi * 1850 * t + 0.4 * np.sin(2 * np.pi * 0.5 * t))
-    roar = noise(n, lambda f: band(f, 90, 1600, 1))
-    return save("HubShip", 0.6 * drone / drone.std() + 0.12 * whine + 0.5 * roar)
+def wormhole():
+    """The wormhole's rumble overhead, 24 s: low noise swirling (its bands swelling one after the other), a deep
+    tone on A drifting in pitch, in a long dark reverb. Felt more than heard; kept over 50 Hz or so as well, which the
+    Quest's speakers can still play."""
+    seconds = 24.0
+    n, t = loop_time(seconds)
+    deep = noise(n, lambda f: band(f, 30, 90, 2)) * slow(n, 3, 0.3, 1)
+    swirl = noise(n, lambda f: band(f, 90, 260, 2)) * slow(n, 5, 0.2, 1)
+    drift = sum(level * np.sin(2 * np.pi * phase(n, on_loop(midi(m), seconds), wobble=0.6, cycles=2))
+                for m, level in ((33, 1.0), (40, 0.5)))
+    x = 0.6 * deep + 0.5 * swirl + 0.4 * drift / drift.std()
+    return save("HubWormhole", 0.7 * x + 0.6 * reverb(x, 6.0, 400).mean(1))
 
 
 if __name__ == "__main__":
     import os
 
     os.makedirs(OUT, exist_ok=True)
-    print([f() for f in (ambience, core, ping, ship)])
+    print([f() for f in (ambience, orb, tick, rings, field, wormhole)])

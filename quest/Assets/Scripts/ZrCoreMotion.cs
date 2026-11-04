@@ -6,7 +6,7 @@ using UnityEngine;
 /// three waves of different strengths running in from the outermost ring toward the orb (2026-11-04: the whole ring,
 /// not its surface, so the platform reads as a machine rather than a fluid); the holograms over them turn faster and
 /// float; the orb drifts up and down and turns, and the circuit board on its glass turns to face you, following your
-/// head slowly, like an eye (zr/Orb: _ZrEye). Parts are found by the names art/hub/platform.py gives them (core); the FBX's axis change and scale are taken care
+/// head slowly, like an eye (zr/Orb: _ZrEye), and its pulses run on this clock (_ZrPulse). Parts are found by the names art/hub/platform.py gives them (core); the FBX's axis change and scale are taken care
 /// of by moving each along its parent's view of world up.
 public class ZrCoreMotion : MonoBehaviour
 {
@@ -31,9 +31,16 @@ public class ZrCoreMotion : MonoBehaviour
     const float OrbBob = 0.04f, OrbBobPeriod = 7.5f, OrbSpin = 3f;
     // How slowly the orb's board follows the eye: the time to make up most of the way (seconds).
     const float EyeFollow = 0.6f;
-    static readonly int EyeId = Shader.PropertyToID("_ZrEye");
+    static readonly int EyeId = Shader.PropertyToID("_ZrEye"), PulseId = Shader.PropertyToID("_ZrPulse");
     Vector3 eye;
     bool eyeSet;
+    float pulseRate;
+
+    /// The orb's pulses (zr/Orb: _ZrPulse), counted here rather than on the shader's own clock so that ZrHubSound's
+    /// tick lands on them: the fraction of the current pulse run, 0 to 1.
+    public float Pulse { get; private set; }
+    /// How fast the waves lift the rings, on average over the rings (m/s), for the sound of their machinery.
+    public float RingSpeed { get; private set; }
 
     class Part
     {
@@ -43,6 +50,7 @@ public class ZrCoreMotion : MonoBehaviour
         public float spin, bob, period, phase;
         // A ring's middle radius (metres), which the waves lift it by; negative for the other parts.
         public float radius = -1;
+        public float height;
     }
 
     readonly List<Part> parts = new List<Part>();
@@ -63,13 +71,17 @@ public class ZrCoreMotion : MonoBehaviour
                 rings[i].radius = (outer[i] + outer[i + 1]) / 2;
         for (int i = 0; i < HoloSpin.Length; i++)
             Add(transform.Find("Holo" + i), HoloSpin[i], HoloBob, HoloBobPeriod, i * 2.1f);
-        Add(transform.Find("CoreGlass"), OrbSpin, OrbBob, OrbBobPeriod, 0);
+        var glass = transform.Find("CoreGlass");
+        Add(glass, OrbSpin, OrbBob, OrbBobPeriod, 0);
+        if (glass != null)
+            pulseRate = glass.GetComponent<Renderer>().sharedMaterial.GetFloat("_Pulse");
     }
 
     void OnDisable()
     {
         // Back to each camera's own position, as in the editor.
         Shader.SetGlobalVector(EyeId, Vector4.zero);
+        Shader.SetGlobalFloat(PulseId, 0);
         eyeSet = false;
     }
 
@@ -101,14 +113,27 @@ public class ZrCoreMotion : MonoBehaviour
     void Update()
     {
         float time = Time.time;
+        float lift = 0;
+        int rings = 0;
         foreach (var p in parts)
         {
             p.t.localRotation = Quaternion.AngleAxis(p.spin * time % 360f, p.axis) * p.rotation;
             if (p.radius >= 0)
-                p.t.localPosition = p.position + p.up * Wave(p.radius, time);
+            {
+                float h = Wave(p.radius, time);
+                lift += Mathf.Abs(h - p.height);
+                rings++;
+                p.height = h;
+                p.t.localPosition = p.position + p.up * h;
+            }
             else if (p.bob > 0)
                 p.t.localPosition = p.position + p.up * (p.bob * Mathf.Sin(2 * Mathf.PI * time / p.period + p.phase));
         }
+        if (rings > 0 && Time.deltaTime > 0)
+            RingSpeed = lift / rings / Time.deltaTime;
+        Pulse = Mathf.Repeat(Pulse + Time.deltaTime * pulseRate, 1);
+        Shader.SetGlobalFloat(PulseId, Pulse);
+
         // The centre eye, the same for both eyes, so the board is where both see it.
         var cam = Camera.main;
         if (cam != null)

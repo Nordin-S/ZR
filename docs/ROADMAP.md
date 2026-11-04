@@ -421,15 +421,16 @@ desktop shell. Denied windows never leave the host (verified).
       because the map's sweep is animated and sat elsewhere. That animation also moves the shimmer score about
       ±0.006 between runs.
 - [ ] Environment sound, the Hub first (2026-11-01, the user's call: Blade Runner-like, headphones on the Quest,
-      generated rather than recorded). `art/hub/audio.py` makes the clips: a 96 s seamless ambience (slow detuned
-      pad over four chords, sub drone, distant city, wind, far-off horns and chimes in a long reverb, faint rain
-      hiss) and placed sounds. `ZrHubSound` plays the ambience as stereo and places the rest: a hum under each
-      ceiling machine (gone with the machines, 2026-11-03), the beam's buzz (now the core's), a ping each turn of
-      the map's sweep, wind at the rails, ships passing in
-      the distance with their Doppler shift; ducked while the desktop plays media (ARCHITECTURE decisions). Not yet
-      heard on the headset or measured. In space, 2026-11-03 (the user's call): the city ambience became a
-      deep-space hum (open fifths on D, a sub, a faint high shimmer, a long dark reverb), and the wind at the rails
-      is gone. Still to do: interaction sounds (hand menu, grabbing panels, teleport)
+      generated rather than recorded). `art/hub/audio.py` makes the clips and `ZrHubSound` plays them; ducked while
+      the desktop plays media (ARCHITECTURE decisions). In space, 2026-11-03 (the user's call): the city ambience
+      became a deep-space hum (open fifths on D, a sub, a faint high shimmer, a long dark reverb), the wind at the
+      rails went. 2026-11-04, the sounds placed to match the scene as it now is: the orb's glassy hum (in place of the
+      beam's buzz) and a tick each time a pulse leaves its chip, on the pulse's own clock (`ZrCoreMotion`: `_ZrPulse`,
+      in place of the map sweep's ping); the core rings' machinery, louder and higher as the waves lift them faster;
+      the force field's electric hum, on the field where it is nearest you; the wormhole's rumble overhead. The ships
+      went: none are seen, and in space no sound carries to the deck; meteors and shooting stars stay silent for the
+      same reason. Not yet heard on the headset or measured. Interaction sounds (hand menu, grabbing panels,
+      teleport) wait for the menu's redesign (the user's call, 2026-11-04)
 - Findings 2026-10-30: the Quest's floor sits ~4.4 cm above the real one here (both controllers resting ring down:
   model bottoms at -4.3/-4.5 cm); Meta Home shows the same, so it's the system's floor calibration, which zr uses
   as is (floor-level tracking origin, rig at the origin)

@@ -1,53 +1,55 @@
 using UnityEngine;
 
-/// The Hub's sound (art/hub/audio.py makes the clips): a deep-space hum all around, and sounds placed on the platform:
-/// the core's buzz, a ping every twelve seconds or so, and now and then a ship passing in the distance. It ducks while the desktop plays media, whose
-/// sound comes from the laptop, not the headset.
+/// The Hub's sound (art/hub/audio.py makes the clips): a deep-space hum all around, and each of the platform's machines
+/// heard where it is: the orb's glassy hum, and a tick each time a pulse of light leaves its chip; the core rings'
+/// machinery, louder and higher the faster their waves lift them; the force field's electric hum, on the field where
+/// it is nearest you; the wormhole's rumble overhead. Nothing from outside: in space nothing carries a sound to the
+/// deck, so the meteors and shooting stars pass silently (the user's call, 2026-11-03). It ducks while the desktop
+/// plays media, whose sound comes from the laptop, not the headset.
 public class ZrHubSound : MonoBehaviour
 {
-    public AudioClip ambience, core, ping, ship;
+    public AudioClip ambience, orb, tick, rings, field, wormhole;
     [Range(0, 1)] public float duck = 0.35f;
 
-    // The core's height over the deck (art/hub/platform.py: CORE_Z).
-    const float CoreHeight = 1.0f;
-    // Turns of the ping's clock a second: one ping a turn (it kept the floor map's sweep's pace, which is gone).
-    const float PingRate = 0.08f;
-    // Ships: how far off they pass, how high, how fast, and how long between them.
-    const float ShipNear = 60, ShipFar = 140, ShipSpeed = 45, ShipLength = 500;
-    static readonly Vector2 ShipGap = new Vector2(25, 70), ShipHeight = new Vector2(10, 45);
+    // Heights over the deck (art/hub/platform.py): the orb (CORE_Z), the rings' tops, a little up the wormhole's
+    // throat (WORMHOLE_Z 8.3, its mouth).
+    const float OrbHeight = 1.0f, RingHeight = -0.1f, WormholeHeight = 12f;
+    // The force field's six sides, measured from its mesh (PlatformField): how far each is from the centre, and half
+    // its length between the pillars; the heights the sound runs along, the deck to its knee.
+    const float FieldIn = 8.2f, FieldHalf = 3.9f, FieldLow = 0.2f, FieldHigh = 4.9f;
+    // When a pulse leaves the chip: zr/Orb's front is at the centre a seventh of the way through each run.
+    const float PulseLeaves = 0.2f / 1.4f;
+    // The rings' speed (m/s, ZrCoreMotion.RingSpeed) from quiet to full; between them the waves swell and fade.
+    const float RingsQuiet = 0.015f, RingsFull = 0.04f;
 
     AudioSource[] sources;
     float[] levels;
-    AudioSource pinger, flyer;
+    AudioSource ticker, machinery, fieldHum;
+    float machineryPitch, ringsActive;
     ZrDesktop desktop;
-    float gain = 1, turn;
-    float nextShip;
-    Vector3 shipFrom, shipTo;
-    float shipStart;
+    ZrCoreMotion core;
+    float gain = 1, pulse;
 
     void Start()
     {
         desktop = FindFirstObjectByType<ZrDesktop>();
-        var list = new System.Collections.Generic.List<AudioSource>();
-        list.Add(Add("Ambience", ambience, Vector3.zero, 0.5f, 0, 0));
-        list.Add(Add("Core", core, Vector3.up * CoreHeight, 0.25f, 1, 7));
-        pinger = Add("Ping", ping, Vector3.zero, 0.35f, 4, 16, false);
-        list.Add(pinger);
-        flyer = Add("Ship", ship, Vector3.zero, 1f, 25, 500, false);
-        // Ships move, so they keep the pitch shift of passing; the rest stand still, and with Doppler a teleport
-        // would bend all of them for a frame.
-        flyer.dopplerLevel = 1;
-        flyer.rolloffMode = AudioRolloffMode.Logarithmic;
-        flyer.loop = true;
-        list.Add(flyer);
-        sources = list.ToArray();
+        core = FindFirstObjectByType<ZrCoreMotion>();
+        sources = new[]
+        {
+            Add("Ambience", ambience, Vector3.zero, 0.5f, 0, 0),
+            Add("Orb", orb, Vector3.up * OrbHeight, 0.3f, 0.8f, 6),
+            ticker = Add("Tick", tick, Vector3.up * OrbHeight, 0.2f, 0.6f, 6, false),
+            machinery = Add("Rings", rings, Vector3.up * RingHeight, 0.3f, 1.5f, 8),
+            fieldHum = Add("Field", field, new Vector3(0, 1, FieldIn), 0.35f, 0.5f, 4),
+            Add("Wormhole", wormhole, Vector3.up * WormholeHeight, 0.5f, 8, 40),
+        };
         levels = new float[sources.Length];
         for (int i = 0; i < sources.Length; i++)
             levels[i] = sources[i].volume;
-        nextShip = Time.time + Random.Range(ShipGap.x / 2, ShipGap.y / 2);
-        turn = Turn();
+        machineryPitch = machinery.pitch;
+        if (core != null)
+            pulse = core.Pulse;
     }
-
 
     /// A source at `at` (local); `far` 0 makes it the same in both ears wherever the user stands. Loops start at a
     /// random point and slightly off pitch, so the copies don't sound as one.
@@ -61,6 +63,7 @@ public class ZrHubSound : MonoBehaviour
         s.volume = volume;
         s.loop = loop;
         s.playOnAwake = false;
+        // Nothing here moves fast enough to bend in pitch, and with Doppler a teleport would bend all of them.
         s.dopplerLevel = 0;
         if (far > 0)
         {
@@ -78,8 +81,6 @@ public class ZrHubSound : MonoBehaviour
         return s;
     }
 
-    float Turn() => Time.timeSinceLevelLoad * PingRate;
-
     void Update()
     {
         bool playing = false;
@@ -92,34 +93,35 @@ public class ZrHubSound : MonoBehaviour
         for (int i = 0; i < sources.Length; i++)
             sources[i].volume = levels[i] * gain;
 
-        float now = Turn();
-        if (Mathf.Floor(now) != Mathf.Floor(turn))
-            pinger.Play();
-        turn = now;
+        if (core != null)
+        {
+            // Crossing PulseLeaves, the wrap round from 1 to 0 included.
+            float now = core.Pulse;
+            if (now < pulse ? (pulse < PulseLeaves || now >= PulseLeaves) : (pulse < PulseLeaves && now >= PulseLeaves))
+                ticker.Play();
+            pulse = now;
 
-        if (flyer.isPlaying)
-        {
-            float f = (Time.time - shipStart) * ShipSpeed / ShipLength;
-            flyer.transform.localPosition = Vector3.Lerp(shipFrom, shipTo, f);
-            if (f >= 1)
-            {
-                flyer.Stop();
-                nextShip = Time.time + Random.Range(ShipGap.x, ShipGap.y);
-            }
+            // Smoothed over half a second: the speed is a frame's difference, and the first is a jump.
+            float active = Mathf.InverseLerp(RingsQuiet, RingsFull, core.RingSpeed);
+            ringsActive = Mathf.Lerp(ringsActive, active, 1 - Mathf.Exp(-Time.deltaTime / 0.5f));
+            machinery.volume *= 0.35f + 0.65f * ringsActive;
+            machinery.pitch = machineryPitch * (0.85f + 0.3f * ringsActive);
         }
-        else if (Time.time >= nextShip)
-        {
-            // A straight pass, crossing in front at a random bearing and distance.
-            float a = Random.Range(0, 2 * Mathf.PI);
-            var toward = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
-            var along = Vector3.Cross(toward, Vector3.up) * (Random.value < 0.5f ? 1 : -1);
-            Vector3 closest = toward * Random.Range(ShipNear, ShipFar) + Vector3.up * Random.Range(ShipHeight.x, ShipHeight.y);
-            shipFrom = closest - along * ShipLength / 2;
-            shipTo = closest + along * ShipLength / 2;
-            shipStart = Time.time;
-            flyer.transform.localPosition = shipFrom;
-            flyer.time = Random.Range(0, ship.length);
-            flyer.Play();
-        }
+
+        var cam = Camera.main;
+        if (cam != null)
+            fieldHum.transform.localPosition = NearestOnField(transform.InverseTransformPoint(cam.transform.position));
+    }
+
+    /// The point of the force field nearest p (local): on the side it faces (sides face 30 + 60k degrees round from
+    /// +x), along that side as far as its pillars.
+    static Vector3 NearestOnField(Vector3 p)
+    {
+        float a = Mathf.Atan2(p.z, p.x) * Mathf.Rad2Deg;
+        float side = (Mathf.Round((a - 30) / 60) * 60 + 30) * Mathf.Deg2Rad;
+        var n = new Vector3(Mathf.Cos(side), 0, Mathf.Sin(side));
+        var along = new Vector3(-n.z, 0, n.x);
+        float s = Mathf.Clamp(Vector3.Dot(p, along), -FieldHalf, FieldHalf);
+        return n * FieldIn + along * s + Vector3.up * Mathf.Clamp(p.y, FieldLow, FieldHigh);
     }
 }

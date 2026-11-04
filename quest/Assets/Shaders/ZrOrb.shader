@@ -18,7 +18,7 @@ Shader "zr/Orb"
         _Via ("Vias", Color) = (1, 0.85, 0.6, 1)
         _ViaStrength ("Vias strength", Range(0, 4)) = 1.5
         _Back ("Far side's board", Range(0, 1)) = 0.35
-        _Pulse ("Pulses out along the traces (per second)", Float) = 0.25
+        _Pulse ("Pulses out along the traces (per second; ZrCoreMotion counts them)", Float) = 0.25
         _Smoke ("Darkening at each side", Range(0, 1)) = 0.2
         _Rim ("Rim strength", Float) = 1.2
         _RimPower ("Rim power", Float) = 7
@@ -61,6 +61,9 @@ Shader "zr/Orb"
         CBUFFER_END
         // Where the board faces: the centre eye, followed slowly (w 1); unset (w 0), as in the editor, this camera.
         float4 _ZrEye;
+        // The pulses' clock, counted by ZrCoreMotion so the tick ZrHubSound plays lands on them: the fraction of the
+        // current pulse run (unset, as in the editor, 0: no pulse shows).
+        float _ZrPulse;
 
         struct Attributes
         {
@@ -112,7 +115,7 @@ Shader "zr/Orb"
             half2 c = SAMPLE_TEXTURE2D(_Circuit, sampler_Circuit, uv).rg;
             float t = _Time.y;
             // A pulse running out from the chip every few seconds, brightening the traces it passes.
-            float front = frac(t * _Pulse) * 1.4 - 0.2;
+            float front = _ZrPulse * 1.4 - 0.2;
             half pulse = exp(-(rho - front) * (rho - front) / 0.004);
             half glint = 0.7 + 0.3 * sin(t * 3 + rho * 47 + q.x * 13);
             return _Line.rgb * _LineStrength * c.r * (1 + 2.5 * pulse) + _Via.rgb * _ViaStrength * c.g * glint;
