@@ -4,6 +4,7 @@ mod environment;
 mod gpu;
 mod hyprland;
 mod input;
+mod keymap;
 mod layout;
 mod notifications;
 mod nvenc;
@@ -45,9 +46,11 @@ fn main() -> anyhow::Result<()> {
         }
         ["point", target, u, v] => input::point(target, u.parse()?, v.parse()?, false),
         ["point", target, u, v, "click"] => input::point(target, u.parse()?, v.parse()?, true),
+        ["type", target, text] => input::type_into(target, text),
+        ["keys", target, combos @ ..] if !combos.is_empty() => input::keys_into(target, combos),
         _ => {
             eprintln!(
-                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream [<identifier|app_id>...] [--port N]\n       zr-host point <identifier|app_id> <u> <v> [click]\n       zr-host pair"
+                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream [<identifier|app_id>...] [--port N]\n       zr-host point <identifier|app_id> <u> <v> [click]\n       zr-host type <identifier|app_id> <text>\n       zr-host keys <identifier|app_id> <combo>...\n       zr-host pair"
             );
             std::process::exit(2);
         }

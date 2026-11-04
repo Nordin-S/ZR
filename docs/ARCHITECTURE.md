@@ -141,6 +141,15 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
   ⇒ uinput for the rest of that session. An event the plugin refuses (window gone) is dropped, like any other
   input error. The headset sends the ray's hit on the panel's plane, so it can point past the window: there the
   plugin ends the hover with a leave, unless a button is held.
+- Keys (2026-11-04) go through a uinput keyboard to the window Hyprland has focused, so whoever types focuses
+  the window first. Text is turned into key presses through the user's own keymap, compiled with libxkbcommon
+  from Hyprland's `input:kb_*` (what any new keyboard gets): each character's key and Shift in the first layout
+  group, and characters outside it (å with `us,se`) as the user's Compose sequences (`compose:ralt`, their
+  `~/.XCompose`). Switching the device's layout group was tried and dropped: the input method (fcitx5) grabs
+  every keyboard and types with its own layout, so the group was ignored and keys around the switch were lost.
+  Events go out 5 ms apart: in one burst, fcitx5 re-sent them out of step (Shift stuck, Compose sequences lost).
+  A character with neither a key nor a sequence is refused before anything is typed. Per-surface keys from
+  zr-hypr (no focus change) are the plugin path still to come.
 - Known limit of sharing one seat: moving the real mouse gives pointer focus back to whatever is under the
   cursor until the next VR event. A VR drag in progress then gets a leave.
 - The headset draws its own pointer, a dot where the ray hits the panel, as an overlay layer in front of the

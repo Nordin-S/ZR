@@ -1,7 +1,7 @@
-//! Input from the headset: a uinput absolute pointer, aimed through Hyprland's layout.
+//! Input from the headset: a uinput absolute pointer, aimed through Hyprland's layout, and a uinput keyboard.
 //!
 //! P3 path. It moves the real cursor and relies on Hyprland's click-to-focus; the plugin (P5) replaces it with
-//! per-surface injection.
+//! per-surface injection. Keys go to the window Hyprland has focused, so whoever types focuses the window first.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, bail};
 
 use crate::hyprland::{self, Rect};
+use crate::keymap::{Combo, KEY_LEFTSHIFT, Keymap, LAST_KEY};
 
 /// Geometry of each run of frames that started with a HELLO, so input lands where the frame the user was
 /// looking at showed it, even when a resize has happened since.
@@ -226,6 +227,97 @@ impl Drop for Pointer {
     }
 }
 
+/// A virtual keyboard. It gets Hyprland's input config like any keyboard, so `Keymap::from_hyprland` says what its
+/// keys type.
+pub struct Keyboard {
+    dev: File,
+}
+
+/// Between key events. Sent in one burst, keys reach an input method that re-sends them (fcitx5) out of step:
+/// Shift stuck, keys and Compose sequences lost.
+const PACE: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// KEY_ESC ..= KEY_MICMUTE: every key a keyboard has; libinput only takes a device as a keyboard if it has them.
+const KEYS: std::ops::RangeInclusive<u16> = 1..=LAST_KEY;
+
+impl Keyboard {
+    pub fn open() -> anyhow::Result<Self> {
+        let dev = OpenOptions::new()
+            .write(true)
+            .open("/dev/uinput")
+            .context("opening /dev/uinput")?;
+        let fd = dev.as_raw_fd();
+        ioctl(fd, UI_SET_EVBIT, EV_KEY as libc::c_ulong)?;
+        for k in KEYS {
+            ioctl(fd, UI_SET_KEYBIT, k as libc::c_ulong)?;
+        }
+        let mut setup = UinputSetup {
+            bustype: BUS_VIRTUAL,
+            vendor: 0x7a72, // "zr"
+            product: 2,
+            version: 1,
+            name: [0; 80],
+            ff_effects_max: 0,
+        };
+        let name = b"zr keyboard";
+        setup.name[..name.len()].copy_from_slice(name);
+        ioctl(fd, UI_DEV_SETUP, &setup as *const _ as libc::c_ulong)?;
+        ioctl(fd, UI_DEV_CREATE, 0)?;
+        // The compositor needs a moment to pick up the new device; keys sent before that are lost.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        Ok(Self { dev })
+    }
+
+    /// Type `text` into the focused window. Fails before typing anything if a character has no key.
+    pub fn type_text(&mut self, keymap: &Keymap, text: &str) -> anyhow::Result<()> {
+        let strokes = text
+            .chars()
+            .map(|c| {
+                keymap.strokes(c).with_context(|| {
+                    format!("no key or Compose sequence types {c:?} with this keymap")
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        for s in strokes.concat() {
+            let mods: &[u16] = if s.shift { &[KEY_LEFTSHIFT] } else { &[] };
+            self.tap(mods, s.key)?;
+        }
+        Ok(())
+    }
+
+    /// Press each combo in turn: modifiers down, key down and up, modifiers up.
+    pub fn press(&mut self, combos: &[Combo]) -> anyhow::Result<()> {
+        for c in combos {
+            self.tap(&c.mods, c.key)?;
+        }
+        Ok(())
+    }
+
+    fn tap(&mut self, mods: &[u16], key: u16) -> anyhow::Result<()> {
+        let mut steps: Vec<(u16, bool)> = mods.iter().map(|&m| (m, true)).collect();
+        steps.extend([(key, true), (key, false)]);
+        steps.extend(mods.iter().rev().map(|&m| (m, false)));
+        for (code, down) in steps {
+            let report = [
+                event(EV_KEY, code, down as i32),
+                event(EV_SYN, SYN_REPORT, 0),
+            ];
+            self.dev
+                .write_all(&report.concat())
+                .context("writing to uinput")?;
+            std::thread::sleep(PACE);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        // Destroying the device also releases any key still held.
+        let _ = ioctl(self.dev.as_raw_fd(), UI_DEV_DESTROY, 0);
+    }
+}
+
 /// A `struct input_event`; the kernel fills in the time.
 fn event(kind: u16, code: u16, value: i32) -> Vec<u8> {
     let mut e = vec![0u8; std::mem::size_of::<libc::timeval>()];
@@ -268,6 +360,32 @@ pub fn point(target: &str, u: f64, v: f64, click: bool) -> anyhow::Result<()> {
         cx - ex,
         cy - ey
     );
+    Ok(())
+}
+
+/// `zr-host type <identifier|app_id> <text>`: focus a window and type into it through the uinput keyboard, to
+/// check keys without the headset.
+pub fn type_into(target: &str, text: &str) -> anyhow::Result<()> {
+    let keymap = Keymap::from_hyprland()?;
+    let mut keyboard = Keyboard::open()?;
+    hyprland::focus(&hyprland::stable_id(target)?)?;
+    keyboard.type_text(&keymap, text)?;
+    // Dropping the device too soon after the last key loses it.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    Ok(())
+}
+
+/// `zr-host keys <identifier|app_id> <combo>...`: the same for key combos such as `ctrl+c` or `Return`.
+pub fn keys_into(target: &str, combos: &[&str]) -> anyhow::Result<()> {
+    let keymap = Keymap::from_hyprland()?;
+    let combos = combos
+        .iter()
+        .map(|c| keymap.combo(c))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut keyboard = Keyboard::open()?;
+    hyprland::focus(&hyprland::stable_id(target)?)?;
+    keyboard.press(&combos)?;
+    std::thread::sleep(std::time::Duration::from_millis(100));
     Ok(())
 }
 

@@ -150,6 +150,15 @@ pub fn dispatch(lua: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A string option's value (`hyprctl getoption`), e.g. `input:kb_layout`.
+pub fn option_str(name: &str) -> anyhow::Result<String> {
+    let v = parse(&request(&format!("j/getoption {name}"))?)?;
+    Ok(v["str"]
+        .as_str()
+        .with_context(|| format!("{name} is not a string option"))?
+        .to_string())
+}
+
 pub fn cursor() -> anyhow::Result<(f64, f64)> {
     let pos = parse(&request("j/cursorpos")?)?;
     Ok((
@@ -203,6 +212,16 @@ fn layout_of(monitors: &Value) -> anyhow::Result<Rect> {
         w: x1 - x0,
         h: y1 - y0,
     })
+}
+
+/// The stable ID of the window `target` names (a stable ID or a class).
+pub fn stable_id(target: &str) -> anyhow::Result<String> {
+    let clients = parse(&request("j/clients")?)?;
+    let c = client(&clients, target)?;
+    Ok(c["stableId"]
+        .as_str()
+        .with_context(|| format!("window {target} has no stableId"))?
+        .to_string())
 }
 
 fn client<'a>(clients: &'a Value, target: &str) -> anyhow::Result<&'a Value> {
