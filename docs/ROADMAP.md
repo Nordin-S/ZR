@@ -462,7 +462,7 @@ desktop shell. Denied windows never leave the host (verified).
 **Exit:** 2+ themed environments at stable 90 Hz with 6 panels open.
 
 ## P9 — AI layer
-- [ ] Scene graph API in `zr-host`; `zr-mcp` server (read scene/windows, arrange panels, operate apps)
+- [x] Scene graph API in `zr-host`; `zr-mcp` server (read scene/windows, arrange panels, operate apps)
       (Slice 1, 2026-11-04: zr-host serves the scene on `$XDG_RUNTIME_DIR/zr/scene.sock` (`scene.rs`, JSON lines);
       `zr-mcp` (`mcp/`, MCP over stdio, no SDK) has `list_windows`: id, app_id, on a panel, visible to AI, the
       title only when visible, and the panel's last saved pose. Checked against the live session with two test
