@@ -38,6 +38,7 @@ class Targets:
         self.press = None
         self.results = []  # (target, hit, miss px, moved px, dx, dy)
         self.summary = None
+        self.hover = None  # where the window last got the pointer, drawn as hairlines
 
     def centre(self, i):
         """Spread over whatever size the window has: on zr-0 it may not keep the size it asked for."""
@@ -115,6 +116,17 @@ class Targets:
                 cr.set_source_rgb(0.22, 0.24, 0.28)
             cr.rectangle(cx - SIZE / 2, cy - SIZE / 2, SIZE, SIZE)
             cr.fill()
+        # Hairlines through where the pointer events land: with the ray held still, the headset's dot should sit
+        # on their crossing; an offset is in the pipeline (display or mapping), not the aim.
+        if self.hover is not None:
+            hx, hy = self.hover
+            cr.set_source_rgb(0.2, 0.9, 1.0)
+            cr.set_line_width(1)
+            cr.move_to(0, int(hy) + 0.5)
+            cr.line_to(width, int(hy) + 0.5)
+            cr.move_to(int(hx) + 0.5, 0)
+            cr.line_to(int(hx) + 0.5, height)
+            cr.stroke()
         cr.set_source_rgb(0.85, 0.85, 0.85)
         cr.select_font_face("monospace")
         cr.set_font_size(16)
@@ -147,6 +159,14 @@ def main():
 
         drag.connect("drag-end", ended)
         area.add_controller(drag)
+        motion = Gtk.EventControllerMotion()
+
+        def moved(c, x, y):
+            state.hover = (x, y)
+            area.queue_draw()
+
+        motion.connect("motion", moved)
+        area.add_controller(motion)
         win.set_child(area)
         win.present()
 

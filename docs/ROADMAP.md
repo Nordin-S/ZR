@@ -304,12 +304,18 @@ Hands and the wrist hub (the user's call, 2026-11-05): spec in
       both hands drawn (`zr/Hand`), `ZrInput` as the right side's one source for panels and the hand menu, gestures
       in `Hands.cs` with 40 checks in `quest/HandsTests/run.sh`, through `InputModes` as a panel drives it. The hand
       menu opens with the left-palm pinch, takes the pinch ray, and is an underlay so the right hand covers it.
-      Measured with `./dev.sh targets <label> [px]` on a panel 1.84 m away, where the spec's 24 px at 1 m (0.86 deg)
-      is 45 px: H1 hand 36/40 (90%), distance from the centre p50 16.6 px, p95 26 px; controller 36/40 (90%) at
-      normal speed, 40/40 slow. Short of 95%. H2: 0 of 40 clicks dragged once the release was held at the frozen
-      ray; the spec's 50 clicks on a text field still to do. H3: 4 losses, buttons up after 154-156 ms; 20 tries
-      still to do. Every run, controller too, lands ~5 px right and ~5 px down of the dot, the same across the
-      window: a fixed shift on the uinput path (the plugin wasn't loaded), not yet found. H4, H5 not yet measured.
+      Measured with `./dev.sh targets <label> [px]` on a panel 1.84 m away, where the spec's 24 px at 1 m (0.86
+      deg) is 45 px. H1: hand 36/40 (90%), distance from the centre p50 16.6 px, p95 26 px; 35/40 (88%) at
+      frequency HIGH, no better (back to LOW); one tired run 29/40 (72%); controller 36/40 (90%) at normal speed,
+      40/40 slow. H1 revised from 95% to 85% (spec, the user's call, 2026-11-06): passes on the 88-90% runs. H2: 0
+      of 40 clicks dragged once the release was held at the frozen ray; the spec's 50 clicks on a text field still
+      to do. H3: 5 losses, buttons up after 154-156 ms; 20 tries still to do. Every run, controller too, lands
+      ~2-15 px right and ~3-8 px down of the dot. Not the mapping: capture matches Hyprland's geometry, and on
+      zr-0 the cursor lands within 1 px (`zr-host point`). Not the pinch: the ray turned -0.06 deg right, -0.07
+      down on average while it closed, and pressing at the ray from before it closed changed nothing (tried,
+      dropped). With hairlines drawn where the window gets the pointer, the user saw the dot sit on them, in sync,
+      so it is how people aim; it shrinks with practice (controller: 40/40, +1.7, +1.9 px). H4, H5 not yet
+      measured.
       Readings in ARCHITECTURE decisions, Hands)
 - [ ] Slice 2: watch pose opens the menu above the left wrist, drawn in the scene, poked (W1-W4, H6)
 - [ ] Slice 3: the hub look: band, icon ring, tiles; replaces the overlay hand menu (W5-W6)

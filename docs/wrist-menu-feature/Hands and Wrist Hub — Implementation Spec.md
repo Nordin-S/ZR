@@ -214,7 +214,7 @@ Measured on the headset with 6 panels streaming over USB, reported as p50/p95 wh
 
 | # | Criterion |
 | --- | --- |
-| H1 | Click accuracy: a test window of 40 targets, 24 px each (a panel at 1 m, ~1.5 cm). At least 95% hit on the first pinch, and the miss distance is reported. Same test with the controller for comparison |
+| H1 | Click accuracy: a test window of 40 targets of 0.86° each (24 px on a panel at 1 m, ~1.5 cm; 45 px at 1.84 m; `./dev.sh targets <label> <px>`), clicked at normal speed. At least 85% hit on the first pinch, and the miss distance is reported. Same test with the controller for comparison. Revised 2026-11-06 from 95%, the user's call: measured on Quest 2 the hand hit 88-90% (one run 72%), the controller 90-100%; the misses are the hand's tracking jitter held still (spread 10-14 px at 1.84 m against the controller's 6-7), with the pixel path checked to 1 px and higher tracking frequency no better. The controller stays the precise option |
 | H2 | Pinch drift: 50 clicks on a text field produce no drag, so no selection appears |
 | H3 | Tracking loss mid-drag (hand behind the back): button up reaches the host within 250 ms in 20 of 20 tries; no stuck button |
 | H4 | Switching: picking up a controller and putting it down 10 times, the right source drives input each time within 0.5 s; no stray clicks |
