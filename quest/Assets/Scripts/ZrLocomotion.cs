@@ -75,7 +75,8 @@ public class ZrLocomotion : MonoBehaviour
 
     void Update()
     {
-        if (area == null || (desktop != null && desktop.PanelInUse))
+        // A composing word on the VR keyboard has the sticks for its suggestions.
+        if (area == null || (desktop != null && desktop.PanelInUse) || ZrKeyboard.TakesControls)
         {
             aiming = false;
             ShowArc(false);

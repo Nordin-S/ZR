@@ -61,6 +61,13 @@ public class ZrStream : MonoBehaviour
     /// The user lets AI see this window (ZrDesktop, from the host); the frame shows a marker while it does.
     public bool AiVisible;
 
+    /// The panel the ray last entered: where the VR keyboard types (ZrKeyboard).
+    public static ZrStream Target { get; private set; }
+
+    /// VR keyboard text and keys for this window (proto/wire.md, TEXT and KEY); false if they couldn't be sent.
+    public bool TypeText(string text) => stream != null && stream.Call<bool>("text", text);
+    public bool PressKey(string combo) => stream != null && stream.Call<bool>("key", combo);
+
     /// Pointed at, held or being edited: the controller's sticks are this panel's.
     public bool InUse => modes.Current != InputModes.Mode.Scene;
 
@@ -193,12 +200,16 @@ public class ZrStream : MonoBehaviour
             Vector3 p = transform.InverseTransformPoint(ray.GetPoint(distance));
             uv = new Vector2(p.x + 0.5f, 0.5f - p.y);
             // The open hand menu is in front of every panel and takes the ray from them.
-            onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1 && !ZrHandMenu.Covers(ray);
+            // So does the keyboard while the right tip is on one of its keys: a press there isn't a click behind it.
+            onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1 && !ZrHandMenu.Covers(ray) && !ZrKeyboard.TakesRight;
         }
 
         int raw = (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, hand) ? InputModes.Left : 0)
                 | (OVRInput.Get(OVRInput.Button.One, hand) ? InputModes.Right : 0)
                 | (OVRInput.Get(OVRInput.Button.PrimaryThumbstick, hand) ? InputModes.Middle : 0);
+        // While a word is composing, A and the stick click commit the keyboard's suggestion instead.
+        if (ZrKeyboard.TakesControls)
+            raw &= InputModes.Left;
         int handle = modes.Current == InputModes.Mode.Edit && !modes.Dragging ? frame.HandleAt(ray) : -1;
         var step = modes.Update(onPanel, handle, raw,
             grip: OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, hand),
@@ -220,6 +231,8 @@ public class ZrStream : MonoBehaviour
             resize.Begin(LogicalW, LogicalH);
             Debug.Log($"zr: window {windowId} grabbed; right stick resizes, left stick pushes and pulls");
         }
+        if (modes.Current == InputModes.Mode.Pointer)
+            Target = this;
         if (modes.Current == InputModes.Mode.Pointer && onPanel)
             ZrPointer.Show(ray.GetPoint(distance), transform.rotation, distance);
         frame.Current = modes.Current switch
@@ -268,7 +281,7 @@ public class ZrStream : MonoBehaviour
             Debug.Log($"zr: window {windowId} released, now {modes.Current}");
         }
 
-        if (modes.Current != InputModes.Mode.Pointer || !onPanel)
+        if (modes.Current != InputModes.Mode.Pointer || !onPanel || ZrKeyboard.TakesControls)
         {
             scrollCarry = Vector2.zero;
             return;
@@ -412,6 +425,8 @@ public class ZrStream : MonoBehaviour
 
     void OnDestroy()
     {
+        if (Target == this)
+            Target = null;
         stream?.Call("stop");
         stream?.Dispose();
     }

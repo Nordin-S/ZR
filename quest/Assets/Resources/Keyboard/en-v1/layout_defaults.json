@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "languagePack": "en-v1",
+  "params": {
+    "padSpacingX": 0.16,
+    "padSpacingY": 0.14,
+    "clusterGap": 0.32,
+    "padCaptureRadius": 0.06,
+    "functionColumnOffset": 0.14,
+    "suggestionBarHeight": 0.21,
+    "anchorDistance": 0.40,
+    "anchorHeight": -0.35,
+    "anchorPitchDeg": 20,
+    "keyboardScale": 1.0,
+    "labelScale": 1.0
+  },
+  "manualOffsets": {},
+  "suggestionsVertical": false,
+  "mirror": true,
+  "snap": true
+}

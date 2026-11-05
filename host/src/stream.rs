@@ -16,6 +16,7 @@ use crate::apps::{self, App};
 use crate::capture::{Capture, Captured};
 use crate::hyprland::{self, Rect};
 use crate::input::{self, Pointer, Run, Runs, SharedRuns};
+use crate::keymap::Keymap;
 use crate::layout::{self, Layout, Pose};
 use crate::policy::Policy;
 use crate::secure::{self, Stream};
@@ -58,6 +59,9 @@ enum Input {
         w: u16,
         h: u16,
     },
+    /// From the VR keyboard: text to type, or one key combo (`keymap.rs` names).
+    Text(String),
+    Key(String),
 }
 
 pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()> {
@@ -703,6 +707,12 @@ fn spawn_reader(
                             h: f.u16()?,
                         });
                     }
+                    wire::TEXT => {
+                        let _ = input.send(Input::Text(f.str()?));
+                    }
+                    wire::KEY => {
+                        let _ = input.send(Input::Key(f.str()?));
+                    }
                     other => bail!("unexpected message type {other}"),
                 }
             }
@@ -731,7 +741,25 @@ fn spawn_input(
             .ok();
         // Pointer moves come at the headset's frame rate; report each distinct failure once.
         let mut last_error = String::new();
+        // Compiled at the first key, not per word: it reads Hyprland's options and the user's Compose file.
+        let mut keymap: Option<Keymap> = None;
         for event in input {
+            if let Input::Text(_) | Input::Key(_) = event {
+                let start = std::time::Instant::now();
+                match type_keys(&identifier, &mut keymap, &event) {
+                    Ok(sent) => println!(
+                        "keyboard: {} via {sent:?} in {:.1} ms",
+                        match &event {
+                            Input::Text(t) => format!("{} characters", t.chars().count()),
+                            _ => "a key".into(),
+                        },
+                        start.elapsed().as_secs_f64() * 1e3
+                    ),
+                    // Never echoes the text: it is what the user typed.
+                    Err(e) => println!("keyboard input dropped: {e:#}"),
+                }
+                continue;
+            }
             if plugin && !matches!(event, Input::Resize { .. }) {
                 let injected = match event {
                     Input::Pointer {
@@ -752,7 +780,9 @@ fn spawn_input(
                         vertical,
                         horizontal,
                     } => hyprland::plugin_scroll(&identifier, vertical.into(), horizontal.into()),
-                    Input::Resize { .. } => unreachable!("resizing goes through Hyprland below"),
+                    Input::Resize { .. } | Input::Text(_) | Input::Key(_) => {
+                        unreachable!("handled above or through Hyprland below")
+                    }
                 };
                 match injected {
                     Ok(Ok(())) => {
@@ -803,6 +833,7 @@ fn spawn_input(
                 (Input::Resize { w, h }, _) => {
                     resize(&identifier, headless.as_deref(), w, h).map(|_| ())
                 }
+                (Input::Text(_) | Input::Key(_), _) => unreachable!("typed above"),
                 (_, None) => continue,
             };
             match result {
@@ -817,6 +848,25 @@ fn spawn_input(
             }
         }
     });
+}
+
+/// Type the VR keyboard's text or key into the window. A keymap that failed to compile is tried again at the
+/// next key, so a Hyprland hiccup costs one word, not the session's typing.
+fn type_keys(
+    identifier: &str,
+    keymap: &mut Option<Keymap>,
+    event: &Input,
+) -> anyhow::Result<input::Sent> {
+    if keymap.is_none() {
+        *keymap = Some(Keymap::from_hyprland()?);
+    }
+    let keymap = keymap.as_ref().unwrap();
+    let keys = match event {
+        Input::Text(text) => keymap.text(text)?,
+        Input::Key(spec) => vec![keymap.window_combo(spec)?],
+        _ => unreachable!("only keyboard input is typed"),
+    };
+    input::send_keys(identifier, &keys)
 }
 
 /// Only windows zr-host moved to zr-0 follow their panel's size: on a physical monitor, resizing one would

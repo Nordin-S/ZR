@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::hyprland;
 use crate::input::{self, Pointer};
-use crate::keymap::{KEY_LEFTMETA, Keymap};
+use crate::keymap::Keymap;
 use crate::layout::Pose;
 use crate::windows::{self, Panel, Window};
 use crate::zr0::Headless;
@@ -156,12 +156,7 @@ fn request(
             let mut keys = Vec::new();
             for spec in specs {
                 let spec = spec.as_str().context("keys must be strings")?;
-                let combo = keymap.combo(spec)?;
-                // Super is the desktop's (Hyprland's bindings), not the window's.
-                if combo.mods.contains(&KEY_LEFTMETA) {
-                    bail!("{spec:?}: super combos are desktop shortcuts, not the window's");
-                }
-                keys.push(combo);
+                keys.push(keymap.window_combo(spec)?);
             }
             input::send_keys(&identifier, &keys)?;
             Ok(json!({ "ok": true }))
