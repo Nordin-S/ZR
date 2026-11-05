@@ -25,6 +25,21 @@ namespace Zr.Keyboard
         /// The pad holding a letter, or null for one without a pad (the apostrophe).
         public string PadOf(char letter) => padOf.TryGetValue(letter, out var p) ? p : null;
 
+        // Letter → index in Pads, for building the trie without a lookup by name per letter (-1: no pad).
+        readonly int[] padIndexOf = new int[128];
+
+        public int PadIndexOf(char letter) => letter < 128 ? padIndexOf[letter] : -1;
+
+        /// Every letter has a pad (apostrophes are skipped): what Code would return non-null for, without
+        /// building the code.
+        public bool Typable(string word)
+        {
+            foreach (char c in word)
+                if (c != '\'' && PadIndexOf(c) < 0)
+                    return false;
+            return true;
+        }
+
         /// Throws with what is wrong when a letter a-z is on no pad or on two: such a pack would make words
         /// untypeable or ambiguous in a way prediction can't show.
         public static LanguagePack Parse(string json)
@@ -66,6 +81,8 @@ namespace Zr.Keyboard
                     problems.Add($"'{c}' is on no pad");
             if (problems.Count > 0)
                 throw new FormatException($"language pack {pack.Id}: " + string.Join("; ", problems));
+            for (int c = 0; c < 128; c++)
+                pack.padIndexOf[c] = pack.padOf.TryGetValue((char)c, out var id) ? pack.PadIndex(id) : -1;
             return pack;
         }
 
@@ -95,13 +112,11 @@ namespace Zr.Keyboard
             var blocked = new HashSet<string>(
                 blocklist.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0));
             var best = new Dictionary<string, (string Word, double Count)>();
-            foreach (List<object> entry in (List<object>)KeyboardJson.Parse(lexiconJson))
+            foreach (var (w, count) in KeyboardJson.Pairs(lexiconJson))
             {
-                string w = (string)entry[0];
-                double count = (double)entry[1];
                 if (w.Length == 1 && w != "a" && w != "i")
                     continue;
-                if (blocked.Contains(w) || Code(w) == null)
+                if (blocked.Contains(w) || !Typable(w))
                     continue;
                 string letters = w.Replace("'", "");
                 if (!best.TryGetValue(letters, out var have) || count > have.Count)

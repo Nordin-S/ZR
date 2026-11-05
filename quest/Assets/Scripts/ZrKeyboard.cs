@@ -148,6 +148,12 @@ public class ZrKeyboard : MonoBehaviour
 
     Layout layout;
     string profilePath;
+    // Learned words (spec: Persistence rules): written at most every WordsEvery seconds and on close.
+    const float WordsEvery = 10;
+    string wordsPath, lexiconText, blocklistText;
+    int wordsSaved;
+    float wordsSavedAt = float.NegativeInfinity;
+    bool forgetting; // a rebuild without learned words is under way: nothing is saved until it's in
     string notice;
     float noticeUntil;
     Task<Predictor> loading;
@@ -214,21 +220,97 @@ public class ZrKeyboard : MonoBehaviour
         }
         LoadProfile();
         // Resources only load on Unity's thread; curating 30k words and building the trie don't need it.
-        string lexicon = Resources.Load<TextAsset>(Pack + Path.GetFileNameWithoutExtension(pack.LexiconFile)).text;
-        string blocklist = Resources.Load<TextAsset>(Pack + Path.GetFileNameWithoutExtension(pack.BlocklistFile)).text;
-        var loaded = pack;
-        loading = Task.Run(() =>
-        {
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            var p = new Predictor(loaded, loaded.Curate(lexicon, blocklist));
-            Debug.Log($"zr: keyboard lexicon: {p.WordCount} words, trie in {watch.Elapsed.TotalMilliseconds:F0} ms");
-            return p;
-        });
+        lexiconText = Resources.Load<TextAsset>(Pack + Path.GetFileNameWithoutExtension(pack.LexiconFile)).text;
+        blocklistText = Resources.Load<TextAsset>(Pack + Path.GetFileNameWithoutExtension(pack.BlocklistFile)).text;
+        wordsPath = Path.Combine(Application.persistentDataPath, "keyboard", "words.json");
+        StartLoading(true);
 
         Build();
         Relayout();
         visuals.gameObject.SetActive(false);
     }
+
+    void StartLoading(bool learned)
+    {
+        var loaded = pack;
+        string lexicon = lexiconText, blocklist = blocklistText, path = wordsPath;
+        loading = Task.Run(() =>
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var p = new Predictor(loaded, loaded.Curate(lexicon, blocklist));
+            Debug.Log($"zr: keyboard lexicon: {p.WordCount} words, trie in {watch.Elapsed.TotalMilliseconds:F0} ms");
+            if (learned && File.Exists(path))
+            {
+                // Counts only: the words are a record of what the user typed.
+                try { Debug.Log($"zr: keyboard: {p.LoadLearned(File.ReadAllText(path))} learned words"); }
+                catch (Exception e)
+                {
+                    // Kept aside rather than overwritten by the next save, in case it can be recovered.
+                    Debug.LogWarning($"zr: keyboard learned words unreadable ({e.GetType().Name}); kept as words.json.bad");
+                    try { File.Copy(path, path + ".bad", true); } catch (Exception) { }
+                }
+            }
+            return p;
+        });
+    }
+
+    // The file is written off Unity's thread so a save mid-typing costs no frame, except when pausing, when
+    // the app may be suspended before a task gets to run.
+    static readonly object wordsLock = new object();
+
+    void SaveWords(bool now = false, bool wait = false)
+    {
+        if (composer == null || forgetting || composer.Predictor.Revision == wordsSaved)
+            return;
+        if (!now && Time.time - wordsSavedAt < WordsEvery)
+            return;
+        wordsSaved = composer.Predictor.Revision;
+        wordsSavedAt = Time.time;
+        string json = composer.Predictor.LearnedJson(), path = wordsPath;
+        void Write()
+        {
+            lock (wordsLock)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    // Whole or not at all: a crash mid-write leaves the last file.
+                    string tmp = path + ".tmp";
+                    File.WriteAllText(tmp, json);
+                    if (File.Exists(path))
+                        File.Replace(tmp, path, null);
+                    else
+                        File.Move(tmp, path);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning($"zr: keyboard learned words not saved: {e.Message}");
+                }
+            }
+        }
+        if (wait)
+            Write();
+        else
+            Task.Run(Write);
+    }
+
+    // Spec: "Clear learned words", apart from layout Reset. The trie is rebuilt without them, off Unity's thread.
+    void ForgetWords()
+    {
+        forgetting = true;
+        try { lock (wordsLock) File.Delete(wordsPath); }
+        catch (Exception e) { Debug.LogWarning($"zr: keyboard learned words not deleted: {e.Message}"); }
+        StartLoading(false);
+        Notice("Learned words forgotten");
+    }
+
+    void OnApplicationPause(bool paused)
+    {
+        if (paused)
+            SaveWords(true, true);
+    }
+
+    void OnApplicationQuit() => SaveWords(true, true);
 
     // The user's layout profile (spec: Data model), written only by Edit mode's Save.
     void LoadProfile()
@@ -535,6 +617,8 @@ public class ZrKeyboard : MonoBehaviour
         Button("cancel", "Cancel", CancelEdit);
         Button("save", "Save", SaveEdit);
         Button("add", "Add key", AddOwnKey);
+        Button("forget", "Forget words", () => Ask("Forget the words the keyboard learned? The layout stays.",
+            ("Forget", ForgetWords), ("Keep", null)));
 
         paletteLine = Label("palette line", Vector2.zero, new Vector2(PanelWidth - 0.02f, 0.03f), CapHeight * 0.4f);
         foreach (var t in Palette.Tokens())
@@ -752,10 +836,14 @@ public class ZrKeyboard : MonoBehaviour
             b.Size = new Vector2(0.055f, 0.03f);
             Shape(b);
         }
-        var add = byId["add"];
-        add.Center = o + new Vector2(0, -0.28f);
-        add.Size = new Vector2(0.1f, 0.03f);
-        Shape(add);
+        string[] row3 = { "add", "forget" };
+        for (int i = 0; i < row3.Length; i++)
+        {
+            var b = byId[row3[i]];
+            b.Center = o + new Vector2((i - 0.5f) * 0.12f, -0.28f);
+            b.Size = new Vector2(0.1f, 0.03f);
+            Shape(b);
+        }
         Put(question, o + new Vector2(0, 0.05f), new Vector2(PanelWidth - 0.02f, 0.08f));
 
         Put(paletteLine, o + new Vector2(0, 0.215f), new Vector2(PanelWidth - 0.02f, 0.04f));
@@ -828,7 +916,7 @@ public class ZrKeyboard : MonoBehaviour
 
     void Update()
     {
-        if (composer == null && loading != null && loading.IsCompleted)
+        if (loading != null && loading.IsCompleted)
         {
             if (loading.IsFaulted)
             {
@@ -836,9 +924,14 @@ public class ZrKeyboard : MonoBehaviour
                 enabled = false;
                 return;
             }
-            composer = new Composer(loading.Result);
+            // At start, or after Forget words: the field's habits carry over to the new engine.
+            bool prose = composer?.Prose ?? true;
+            composer = new Composer(loading.Result) { Prose = prose };
+            wordsSaved = composer.Predictor.Revision;
+            forgetting = false;
             loading = null;
         }
+        SaveWords();
         OpenClose();
         if (!open || composer == null)
             return;
@@ -904,6 +997,7 @@ public class ZrKeyboard : MonoBehaviour
         else
         {
             composer.Discard();
+            SaveWords(true);
             ClosePopup();
             symbols = false;
             ZrConsole.Status("keyboard", null);
