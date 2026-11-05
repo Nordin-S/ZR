@@ -149,6 +149,16 @@ impl Keymap {
         Ok(taps)
     }
 
+    /// A combo to send to a window: super combos are refused as the desktop's (Hyprland's bindings), not the
+    /// window's.
+    pub fn window_combo(&self, spec: &str) -> anyhow::Result<Combo> {
+        let combo = self.combo(spec)?;
+        if combo.mods.contains(&KEY_LEFTMETA) {
+            bail!("{spec:?}: super combos are desktop shortcuts, not the window's");
+        }
+        Ok(combo)
+    }
+
     /// `ctrl+shift+t`, `Return`, `alt+F4`: modifiers (ctrl, shift, alt, super), then one key: a named key or a
     /// character with a key of its own in the first layout group. Case doesn't matter.
     pub fn combo(&self, spec: &str) -> anyhow::Result<Combo> {

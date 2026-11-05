@@ -1,0 +1,20 @@
+{
+  "id": "en-v1",
+  "pads": [
+    { "id": "L1", "hand": "left",  "slot": "outerTop",    "letters": "hsv" },
+    { "id": "L2", "hand": "left",  "slot": "innerTop",    "letters": "cflux" },
+    { "id": "L3", "hand": "left",  "slot": "outerBottom", "letters": "mrz" },
+    { "id": "L4", "hand": "left",  "slot": "innerBottom", "letters": "npw" },
+    { "id": "R1", "hand": "right", "slot": "innerTop",    "letters": "it" },
+    { "id": "R2", "hand": "right", "slot": "outerTop",    "letters": "begjq" },
+    { "id": "R3", "hand": "right", "slot": "innerBottom", "letters": "do" },
+    { "id": "R4", "hand": "right", "slot": "outerBottom", "letters": "aky" }
+  ],
+  "symbolLayer": {
+    "L1": "123", "L2": "456", "L3": "789", "L4": "0.,:;",
+    "R1": "!?'\"", "R2": "@#&%", "R3": "()[]", "R4": "-_/+=*"
+  },
+  "punctuation": ".,?!'-:;",
+  "lexicon": "en_lexicon.json",
+  "blocklist": "lexicon_blocklist.txt"
+}

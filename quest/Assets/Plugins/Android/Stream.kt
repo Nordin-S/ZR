@@ -39,7 +39,9 @@ private const val STATUS = 18
 private const val ACTION = 19
 private const val AI = 20
 private const val VIEW = 21
-private const val VERSION = 11
+private const val TEXT = 22
+private const val KEY = 23
+private const val VERSION = 12
 /** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
 private const val MIN_CODED = 128
 /**
@@ -162,6 +164,27 @@ class Stream(private val host: String, private val port: Int, private val window
             send(o, RESIZE, 4) {
                 it.putShort(logicalW.coerceIn(1, 65535).toShort())
                 it.putShort(logicalH.coerceIn(1, 65535).toShort())
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** VR keyboard text for this window; the host types it through the user's keymap. False if not sent. */
+    fun text(text: String): Boolean = sendStr(TEXT, text)
+
+    /** One key combo for this window (`Return`, `BackSpace`, `ctrl+c`: host/src/keymap.rs names). */
+    fun key(combo: String): Boolean = sendStr(KEY, combo)
+
+    private fun sendStr(kind: Int, v: String): Boolean {
+        val o = out ?: return false
+        val bytes = v.toByteArray(Charsets.UTF_8)
+        if (bytes.size > 4000) return false // the host refuses messages over 4096 bytes
+        return try {
+            send(o, kind, 2 + bytes.size) {
+                it.putShort(bytes.size.toShort())
+                it.put(bytes)
             }
             true
         } catch (_: Exception) {

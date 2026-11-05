@@ -502,13 +502,44 @@ A pet/avatar reacts to scene and desktop events.
 ## VR keyboard (next, the user's call 2026-11-04)
 Typing from VR without the laptop: the grouped-letter keyboard specified in
 `docs/keyboard-feature/VR Grouped-Letter Keyboard — Implementation Spec.md` (8 letter pads, 4 per hand, predictive
-words from `en_lexicon.json` minus `lexicon_blocklist.txt`; look in `virtual keyboard concept.png`). Keys reach
+words from `en_lexicon.json` minus `lexicon_blocklist.txt`, now in the language pack
+`quest/Assets/Resources/Keyboard/en-v1/`; look in `virtual keyboard concept.png`). Keys reach
 the window through `input::send_keys` (per window, no focus change; ARCHITECTURE.md, Inbound pipeline), so the
 host side exists; the work is mostly on the headset plus one wire message carrying text and keys to a window.
 
-- [ ] Read the spec and fit it to zr: which window it types into, the wire message, where prediction runs
-- [ ] Smallest slice first: pads in VR, a word typed into a streamed window
+- [x] Read the spec and fit it to zr: which window it types into, the wire message, where prediction runs
+      (2026-11-04, ARCHITECTURE.md "VR keyboard": the panel the ray last entered; TEXT/KEY on its window connection,
+      wire v12; prediction on the headset. The user chose Y to open/close (hold: recenter), Esc sending Escape when
+      nothing is composing, and no auto-capital/auto-space in terminals. Two readings of the spec: "best
+      completion" is the best *longer* word (otherwise tests 1 and 5 fail), and the user's own words that fit get a
+      slot before the frequency fill (otherwise test 13 can't pass). The spec's `contextScorer` hook isn't built
+      until bigrams are)
+- [x] Smallest slice first: pads in VR, a word typed into a streamed window
+      (2026-11-05. Engine `quest/Assets/Scripts/Keyboard/`, tests `quest/KeyboardTests/run.sh` on Unity's own
+      compiler and runtime: spec 1-12 and 14 pass. Laptop: lexicon + trie 156-164 ms, 29,686 words; press p50
+      0.002 / p95 0.004 ms. `ZrKeyboard`: pads, function keys (Esc, Caps, Backspace with repeat, Space, Enter),
+      suggestion bar, tip capture with hysteresis, trigger press, haptics, stick/A/X highlight. On the headset the
+      user typed into a streamed kitty: "works as expected"; pads feel far apart at the spec's default spacing, and
+      the groups take learning to be fast. Headset: prediction per press p50 0.07-0.12 ms, p95 0.12-0.80 ms, max
+      1.0 ms (budget 2 ms); host injection 0.2-1.3 ms per TEXT/KEY via Hyprland. **Miss:** lexicon + trie 405 ms
+      on the headset against the 300 ms budget, off the render thread)
 - [ ] The rest of the spec, to its acceptance criteria
+      (Edit mode, 2026-11-05: the user tried it on the headset and saved a tighter layout. Layout model `Keyboard/Layout.cs` (parametric
+      + manual offsets, clearance and reach, Mirror, Snap, 50-step Undo, Reset from `layout_defaults.json`,
+      profile JSON in `persistentDataPath/keyboard/layout.json`, plus `suggestionsVertical`), 19 tests. Hold Edit 0.6 s; grip drags a pad, a
+      key, the suggestion bar, a cluster by its ring, or the whole keyboard by the handle below; the panel has the
+      spec's 9 sliders plus two the user asked for, Keyboard size (60-140%, everything, applied on release) and
+      Letter size (60-160%, the keyboard's labels), Vertical words (also the user's: the suggestions as a column,
+      best on top, sticks up/down, refused where the column would overlap; the user put it between the pad groups on the headset), Mirror/Snap/Test typing/Clear moves/Undo/Redo/Reset/Cancel/Save and the two questions. Readings:
+      at the default pad size every 5 cm move of L1 breaks the spec's own 0.13 m clearance, so its "drag L1 5 cm"
+      test runs with the smallest pads; function keys and the bar have no Mirror twin (the columns differ in
+      length, the bar is centred); offsets stay in the keyboard's plane (z written as 0); the two-handed pitch grab
+      isn't built, the Tilt slider does it; Test typing sends nothing to the window. Sym, Spell and the Punct popup
+      built (popup up to 8 keys, not the spec's 6, since its own Punct list has 8; Sym and Spell turn each other
+      off; Spell off commits what was spelled; 4 more tests), tried on the headset. Beyond the spec (the user's): their own keys, up to 6, symbols and
+      commands from a palette, kept by Reset (6 more tests, 53 pass). Still to do:
+      settings and learned-words persistence, audio, letter crossfade,
+      strictHands, the hand-menu entry, frame drops while typing, a browser)
 
 **Exit:** the spec's acceptance criteria, typing into a streamed terminal and browser from VR.
 
