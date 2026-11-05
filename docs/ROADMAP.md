@@ -295,6 +295,14 @@ Later, with the VR UI polish: the hand menu's main page as a dashboard the user 
 Modules (status, media, windows, tray, notifications) as tiles dragged into place with the ray, layout kept by
 zr-host like panel layouts.
 
+Hands and the wrist hub (the user's call, 2026-11-05): spec in
+`docs/wrist-menu-feature/Hands and Wrist Hub — Implementation Spec.md`, look in `wrist hub concept.png`.
+
+- [ ] Slice 1: hands in zr: pinch ray, click, drag, right click, scroll, fist grab and Edit on panels; automatic
+      switching with controllers (spec H1-H5)
+- [ ] Slice 2: watch pose opens the menu above the left wrist, drawn in the scene, poked (W1-W4, H6)
+- [ ] Slice 3: the hub look: band, icon ring, tiles; replaces the overlay hand menu (W5-W6)
+
 **Exit (deferred to the final checks, below):** a full session works without taking the headset off to use the
 desktop shell. Denied windows never leave the host (verified).
 
