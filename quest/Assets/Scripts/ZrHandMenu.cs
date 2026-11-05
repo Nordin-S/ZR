@@ -51,7 +51,7 @@ public class ZrHandMenu : MonoBehaviour
     float volumeChangedAt, volumeSentAt;
     int volumeSent = -1;
 
-    enum Page { Main, Windows, Window, Apps, Wifi, Bluetooth, Sound, Notifications, Tray, TrayItem, Environment }
+    enum Page { Main, Windows, Window, Apps, Wifi, Bluetooth, Sound, Notifications, Tray, TrayItem, Environment, Link }
     Page page = Page.Main;
     string trayItem; // the tray item's key on the TrayItem page
     int window; // the window's id on the Window page
@@ -167,6 +167,23 @@ public class ZrHandMenu : MonoBehaviour
         actions.Clear();
         hovers.Clear();
         int n = 0;
+        // Rows cut labels at MaxLabel; advice reads better broken at words over a few rows.
+        void Wrap(string text)
+        {
+            var line = new System.Text.StringBuilder();
+            foreach (var word in text.Split(' '))
+            {
+                if (line.Length > 0 && line.Length + 1 + word.Length > MaxLabel)
+                {
+                    Row(line.ToString(), null);
+                    line.Clear();
+                }
+                line.Append(line.Length > 0 ? " " : "").Append(word);
+            }
+            if (line.Length > 0)
+                Row(line.ToString(), null);
+        }
+
         void Row(string label, System.Action action, System.Action hover = null)
         {
             if (n >= MaxRows)
@@ -233,6 +250,7 @@ public class ZrHandMenu : MonoBehaviour
                     Row("Bluetooth  ›", () => Go(Page.Bluetooth));
                 if (sound != null || media != null)
                     Row("Sound  ›", () => Go(Page.Sound));
+                Row($"Link: {ZrLink.Short(ZrLink.Current)}  ›", () => Go(Page.Link));
                 if (ZrEnvironment.Instance != null)
                     Row($"Environment: {ZrEnvironment.Instance.Current}  ›", () => Go(Page.Environment));
                 if (ZrTheme.DesktopTheme != null)
@@ -276,6 +294,26 @@ public class ZrHandMenu : MonoBehaviour
                     string name = env.environments[i].Name;
                     Row($"{(name == env.Current ? "●" : "○")} {name}", () => env.Pick(name));
                 });
+                break;
+            }
+            case Page.Link:
+            {
+                // P7's link monitor (ZrLink): numbers over the last 3 s, then what to try if something is off.
+                var l = ZrLink.Current;
+                Row("‹ Link", () => Go(Page.Main));
+                if (!l.Known)
+                {
+                    Row("Not connected to the host", null);
+                    break;
+                }
+                Row(l.Usb ? "USB (adb reverse)" : l.Dbm != 0 ? $"Wi-Fi {l.Mhz} MHz, signal {l.Dbm} dBm, {l.Mbps} Mb/s" : "Wi-Fi", null);
+                Row(l.Pings > 0 ? $"Ping {l.PingP50:F1} ms, p95 {l.PingP95:F1} ms" : "Ping: no samples yet", null);
+                Row(l.Frames > 0 ? $"Windows {l.FrameP50:F0} ms behind, p95 {l.FrameP95:F0} ms" : "Windows: none streaming", null);
+                Row(l.Problem == null ? "Good" : $"⚠ {char.ToUpper(l.Problem[0])}{l.Problem.Substring(1)}", null);
+                if (l.Tip != null)
+                    Wrap(l.Tip);
+                if (!l.Usb)
+                    Wrap("Best (docs/WIFI.md): a 5/6 GHz network just for the headset, the router in sight a few metres away, the laptop wired");
                 break;
             }
             case Page.Apps:

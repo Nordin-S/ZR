@@ -16,6 +16,8 @@
   </application>
   <!-- The stream's Wi-Fi lock (Stream.kt: Windows.holdWifi). -->
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- The link monitor's signal, band and rate (Stream.kt: Link). -->
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
   <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="true" />
   <horizonos:uses-horizonos-sdk horizonos:minSdkVersion="60" horizonos:targetSdkVersion="207" />
 </manifest>

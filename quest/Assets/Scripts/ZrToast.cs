@@ -26,8 +26,17 @@ public class ZrToast : MonoBehaviour
     bool primed;
     float hideAt;
 
+    static ZrToast instance;
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    static void Create() => new GameObject("zr toast").AddComponent<ZrToast>();
+    static void Create() => instance = new GameObject("zr toast").AddComponent<ZrToast>();
+
+    /// zr's own warning (the link monitor), shown like a notification.
+    public static void Warn(string title, string text)
+    {
+        if (instance != null && instance.layer != null)
+            instance.Show("", title, text);
+    }
 
     void Start()
     {
