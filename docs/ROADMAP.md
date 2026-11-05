@@ -541,8 +541,9 @@ host side exists; the work is mostly on the headset plus one wire message carryi
       commands from a palette, kept by Reset (6 more tests). Learned words saved to
       `persistentDataPath/keyboard/words.json` (at most every 10 s, on close and on pause, written off Unity's
       thread; an unreadable file is kept as `.bad`), Forget words on the panel rebuilds the trie without them (2 more
-      tests, 55 pass). The settings file waits for a settings UI: nothing would write it. Still to do: audio, letter
-      crossfade, strictHands, the hand-menu entry, frame drops while typing, a browser)
+      tests, 55 pass; on the headset 8 words came back after an app restart). Typing into a browser (Chromium) tried
+      on the headset, prose habits on. The settings file waits for a settings UI: nothing would write it. Still
+      to do: audio, letter crossfade, strictHands, the hand-menu entry, frame drops while typing)
 
 **Exit:** the spec's acceptance criteria, typing into a streamed terminal and browser from VR.
 
