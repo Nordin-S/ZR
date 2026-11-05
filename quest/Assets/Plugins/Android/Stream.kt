@@ -231,6 +231,8 @@ class Stream(private val host: String, private val port: Int, private val window
         val alive = booleanArrayOf(true)
         val pinger = thread(name = "zr-ping") { ping(out, alive) }
         val received = LongArray(256)
+        // Each frame's presentation on the host (host ns), for the link monitor's frame latency.
+        val presented = LongArray(256)
         var decoder: Decoder? = null
         try {
             while (running) {
@@ -254,13 +256,14 @@ class Stream(private val host: String, private val port: Int, private val window
                         val packed = (w.toLong() shl 48) or (h.toLong() shl 32) or
                             (logicalW.toLong() shl 16) or logicalH.toLong()
                         val target = awaitSurface(packed) ?: return
-                        decoder = Decoder(target, maxOf(w, MIN_CODED), maxOf(h, MIN_CODED), out, received)
+                        decoder = Decoder(target, maxOf(w, MIN_CODED), maxOf(h, MIN_CODED), out, received, presented)
                         send(out, READY, 0) {}
                     }
                     VIDEO -> {
                         val dec = checkNotNull(decoder) { "VIDEO before HELLO" }.codec
                         val frameId = readU32(input)
-                        readU64(input) // presented host_ns: the host does the latency maths
+                        // The host does the latency maths for its reports; this is for the link monitor.
+                        presented[frameId and 255] = readU64(input)
                         val auSize = n - 1 - 12
                         var index: Int
                         do {
@@ -319,7 +322,7 @@ class Stream(private val host: String, private val port: Int, private val window
     }
 
     /** One MediaCodec session at one stream size, with its own output thread. */
-    private inner class Decoder(target: Surface, w: Int, h: Int, out: OutputStream, received: LongArray) {
+    private inner class Decoder(target: Surface, w: Int, h: Int, out: OutputStream, received: LongArray, presented: LongArray) {
         val codec: MediaCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC)
         /** Frames this decoder has put on the surface. */
         val shown = LongArray(1)
@@ -336,7 +339,7 @@ class Stream(private val host: String, private val port: Int, private val window
             codec.configure(format, target, null, 0)
             codec.start()
             logLoad(codec, w, h, active.incrementAndGet(), activePixels.addAndGet(pixels))
-            drainer = thread(name = "zr-decode-out") { drain(codec, out, received, alive, shown) }
+            drainer = thread(name = "zr-decode-out") { drain(codec, out, received, presented, alive, shown) }
         }
 
         /** Returns once the codec no longer touches its surface. */
@@ -357,7 +360,7 @@ class Stream(private val host: String, private val port: Int, private val window
     }
 
     /** Render each decoded frame immediately and report its timings to the host. */
-    private fun drain(dec: MediaCodec, out: OutputStream, received: LongArray, alive: BooleanArray, shown: LongArray) {
+    private fun drain(dec: MediaCodec, out: OutputStream, received: LongArray, presented: LongArray, alive: BooleanArray, shown: LongArray) {
         val info = MediaCodec.BufferInfo()
         try {
             while (alive[0]) {
@@ -377,6 +380,7 @@ class Stream(private val host: String, private val port: Int, private val window
                     it.putLong(received[frameId and 255] + offset)
                     it.putLong(decoded + offset)
                 }
+                Link.frame(decoded + offset - presented[frameId and 255])
             }
         } catch (e: Exception) {
             if (alive[0]) Log.w(TAG, "decoder output: $e")
@@ -515,6 +519,58 @@ private class Waits(private val window: Int) {
     }
 }
 
+/**
+ * The link's last few seconds for the VR link monitor (P7): every window's ping round trips and frame latencies
+ * (presented on the host → decoded here), and this headset's Wi-Fi. Polled by Unity through [Windows.link].
+ */
+object Link {
+    private const val WINDOW_NS = 3_000_000_000L
+    private val rtts = ArrayDeque<LongArray>()
+    private val frames = ArrayDeque<LongArray>()
+    @Volatile var wifi: WifiManager? = null
+
+    @Synchronized fun rtt(ns: Long) = add(rtts, ns)
+
+    @Synchronized fun frame(ns: Long) = add(frames, ns)
+
+    private fun add(q: ArrayDeque<LongArray>, v: Long) {
+        val now = System.nanoTime()
+        q.addLast(longArrayOf(now, v))
+        prune(q, now)
+    }
+
+    private fun prune(q: ArrayDeque<LongArray>, now: Long) {
+        while (q.isNotEmpty() && now - q.first()[0] > WINDOW_NS) q.removeFirst()
+    }
+
+    private fun percentiles(q: ArrayDeque<LongArray>): String {
+        if (q.isEmpty()) return "\t\t0"
+        val v = q.map { it[1] }.sorted()
+        fun ms(p: Double) = "%.1f".format(java.util.Locale.ROOT, v[((v.size - 1) * p).toInt()] / 1e6)
+        return "${ms(0.5)}\t${ms(0.95)}\t${v.size}"
+    }
+
+    /**
+     * `usb|wifi \t MHz \t dBm \t Mb/s \t ping p50 \t p95 \t n \t frames p50 \t p95 \t n`, ms over the last 3 s; empty
+     * fields when unknown (USB has no radio numbers).
+     */
+    @Synchronized fun summary(usb: Boolean): String {
+        val now = System.nanoTime()
+        prune(rtts, now)
+        prune(frames, now)
+        var radio = "\t\t"
+        if (!usb) {
+            try {
+                @Suppress("DEPRECATION")
+                val info = wifi?.connectionInfo
+                // networkId reads -1 to apps on recent Android even when joined; a frequency means joined.
+                if (info != null && info.frequency > 0) radio = "${info.frequency}\t${info.rssi}\t${info.linkSpeed}"
+            } catch (_: Exception) {}
+        }
+        return "${if (usb) "usb" else "wifi"}\t$radio\t${percentiles(rtts)}\t${percentiles(frames)}"
+    }
+}
+
 /** Host clock offset from PING/PONG round trips; the lowest-rtt recent sample is the least skewed. */
 private class Clock {
     private val samples = ArrayDeque<Pair<Long, Long>>() // (rtt, offset)
@@ -523,6 +579,7 @@ private class Clock {
 
     @Synchronized fun update(t0: Long, t1: Long, t2: Long, t3: Long) {
         val rtt = (t3 - t0) - (t2 - t1)
+        Link.rtt(rtt)
         samples.addLast(rtt to ((t1 - t0) + (t2 - t3)) / 2)
         if (samples.size > 16) samples.removeFirst()
         offset = samples.minBy { it.first }.second
@@ -652,11 +709,12 @@ class Windows(private val host: String, private val port: Int, private val key: 
             val activity = Class.forName("com.unity3d.player.UnityPlayer").getField("currentActivity").get(null) as Context
             // `files/wifilock` saying "off" (`./dev.sh wifilock off`): for measuring with and without it.
             val choice = java.io.File(activity.getExternalFilesDir(null), "wifilock")
+            Link.wifi = activity.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             if (choice.exists() && choice.readText().trim() == "off") {
                 Log.i(TAG, "wifi lock off (files/wifilock)")
                 return
             }
-            val wifi = activity.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val wifi = Link.wifi!!
             @Suppress("DEPRECATION")
             val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
             wifiLock = wifi.createWifiLock(mode, "zr stream").apply {
@@ -684,6 +742,9 @@ class Windows(private val host: String, private val port: Int, private val key: 
     }
 
     fun poll(): String? = events.poll()
+
+    /** The link monitor's numbers ([Link.summary]); over USB the host is reached through adb reverse. */
+    fun link(): String = Link.summary(host == "127.0.0.1" || host == "localhost")
 
     fun stop() {
         running = false

@@ -52,6 +52,9 @@ public class ZrDesktop : MonoBehaviour
     }
 
     /// Act on a status module (proto/wire.md, ACTION); the new state follows from the host.
+    /// The link monitor's numbers (Stream.kt: Link.summary); null off the headset or without a pairing key.
+    public string LinkSummary() => windows?.Call<string>("link");
+
     public void Act(string module, string action, string arg = "")
     {
         Sent(windows?.Call<bool>("action", module, action, arg), $"{module} {action} {arg}");

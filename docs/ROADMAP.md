@@ -318,7 +318,10 @@ desktop shell. Denied windows never leave the host (verified).
   The user's own Cloudflare WARP routes and firewalls the home network: `./dev.sh warp off` for Wi-Fi sessions,
   `on` after. Bare link laptop ↔ Quest via the router: ping p50 3.5 / p95 8.2 / p99 10.8 ms. ufw allows TCP 7600
   from the Quest (192.168.50.78) only
-- [ ] Wi-Fi setup guidance (dedicated 5 GHz / 6 GHz, laptop hotspot option), link monitor in VR
+- [x] Wi-Fi setup guidance (dedicated 5 GHz / 6 GHz, laptop hotspot option), link monitor in VR
+      (2026-11-05: `docs/WIFI.md`; no hotspot on this card, above. The hand menu's Link row and page (`ZrLink`,
+      Stream.kt `Link`): transport, band, signal, rate, ping and windows' latency p50/p95 over 3 s, and what to try;
+      a toast when windows p95 > 55 ms or ping p95 > 30 ms for 3 s, at most once a minute. Seen on the headset)
 - [x] Regression, found 2026-10-30 over USB (`logs/multi-20261030-005045/`): 6 test windows (60 fps sources) send a
       flat ~38 fps each, presented → sent p95 ~20 ms, where P4 measured ~58 fps. Independent of the headset's load.
       Not located: candidates are the P7 encryption, or the Unity editor, Blender and Brave sharing the laptop GPU
@@ -333,8 +336,7 @@ desktop shell. Denied windows never leave the host (verified).
 **Exit (met 2026-11-05):** P2/P3 latency targets within +15 ms over Wi-Fi. No visible artifacts at normal motion.
 Over Wi-Fi: video p95 +2.9 ms for one window, on par for six; typing → response p95 28.4 ms against 22.9 ms over
 USB (with the headset's Wi-Fi lock, above). The user, on the headset over Wi-Fi: a 60 fps test pattern and a
-terminal, head moving, panels moved and scrolled: no artifacts, smooth. Left in P7: setup guidance and the link
-monitor in VR.
+terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 2026-11-05.
 
 ## P8 — Environments & content pipeline
 - [x] Install Blender (repo) + blender-mcp; install a Unity MCP server (pick one at that time). Blender 5.2.1 with
