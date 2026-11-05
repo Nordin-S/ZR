@@ -14,6 +14,8 @@
     <meta-data android:name="com.oculus.telemetry.project_guid" android:value="694be477-6991-4b88-b533-760bcbbd5691" />
     <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s|stanley" tools:replace="android:value" />
   </application>
+  <!-- The stream's Wi-Fi lock (Stream.kt: Windows.holdWifi). -->
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="true" />
   <horizonos:uses-horizonos-sdk horizonos:minSdkVersion="60" horizonos:targetSdkVersion="207" />
 </manifest>

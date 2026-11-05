@@ -156,6 +156,16 @@ wifi() {
     echo "headset will connect to $laptop:$port (Quest at $quest); restart the app: ./dev.sh launch"
 }
 
+# The headset's Wi-Fi lock (Stream.kt: Windows.holdWifi) on or off, to measure Wi-Fi with and without it; then launch.
+wifilock() {
+    case "${1:-}" in
+        off) echo off | adb shell "cat > $files/wifilock" ;;
+        on) adb shell rm -f "$files/wifilock" ;;
+        *) echo "usage: ./dev.sh wifilock on|off" >&2; return 1 ;;
+    esac
+    echo "wifi lock $1 from the next app start: ./dev.sh launch"
+}
+
 usb() {
     adb shell rm -f "$files/host"
     reverse
@@ -301,6 +311,11 @@ multi_summary() {
     echo
     echo "== ${what:+$what; }logs in $out"
     echo "P4 exit: 6+ windows open at a stable headset frame rate"
+    # P7, 2026-11-05: an open Unity editor takes ~37% of the GPU even idle, which slows capture and encode (the
+    # 6-window regression), so a run with one open isn't comparable to one without.
+    local busy
+    busy="$({ pgrep -l '^unityhub-unity' || true; pgrep -l -x blender || true; } | awk '{print $2}' | sort -u | tr '\n' ' ')"
+    if [[ -n "$busy" ]]; then echo "warning: sharing the GPU with: $busy(close them for comparable numbers)"; fi
     # VrApi prints a line a second: FPS=shown/target, and Stale counts frames the compositor had to reuse.
     { grep -o 'FPS=[0-9]*/[0-9]*' "$out/vrapi.log" || true; } | awk -F'[=/]' '
         { n++; s += $2; if (min == "" || $2 + 0 < min) min = $2 + 0; target = $3 }
@@ -320,12 +335,19 @@ multi_summary() {
         function p95(line) { return match(line, /p95 [0-9.]+ms/) ? substr(line, RSTART + 4, RLENGTH - 6) + 0 : "" }
         /^window [0-9]+: \[[^]]*\] / { name[$3] = $4; next }
         /^\[[^]]*\] [0-9.]+ fps/ { id = $1; fps[id] += $2; reports[id]++; if (!(id in low) || $2 + 0 < low[id]) low[id] = $2 + 0; next }
+        /presented -> captured/ { cap[id] = cap[id] " " p95($0) }
+        /^  encode / { enc[id] = enc[id] " " p95($0) }
+        /^  lock / { lck[id] = lck[id] " " p95($0) }
+        /encrypt \+ write/ { wr[id] = wr[id] " " p95($0) }
         /presented -> sent/ { sent[id] = sent[id] " " p95($0) }
         /presented -> decoded/ { dec[id] = dec[id] " " p95($0) }
         END { for (id in reports)
                 printf "  %s %s fps avg %.1f, min %.1f; p95 sent %.1f/%.1f ms, decoded %.1f/%.1f ms (%d reports)\n",
                     id, name[id], fps[id] / reports[id], low[id], median(sent[id]), worst(sent[id]),
-                    median(dec[id]), worst(dec[id]), reports[id] }' "$out/host.log" | sort -k2
+                    median(dec[id]), worst(dec[id]), reports[id]
+              for (id in reports) if (cap[id] != "")
+                printf "  %s stages p95 (median): captured %.1f, encode %.1f, lock %.1f, encrypt + write %.1f ms\n",
+                    id, median(cap[id]), median(enc[id]), median(lck[id]), median(wr[id]) }' "$out/host.log" | sort -k2
     { grep -E "refused|ended|couldn't|dropped|error" "$out/host.log" || true; } | sort | uniq -c | sort -rn | head -8 |
         sed 's/^/  host: /'
     awk -F', *' 'NF >= 6 && $3 ~ /^[0-9]+$/ { n++; enc += $3; if ($3 > encmax) encmax = $3; if ($4 > sess) sess = $4; gpu += $2 }
@@ -530,6 +552,7 @@ case "${1:-help}" in
     warp) warp "${2:-status}" ;;
     pair) pair ;;
     wifi) wifi ;;
+    wifilock) wifilock "${2:-}" ;;
     usb) usb ;;
     *)
         cat <<EOF
@@ -566,6 +589,7 @@ usage: ./dev.sh <command>
   logs            headset logs (adb logcat -s zr Unity)
   pair            push the pairing key to the Quest (install does this too)
   wifi            make the headset connect to this laptop over Wi-Fi (needs WARP off); then ./dev.sh launch
+  wifilock on|off the headset's low-latency Wi-Fi lock (default on), to measure with and without it
   usb             back to USB (adb reverse); then ./dev.sh launch
   warp [off|on]   disconnect Cloudflare WARP for a Wi-Fi session (it blocks the home network), reconnect after
 EOF

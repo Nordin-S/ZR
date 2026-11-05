@@ -59,10 +59,16 @@ enum Input {
         w: u16,
         h: u16,
     },
-    /// From the VR keyboard: text to type, or one key combo (`keymap.rs` names).
-    Text(String),
-    Key(String),
+    /// From the VR keyboard: text to type, or one key combo (`keymap.rs` names), with when the headset sent it
+    /// in host time (0 if its clock wasn't synced yet).
+    Text(String, u64),
+    Key(String, u64),
 }
+
+/// Typing injected into the window and not yet answered by a frame: (sent by the headset, injected), host ns.
+/// The first frame presented after the injection is taken as the response, which holds for a terminal echoing
+/// it; that frame's decode time minus the send time is the input → response latency (P3's exit criterion).
+type Typed = Arc<Mutex<Vec<(u64, u64)>>>;
 
 pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()> {
     // First, so an exit at any point after zr-0 appears still puts the windows back.
@@ -565,7 +571,14 @@ fn stream(
 ) -> anyhow::Result<()> {
     let mut capture = Capture::open(target)?;
     let runs = SharedRuns::default();
-    spawn_input(capture.identifier.clone(), runs.clone(), input, headless);
+    let typed = Typed::default();
+    spawn_input(
+        capture.identifier.clone(),
+        runs.clone(),
+        typed.clone(),
+        input,
+        headless,
+    );
     let mut stats = Stats::new(format!("[{}]", capture.identifier));
     let mut frame_id = 0u32;
     // One pass per window size: a resize keeps the connection and renegotiates with a new HELLO.
@@ -621,15 +634,43 @@ fn stream(
             }
             let presented_ns = frame.presented_ns.unwrap_or(frame.ready_ns);
             let mut size = 0;
+            let mut stage = Stage {
+                captured: frame.ready_ns.saturating_sub(presented_ns),
+                ..Stage::default()
+            };
+            let encode_start = monotonic_ns();
             encoding.encode(frame.ready_ns, |au| {
                 size = au.len();
+                let encoded = monotonic_ns();
+                stage.encode = encoded - encode_start;
                 let msg = Message::new(wire::VIDEO)
                     .u32(frame_id)
                     .u64(presented_ns)
                     .bytes(au);
-                Ok(msg.send(&mut *writer.lock().unwrap())?)
+                let mut w = writer.lock().unwrap();
+                let locked = monotonic_ns();
+                stage.lock = locked - encoded;
+                msg.send(&mut *w)?;
+                stage.write = monotonic_ns() - locked;
+                Ok(())
             })?;
-            stats.sent(frame_id, presented_ns, size);
+            stats.sent(frame_id, presented_ns, size, &stage);
+            {
+                let mut t = typed.lock().unwrap();
+                // Typing that the window showed only seconds later (nothing changed on screen, then something
+                // else did) isn't a response time, so only frames within a second of it count.
+                let answered: Vec<u64> = t
+                    .iter()
+                    .filter(|&&(_, injected)| {
+                        injected <= presented_ns && presented_ns - injected < 1_000_000_000
+                    })
+                    .map(|&(sent, _)| sent)
+                    .collect();
+                t.retain(|&(_, injected)| injected > presented_ns);
+                if !answered.is_empty() {
+                    stats.typed.insert(frame_id, answered);
+                }
+            }
             frame_id = frame_id.wrapping_add(1);
 
             loop {
@@ -648,6 +689,9 @@ fn stream(
             // Frames the headset never reported (dropped or still in flight) must not pile up.
             stats
                 .presented
+                .retain(|&id, _| frame_id.wrapping_sub(id) < 1000);
+            stats
+                .typed
                 .retain(|&id, _| frame_id.wrapping_sub(id) < 1000);
         }
         // The encoder reads the old buffer, so it goes before the buffer is replaced.
@@ -708,10 +752,10 @@ fn spawn_reader(
                         });
                     }
                     wire::TEXT => {
-                        let _ = input.send(Input::Text(f.str()?));
+                        let _ = input.send(Input::Text(f.str()?, f.u64().unwrap_or(0)));
                     }
                     wire::KEY => {
-                        let _ = input.send(Input::Key(f.str()?));
+                        let _ = input.send(Input::Key(f.str()?, f.u64().unwrap_or(0)));
                     }
                     other => bail!("unexpected message type {other}"),
                 }
@@ -728,6 +772,7 @@ fn spawn_reader(
 fn spawn_input(
     identifier: String,
     runs: SharedRuns,
+    typed: Typed,
     input: Receiver<Input>,
     headless: Option<Arc<Headless>>,
 ) {
@@ -744,17 +789,27 @@ fn spawn_input(
         // Compiled at the first key, not per word: it reads Hyprland's options and the user's Compose file.
         let mut keymap: Option<Keymap> = None;
         for event in input {
-            if let Input::Text(_) | Input::Key(_) = event {
+            if let Input::Text(_, sent_ns) | Input::Key(_, sent_ns) = event {
                 let start = std::time::Instant::now();
                 match type_keys(&identifier, &mut keymap, &event) {
-                    Ok(sent) => println!(
-                        "keyboard: {} via {sent:?} in {:.1} ms",
-                        match &event {
-                            Input::Text(t) => format!("{} characters", t.chars().count()),
-                            _ => "a key".into(),
-                        },
-                        start.elapsed().as_secs_f64() * 1e3
-                    ),
+                    Ok(sent) => {
+                        if sent_ns > 0 {
+                            let now = monotonic_ns();
+                            let mut t = typed.lock().unwrap();
+                            // Typing still unanswered 100 ms on changed nothing on screen (Backspace on an
+                            // empty line): the next frame answers this typing, not that.
+                            t.retain(|&(_, injected)| now - injected < 100_000_000);
+                            t.push((sent_ns, now));
+                        }
+                        println!(
+                            "keyboard: {} via {sent:?} in {:.1} ms",
+                            match &event {
+                                Input::Text(t, _) => format!("{} characters", t.chars().count()),
+                                _ => "a key".into(),
+                            },
+                            start.elapsed().as_secs_f64() * 1e3
+                        )
+                    }
                     // Never echoes the text: it is what the user typed.
                     Err(e) => println!("keyboard input dropped: {e:#}"),
                 }
@@ -780,7 +835,7 @@ fn spawn_input(
                         vertical,
                         horizontal,
                     } => hyprland::plugin_scroll(&identifier, vertical.into(), horizontal.into()),
-                    Input::Resize { .. } | Input::Text(_) | Input::Key(_) => {
+                    Input::Resize { .. } | Input::Text(..) | Input::Key(..) => {
                         unreachable!("handled above or through Hyprland below")
                     }
                 };
@@ -833,7 +888,7 @@ fn spawn_input(
                 (Input::Resize { w, h }, _) => {
                     resize(&identifier, headless.as_deref(), w, h).map(|_| ())
                 }
-                (Input::Text(_) | Input::Key(_), _) => unreachable!("typed above"),
+                (Input::Text(..) | Input::Key(..), _) => unreachable!("typed above"),
                 (_, None) => continue,
             };
             match result {
@@ -862,8 +917,8 @@ fn type_keys(
     }
     let keymap = keymap.as_ref().unwrap();
     let keys = match event {
-        Input::Text(text) => keymap.text(text)?,
-        Input::Key(spec) => vec![keymap.window_combo(spec)?],
+        Input::Text(text, _) => keymap.text(text)?,
+        Input::Key(spec, _) => vec![keymap.window_combo(spec)?],
         _ => unreachable!("only keyboard input is typed"),
     };
     input::send_keys(identifier, &keys)
@@ -928,6 +983,10 @@ struct Stats {
     label: String,
     /// Presentation time of each sent frame the headset has not reported yet.
     presented: HashMap<u32, u64>,
+    /// Frames answering typing: the typing's send times (Typed).
+    typed: HashMap<u32, Vec<u64>>,
+    /// Every typing response this connection, for percentiles over a whole test rather than 5 s at a time.
+    session_typed: Samples,
     period: Period,
 }
 
@@ -936,19 +995,31 @@ impl Stats {
         Self {
             label,
             presented: HashMap::new(),
+            typed: HashMap::new(),
+            session_typed: Samples::default(),
             period: Period::new(),
         }
     }
 
-    fn sent(&mut self, frame_id: u32, presented_ns: u64, size: usize) {
+    fn sent(&mut self, frame_id: u32, presented_ns: u64, size: usize, stage: &Stage) {
         let now = monotonic_ns();
         let p = &mut self.period;
         p.frames += 1;
+        p.captured.push(stage.captured);
+        p.encode.push(stage.encode);
+        p.lock.push(stage.lock);
+        p.write.push(stage.write);
         p.kib.push(size as u64 / 1024);
         p.sent.push(now - presented_ns);
         self.presented.insert(frame_id, presented_ns);
         if now - p.start >= REPORT_EVERY_NS {
             p.print(&self.label, now);
+            if !p.typed.is_empty() {
+                println!(
+                    "  typed -> decoded, all  {}",
+                    self.session_typed.summary_ms()
+                );
+            }
             self.period = Period::new();
         }
     }
@@ -958,16 +1029,36 @@ impl Stats {
             self.period.received.push(received_ns.saturating_sub(p));
             self.period.decoded.push(decoded_ns.saturating_sub(p));
         }
+        for sent in self.typed.remove(&frame_id).unwrap_or_default() {
+            let latency = decoded_ns.saturating_sub(sent);
+            self.period.typed.push(latency);
+            self.session_typed.push(latency);
+        }
     }
+}
+
+/// Where a frame's presented → sent time went (P7: the 6-window regression): presented → captured, the
+/// encode, waiting for the connection's lock, and encrypting and writing to the socket.
+#[derive(Default)]
+struct Stage {
+    captured: u64,
+    encode: u64,
+    lock: u64,
+    write: u64,
 }
 
 struct Period {
     start: u64,
     frames: u64,
     kib: Samples,
+    captured: Samples,
+    encode: Samples,
+    lock: Samples,
+    write: Samples,
     sent: Samples,
     received: Samples,
     decoded: Samples,
+    typed: Samples,
 }
 
 impl Period {
@@ -976,22 +1067,34 @@ impl Period {
             start: monotonic_ns(),
             frames: 0,
             kib: Samples::default(),
+            captured: Samples::default(),
+            encode: Samples::default(),
+            lock: Samples::default(),
+            write: Samples::default(),
             sent: Samples::default(),
             received: Samples::default(),
             decoded: Samples::default(),
+            typed: Samples::default(),
         }
     }
 
     fn print(&self, label: &str, now: u64) {
         let secs = (now - self.start) as f64 / 1e9;
         println!(
-            "{label} {:.1} fps | frame KiB {}\n  presented -> sent      {}\n  presented -> received  {}\n  presented -> decoded   {}",
+            "{label} {:.1} fps | frame KiB {}\n  presented -> captured  {}\n  encode                 {}\n  lock                   {}\n  encrypt + write        {}\n  presented -> sent      {}\n  presented -> received  {}\n  presented -> decoded   {}",
             self.frames as f64 / secs,
             self.kib.summary_raw(),
+            self.captured.summary_ms(),
+            self.encode.summary_ms(),
+            self.lock.summary_ms(),
+            self.write.summary_ms(),
             self.sent.summary_ms(),
             self.received.summary_ms(),
             self.decoded.summary_ms(),
         );
+        if !self.typed.is_empty() {
+            println!("  typed -> decoded       {}", self.typed.summary_ms());
+        }
     }
 }
 

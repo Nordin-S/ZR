@@ -3,6 +3,10 @@
 pub struct Samples(Vec<u64>);
 
 impl Samples {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn push(&mut self, v: u64) {
         self.0.push(v);
     }

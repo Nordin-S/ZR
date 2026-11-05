@@ -1,6 +1,8 @@
 package dev.zr
 
+import android.content.Context
 import android.media.MediaCodec
+import android.net.wifi.WifiManager
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
@@ -41,7 +43,7 @@ private const val AI = 20
 private const val VIEW = 21
 private const val TEXT = 22
 private const val KEY = 23
-private const val VERSION = 12
+private const val VERSION = 13
 /** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
 private const val MIN_CODED = 128
 /**
@@ -182,9 +184,12 @@ class Stream(private val host: String, private val port: Int, private val window
         val bytes = v.toByteArray(Charsets.UTF_8)
         if (bytes.size > 4000) return false // the host refuses messages over 4096 bytes
         return try {
-            send(o, kind, 2 + bytes.size) {
+            // When it left, in host time, so the host can time the keyboard's input to the window's response.
+            val sent = clock.offset?.let { System.nanoTime() + it } ?: 0L
+            send(o, kind, 2 + bytes.size + 8) {
                 it.putShort(bytes.size.toShort())
                 it.put(bytes)
+                it.putLong(sent)
             }
             true
         } catch (_: Exception) {
@@ -636,7 +641,36 @@ class Windows(private val host: String, private val port: Int, private val key: 
         }
     }
 
+    // Without a lock the Quest's Wi-Fi stays in power save: the access point holds each packet for it until its
+    // radio wakes, and what the headset sends waits for the radio too. Measured 2026-11-05 (P7): typing → response
+    // p95 70 ms over Wi-Fi against 23 ms over USB, pings to the Quest up to 328 ms. Low latency (Android 10+) is
+    // kept only while the app is in front with the screen on, which a VR app always is while used.
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    private fun holdWifi() {
+        try {
+            val activity = Class.forName("com.unity3d.player.UnityPlayer").getField("currentActivity").get(null) as Context
+            // `files/wifilock` saying "off" (`./dev.sh wifilock off`): for measuring with and without it.
+            val choice = java.io.File(activity.getExternalFilesDir(null), "wifilock")
+            if (choice.exists() && choice.readText().trim() == "off") {
+                Log.i(TAG, "wifi lock off (files/wifilock)")
+                return
+            }
+            val wifi = activity.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            wifiLock = wifi.createWifiLock(mode, "zr stream").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+            Log.i(TAG, "wifi lock held (${if (mode == WifiManager.WIFI_MODE_FULL_HIGH_PERF) "high perf" else "low latency"})")
+        } catch (e: Exception) {
+            Log.w(TAG, "no wifi lock: $e")
+        }
+    }
+
     fun start() {
+        holdWifi()
         thread(name = "zr-windows") {
             while (running) {
                 try {
@@ -654,6 +688,8 @@ class Windows(private val host: String, private val port: Int, private val key: 
     fun stop() {
         running = false
         socket?.close()
+        try { wifiLock?.release() } catch (_: Exception) {}
+        wifiLock = null
     }
 
     private fun session() {
