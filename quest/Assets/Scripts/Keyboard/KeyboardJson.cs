@@ -20,6 +20,45 @@ namespace Zr.Keyboard
             return v;
         }
 
+        /// `[["word", count], ...]`, the lexicon's shape, read straight into pairs: the generic parse boxes 30k
+        /// lists and numbers, which is most of curating's time (the 300 ms budget). Throws on any other shape.
+        public static List<(string Word, double Count)> Pairs(string s)
+        {
+            var result = new List<(string, double)>(32768);
+            int i = 0;
+            Space(s, ref i);
+            Expect(s, ref i, '[');
+            Space(s, ref i);
+            if (Peek(s, i) == ']')
+                return result;
+            while (true)
+            {
+                Space(s, ref i);
+                Expect(s, ref i, '[');
+                Space(s, ref i);
+                string word = Str(s, ref i);
+                Space(s, ref i);
+                Expect(s, ref i, ',');
+                Space(s, ref i);
+                int start = i;
+                while (i < s.Length && "+-0123456789.eE".IndexOf(s[i]) >= 0)
+                    i++;
+                if (start == i)
+                    throw new FormatException($"JSON: expected a number at {i}");
+                double count = double.Parse(s.AsSpan(start, i - start), NumberStyles.Float, CultureInfo.InvariantCulture);
+                Space(s, ref i);
+                Expect(s, ref i, ']');
+                result.Add((word, count));
+                Space(s, ref i);
+                if (Peek(s, i) == ',') { i++; continue; }
+                Expect(s, ref i, ']');
+                Space(s, ref i);
+                if (i != s.Length)
+                    throw new FormatException($"JSON: trailing text at {i}");
+                return result;
+            }
+        }
+
         static object Value(string s, ref int i)
         {
             Space(s, ref i);
@@ -81,6 +120,16 @@ namespace Zr.Keyboard
         static string Str(string s, ref int i)
         {
             Expect(s, ref i, '"');
+            // Most strings have no escapes: one substring rather than a builder.
+            int end = i;
+            while (end < s.Length && s[end] != '"' && s[end] != '\\')
+                end++;
+            if (end < s.Length && s[end] == '"')
+            {
+                string plain = s.Substring(i, end - i);
+                i = end + 1;
+                return plain;
+            }
             var b = new StringBuilder();
             while (true)
             {

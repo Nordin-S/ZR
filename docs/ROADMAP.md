@@ -521,8 +521,9 @@ host side exists; the work is mostly on the headset plus one wire message carryi
       suggestion bar, tip capture with hysteresis, trigger press, haptics, stick/A/X highlight. On the headset the
       user typed into a streamed kitty: "works as expected"; pads feel far apart at the spec's default spacing, and
       the groups take learning to be fast. Headset: prediction per press p50 0.07-0.12 ms, p95 0.12-0.80 ms, max
-      1.0 ms (budget 2 ms); host injection 0.2-1.3 ms per TEXT/KEY via Hyprland. **Miss:** lexicon + trie 405 ms
-      on the headset against the 300 ms budget, off the render thread)
+      1.0 ms (budget 2 ms); host injection 0.2-1.3 ms per TEXT/KEY via Hyprland. Lexicon + trie: 405 ms on the
+      headset at first, a miss against the 300 ms budget; 186 ms after 2026-11-05 (the lexicon read straight into
+      pairs, trie leaves sharing empty lists), off the render thread)
 - [ ] The rest of the spec, to its acceptance criteria
       (Edit mode, 2026-11-05: the user tried it on the headset and saved a tighter layout. Layout model `Keyboard/Layout.cs` (parametric
       + manual offsets, clearance and reach, Mirror, Snap, 50-step Undo, Reset from `layout_defaults.json`,
@@ -537,9 +538,11 @@ host side exists; the work is mostly on the headset plus one wire message carryi
       isn't built, the Tilt slider does it; Test typing sends nothing to the window. Sym, Spell and the Punct popup
       built (popup up to 8 keys, not the spec's 6, since its own Punct list has 8; Sym and Spell turn each other
       off; Spell off commits what was spelled; 4 more tests), tried on the headset. Beyond the spec (the user's): their own keys, up to 6, symbols and
-      commands from a palette, kept by Reset (6 more tests, 53 pass). Still to do:
-      settings and learned-words persistence, audio, letter crossfade,
-      strictHands, the hand-menu entry, frame drops while typing, a browser)
+      commands from a palette, kept by Reset (6 more tests). Learned words saved to
+      `persistentDataPath/keyboard/words.json` (at most every 10 s, on close and on pause, written off Unity's
+      thread; an unreadable file is kept as `.bad`), Forget words on the panel rebuilds the trie without them (2 more
+      tests, 55 pass). The settings file waits for a settings UI: nothing would write it. Still to do: audio, letter
+      crossfade, strictHands, the hand-menu entry, frame drops while typing, a browser)
 
 **Exit:** the spec's acceptance criteria, typing into a streamed terminal and browser from VR.
 

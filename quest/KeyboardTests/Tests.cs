@@ -21,8 +21,17 @@ static class Tests
         pack = LanguagePack.Parse(File.ReadAllText(Path.Combine(dir, "pack.json")));
         lexicon = pack.Curate(File.ReadAllText(Path.Combine(dir, pack.LexiconFile)),
             File.ReadAllText(Path.Combine(dir, pack.BlocklistFile)));
+        double curated = sw.Elapsed.TotalMilliseconds;
         var p = new Predictor(pack, lexicon);
-        Console.WriteLine($"load + trie: {sw.Elapsed.TotalMilliseconds:F0} ms (laptop), {p.WordCount} words");
+        Console.WriteLine($"load + trie: {sw.Elapsed.TotalMilliseconds:F0} ms (laptop; curate {curated:F0}, trie {sw.Elapsed.TotalMilliseconds - curated:F0}), {p.WordCount} words");
+        for (int round = 0; round < 3; round++)
+        {
+            var w = Stopwatch.StartNew();
+            var l2 = pack.Curate(File.ReadAllText(Path.Combine(dir, pack.LexiconFile)), File.ReadAllText(Path.Combine(dir, pack.BlocklistFile)));
+            double c2 = w.Elapsed.TotalMilliseconds;
+            new Predictor(pack, l2);
+            Console.WriteLine($"warm: curate {c2:F0} ms, trie {w.Elapsed.TotalMilliseconds - c2:F0} ms");
+        }
 
         Prediction(1, "R1 L1 R2", "the", "the, i've, they, their, there");
         Prediction(2, "R1 L1", "is", "is, the, that, this, they");
@@ -145,6 +154,28 @@ static class Tests
             q.Learn("zyx");
             Press(q, "L3 R4 L2");
             return q.Candidates().Contains("zyx") ? null : string.Join(", ", q.Candidates());
+        });
+
+        Check("learned words: saved and loaded, personal words and ranking kept", () =>
+        {
+            var c = new Composer(Fresh());
+            c.SpellToggle(); foreach (char l in "zyx") c.SpellLetter(l); c.Space();
+            for (int i = 0; i < 4; i++) { Press(c, "L2 R4 L4"); c.Pick(c.Candidates().IndexOf("law")); }
+            string json = c.Predictor.LearnedJson();
+            if (json.Contains("\"the\"")) return "saved a word never committed";
+            var q = Fresh();
+            if (q.LoadLearned(json) != 2) return "loaded:\n" + json;
+            Press(q, "L2 R4 L4");
+            var bar = q.Candidates();
+            q.Clear(); Press(q, "L3 R4 L2");
+            return bar[0] == "law" && q.Candidates().Contains("zyx") ? null : string.Join(", ", bar) + " / " + string.Join(", ", q.Candidates());
+        });
+        Check("learned words: a bad file is refused, odd entries skipped", () =>
+        {
+            var q = Fresh();
+            try { q.LoadLearned("[1, 2]"); return "took a list"; } catch (FormatException) { }
+            int n = q.LoadLearned("{ \"words\": { \"law\": 3, \"\u00e9t\u00e9\": 2, \"can\": -1, \"fan\": \"x\" } }");
+            return n == 1 && q.Revision == 1 ? null : $"took {n}";
         });
 
         LayoutTests();

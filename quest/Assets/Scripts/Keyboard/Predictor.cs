@@ -23,10 +23,14 @@ namespace Zr.Keyboard
         internal class Node
         {
             public Node Parent;
-            public readonly Node[] Children;
-            public readonly List<Word> Exact = new List<Word>();
-            public readonly List<Word> TopK = new List<Word>();
-            public Node(int pads, Node parent) { Children = new Node[pads]; Parent = parent; }
+            // Most nodes are leaves holding no word of their own, so their children and words are shared empties
+            // until something goes there: the build allocates a third as much (the 300 ms budget).
+            public Node[] Children = NoChildren;
+            public List<Word> Exact = NoWords;
+            public List<Word> TopK = NoWords;
+            public Node(Node parent) { Parent = parent; }
+            public static readonly Node[] NoChildren = new Node[0];
+            public static readonly List<Word> NoWords = new List<Word>(0);
         }
 
         public readonly LanguagePack Pack;
@@ -47,7 +51,7 @@ namespace Zr.Keyboard
         public Predictor(LanguagePack pack, IEnumerable<(string Word, double Count)> lexicon)
         {
             Pack = pack;
-            root = new Node(pack.Pads.Count, null);
+            root = new Node(null);
             path.Add(root);
             foreach (var (text, count) in lexicon)
                 Insert(new Word { Text = text, Base = count });
@@ -58,11 +62,17 @@ namespace Zr.Keyboard
         {
             w.Score = Score(w);
             Node n = root;
-            foreach (string pad in Pack.Code(w.Text))
+            foreach (char c in w.Text)
             {
-                int i = Pack.PadIndex(pad);
-                n = n.Children[i] ??= new Node(Pack.Pads.Count, n);
+                if (c == '\'')
+                    continue;
+                int i = Pack.PadIndexOf(c);
+                if (n.Children == Node.NoChildren)
+                    n.Children = new Node[Pack.Pads.Count];
+                n = n.Children[i] ??= new Node(n);
             }
+            if (n.Exact == Node.NoWords)
+                n.Exact = new List<Word>(1);
             n.Exact.Add(w);
             w.Node = n;
             words[w.Text] = w;
@@ -71,18 +81,23 @@ namespace Zr.Keyboard
         // Bottom-up: a node's best K are among its own words and its children's best K.
         void Finish(Node n)
         {
-            n.Exact.Sort(ByScore);
-            n.TopK.AddRange(n.Exact.Take(K));
+            if (n.Exact.Count > 1)
+                n.Exact.Sort(ByScore);
+            var top = new List<Word>(K);
+            for (int i = 0; i < n.Exact.Count && i < K; i++)
+                top.Add(n.Exact[i]);
             foreach (var c in n.Children)
             {
                 if (c == null)
                     continue;
                 Finish(c);
-                n.TopK.AddRange(c.TopK);
+                top.AddRange(c.TopK);
             }
-            n.TopK.Sort(ByScore);
-            if (n.TopK.Count > K)
-                n.TopK.RemoveRange(K, n.TopK.Count - K);
+            if (top.Count > 1)
+                top.Sort(ByScore);
+            if (top.Count > K)
+                top.RemoveRange(K, top.Count - K);
+            n.TopK = top;
         }
 
         double Score(Word w) => Math.Log10(w.Base + 1) + UserWeight * Math.Log(1 + w.User, 2);
@@ -97,7 +112,8 @@ namespace Zr.Keyboard
             int i = Pack.PadIndex(pad);
             if (i < 0)
                 throw new ArgumentException($"no pad {pad}");
-            Node next = beyond == 0 ? path[path.Count - 1].Children[i] : null;
+            var children = path[path.Count - 1].Children;
+            Node next = beyond == 0 && children.Length > 0 ? children[i] : null;
             if (next == null)
                 beyond++;
             else
@@ -192,17 +208,21 @@ namespace Zr.Keyboard
             text = text.ToLowerInvariant();
             if (!words.TryGetValue(text, out var w))
             {
-                if (Pack.Code(text) == null || text.Replace("'", "").Length == 0)
+                if (!Pack.Typable(text) || text.Replace("'", "").Length == 0)
                     return false;
                 w = new Word { Text = text };
                 Insert(w);
             }
             w.User += times;
             w.Score = Score(w);
+            Revision++;
             w.Node.Exact.Sort(ByScore);
             // Scores only rise, so the word belongs in each ancestor's best K if it beats the last one there.
             for (Node n = w.Node; n != null; n = n.Parent)
             {
+                // A node made for a new personal word still has the shared empty list.
+                if (n.TopK == Node.NoWords)
+                    n.TopK = new List<Word>(K);
                 if (!n.TopK.Contains(w))
                     n.TopK.Add(w);
                 n.TopK.Sort(ByScore);
@@ -215,6 +235,36 @@ namespace Zr.Keyboard
         /// Words the user has committed, with their counts: what Learn has seen, for saving.
         public IEnumerable<(string Word, int Count)> Learned =>
             words.Values.Where(w => w.User > 0).Select(w => (w.Text, w.User));
+
+        /// Goes up with every Learn: the learned words changed since a save that saw an older value.
+        public int Revision { get; private set; }
+
+        /// The learned words file (spec: Data model): `{ "words": { "<word>": <commitCount> } }`, personal words
+        /// included.
+        public string LearnedJson()
+        {
+            var b = new System.Text.StringBuilder("{\n  \"words\": {");
+            bool first = true;
+            foreach (var (word, count) in Learned.OrderBy(l => l.Word, StringComparer.Ordinal))
+            {
+                b.Append(first ? "\n    " : ",\n    ").Append(KeyboardJson.Quote(word)).Append(": ").Append(count);
+                first = false;
+            }
+            return b.Append(first ? "}\n}\n" : "\n  }\n}\n").ToString();
+        }
+
+        /// Words learned in earlier sessions; returns how many were taken. Entries no pad can type, or with no
+        /// positive count, are skipped. Throws FormatException on a file that isn't the shape above.
+        public int LoadLearned(string json)
+        {
+            if (!(KeyboardJson.Parse(json) is Dictionary<string, object> o) || !(o.TryGetValue("words", out var ws) && ws is Dictionary<string, object> words))
+                throw new FormatException("learned words: no \"words\" object");
+            int taken = 0;
+            foreach (var kv in words)
+                if (kv.Value is double count && count >= 1 && Learn(kv.Key, (int)Math.Min(count, 1e6)))
+                    taken++;
+            return taken;
+        }
 
         public int WordCount => words.Count;
     }
