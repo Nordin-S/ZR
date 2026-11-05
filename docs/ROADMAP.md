@@ -301,20 +301,40 @@ desktop shell. Denied windows never leave the host (verified).
 ## P7 — Wireless
 - [x] Link security: every connection paired (key pushed over USB, `dev.sh pair`) and AES-256-GCM encrypted;
       zr-host listens on all interfaces (proto/wire.md, Security). Streaming over Wi-Fi works, 2026-10-29
-- [ ] Measure TCP over Wi-Fi against USB (presented → decoded p50/p95, `logs/stream-*.log`) before building
+- [x] Measure TCP over Wi-Fi against USB (presented → decoded p50/p95, `logs/stream-*.log`) before building
       anything bigger; UDP/FEC only if TCP misses the +15 ms
-- [ ] UDP transport, FEC, adaptive bitrate per window, jitter buffer tuning
+      (2026-11-05, editor closed for the USB/Wi-Fi pairs, `logs/p7-*`. Video, p95 presented → decoded, median of
+      5 s reports: one window USB 12.0 ms, Wi-Fi 14.9 ms; six windows USB 25.9-32.8 ms, Wi-Fi 24.4-28.6 ms. Input:
+      new `typed -> decoded` in zr-host's reports (wire v13: TEXT/KEY carry their send time in host time; the
+      first frame presented after the injection is the response, so an idle terminal as the target), the user
+      typing ~80 presses each: USB p50 16.3 / p95 22.9 ms, Wi-Fi without a lock 35.2 / 70.0 ms, Wi-Fi with the
+      headset's low-latency Wi-Fi lock 20.1 / 28.4 ms. The display's next refresh (up to 11 ms) comes on top of
+      both. The lock was missing: the Quest's radio slept between packets (pings 51 ms avg, 328 max; 3.8 / 7.8 with
+      it). Alternated six-window runs (`logs/p7-ab.txt`) show it costs no throughput; the Wi-Fi itself varies
+      run to run (one unlocked run's worst report 188 ms). `./dev.sh wifilock on|off` switches it for tests)
+- [ ] ~~UDP transport, FEC~~ not needed (TCP within +15 ms, above); adaptive bitrate per window, jitter buffer
+      tuning only if the link monitor shows a need
 - Findings 2026-10-29: the laptop's Intel card can't host an AP on 5 GHz ("No IR"), so no concurrent hotspot.
   The user's own Cloudflare WARP routes and firewalls the home network: `./dev.sh warp off` for Wi-Fi sessions,
   `on` after. Bare link laptop ↔ Quest via the router: ping p50 3.5 / p95 8.2 / p99 10.8 ms. ufw allows TCP 7600
   from the Quest (192.168.50.78) only
 - [ ] Wi-Fi setup guidance (dedicated 5 GHz / 6 GHz, laptop hotspot option), link monitor in VR
-- [ ] Regression, found 2026-10-30 over USB (`logs/multi-20261030-005045/`): 6 test windows (60 fps sources) send a
+- [x] Regression, found 2026-10-30 over USB (`logs/multi-20261030-005045/`): 6 test windows (60 fps sources) send a
       flat ~38 fps each, presented → sent p95 ~20 ms, where P4 measured ~58 fps. Independent of the headset's load.
       Not located: candidates are the P7 encryption, or the Unity editor, Blender and Brave sharing the laptop GPU
       (58% util, NVENC 49%). Find it before the Wi-Fi vs USB measurement, which it would skew
+      (2026-11-05: zr-host's reports now split presented → sent into captured, encode, lock and encrypt + write.
+      Encryption + write is 0.1 ms p95: not it. The idle Unity editor takes ~37% of the GPU's SM; with it open,
+      6 windows ran 46-52 fps, captured p95 9.2-9.8 ms; closed, 54-57 fps, captured 6.7-6.9 ms, sent p95 12-14 ms.
+      The rest of the gap to P4 (~4 ms p95, also in capture and encode) is the desktop's own GPU load (Hyprland,
+      quickshell 15-30% SM), not matched to P4's; profiling NVENC across six sessions goes to the polish pass.
+      `./dev.sh multi` now warns when the editor or Blender shares the GPU)
 
-**Exit:** P2/P3 latency targets within +15 ms over Wi-Fi. No visible artifacts at normal motion.
+**Exit (met 2026-11-05):** P2/P3 latency targets within +15 ms over Wi-Fi. No visible artifacts at normal motion.
+Over Wi-Fi: video p95 +2.9 ms for one window, on par for six; typing → response p95 28.4 ms against 22.9 ms over
+USB (with the headset's Wi-Fi lock, above). The user, on the headset over Wi-Fi: a 60 fps test pattern and a
+terminal, head moving, panels moved and scrolled: no artifacts, smooth. Left in P7: setup guidance and the link
+monitor in VR.
 
 ## P8 — Environments & content pipeline
 - [x] Install Blender (repo) + blender-mcp; install a Unity MCP server (pick one at that time). Blender 5.2.1 with

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use anyhow::bail;
 
 /// Sent in HELLO, LIST and OPEN; each side refuses versions it doesn't know.
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
 
 pub const HELLO: u8 = 1;
 pub const VIDEO: u8 = 2;

@@ -38,8 +38,8 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 19 | ACTION | headset → host | `str module`, `str action`, `str arg`: act on a status module (below) |
 | 20 | AI | headset → host | `u32 window`, `u8 visible` (1 let AI see the window, 0 stop): the user's choice on the window's page |
 | 21 | VIEW | headset → host | `f32 x, y, z`, `f32 x, y, z, w`: the user's head; `u16 count`, then per panel `u32 window`, its position and rotation as in PLACE, `f32 width, height` in metres. All in tracking space, about once a second on the window-list connection, so AI can ask where things are |
-| 22 | TEXT | headset → host | `str text`: type this into the connection's window (VR keyboard), through the user's keymap |
-| 23 | KEY | headset → host | `str combo`: press this key in the connection's window, a `keymap.rs` name with `+`-joined modifiers (`Return`, `BackSpace`, `ctrl+c`); super combos are refused |
+| 22 | TEXT | headset → host | `str text`: type this into the connection's window (VR keyboard), through the user's keymap; `u64 sent_ns`: when it was sent, in host time (Clock sync), 0 before the clock is synced |
+| 23 | KEY | headset → host | `str combo`: press this key in the connection's window, a `keymap.rs` name with `+`-joined modifiers (`Return`, `BackSpace`, `ctrl+c`); super combos are refused; `u64 sent_ns` as in TEXT |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes, never a STATUS state).
 ## Security
@@ -145,7 +145,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v12 added TEXT and KEY; v11 added VIEW and PLACE from AI; v10 added AI and WINDOW's `ai`; v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v13 added TEXT's and KEY's `sent_ns` (input → response latency, P7); v12 added TEXT and KEY; v11 added VIEW and PLACE from AI; v10 added AI and WINDOW's `ai`; v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 
