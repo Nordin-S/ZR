@@ -548,6 +548,7 @@ case "${1:-help}" in
     look) shift && look "$@" ;;
     hub-bake) shift && hub_bake "$@" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
+    targets) exec "$root/quest/HandsTests/targets.py" "${2:-hand}" ${3:+"$3"} ;;
     logs) adb logcat -s zr Unity ;;
     warp) warp "${2:-status}" ;;
     pair) pair ;;
@@ -586,6 +587,9 @@ usage: ./dev.sh <command>
                   reference and measured, in logs/look-<time>/ (eye: the headset's current view)
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
+  targets [label] [px]
+                  hands H1/H2: a window (app_id dev.zr.targets) of 40 targets of 24 px (or px) to click in turn, then
+                  hit rate, miss distance and drags to logs/hands-<label>-<time>.txt (label: hand, controller)
   logs            headset logs (adb logcat -s zr Unity)
   pair            push the pairing key to the Quest (install does this too)
   wifi            make the headset connect to this laptop over Wi-Fi (needs WARP off); then ./dev.sh launch

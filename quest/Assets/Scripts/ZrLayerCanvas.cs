@@ -2,8 +2,9 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// A uGUI canvas shown as an OVROverlay layer: rendered into a texture by a camera of its own, shown on a quad.
-/// The panels are compositor layers, which cover all scene geometry, so UI meant to be seen with them (the debug
-/// console, the hand menu) must be a layer itself.
+/// UI meant to be seen with the panels (the debug console, the hand menu) must be a compositor layer itself, as the
+/// panels are. An overlay covers the whole scene; given a hole shader, the canvas is an underlay instead, seen through
+/// a hole at its quad like a panel, so what is nearer in the scene (a hand) covers it.
 public class ZrLayerCanvas
 {
     // Unnamed layer for the canvases, which sit far below the scene (beyond the eye cameras' far plane) so only
@@ -14,10 +15,12 @@ public class ZrLayerCanvas
     public readonly Transform Quad;
     readonly OVROverlay overlay;
     readonly Camera view;
+    readonly GameObject hole;
 
     /// `slot` keeps canvases apart down there: each camera sees only its own. The quad is parented to `parent`,
     /// at its origin, for the caller to place; it starts hidden.
-    public ZrLayerCanvas(string name, int slot, int width, int height, int compositionDepth, Color background, Transform parent)
+    public ZrLayerCanvas(string name, int slot, int width, int height, int compositionDepth, Color background, Transform parent,
+        Shader holeShader = null)
     {
         // URP renders a camera only into a target with a depth buffer, and the texture must exist before the
         // first render pass uses it; otherwise nothing clears it and every frame's drawing piles up.
@@ -48,12 +51,25 @@ public class ZrLayerCanvas
         Quad = quad.transform;
         Quad.SetParent(parent, false);
         overlay = quad.AddComponent<OVROverlay>();
-        overlay.currentOverlayType = OVROverlay.OverlayType.Overlay;
+        overlay.currentOverlayType = holeShader != null ? OVROverlay.OverlayType.Underlay : OVROverlay.OverlayType.Overlay;
         overlay.currentOverlayShape = OVROverlay.OverlayShape.Quad;
         overlay.compositionDepth = compositionDepth;
         overlay.isDynamic = true; // the texture is redrawn every frame
         overlay.textures = new Texture[] { texture, null }; // one texture for both eyes
         overlay.enabled = false;
+        if (holeShader != null)
+        {
+            // The layer's own quad (-0.5..0.5, scaled with it), shown only with the layer: a hole with nothing
+            // behind it shows black.
+            hole = new GameObject($"{name} hole");
+            hole.transform.SetParent(Quad, false);
+            hole.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            var r = hole.AddComponent<MeshRenderer>();
+            r.sharedMaterial = new Material(holeShader);
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            hole.SetActive(false);
+        }
         quad.SetActive(true);
     }
 
@@ -71,6 +87,8 @@ public class ZrLayerCanvas
         {
             overlay.enabled = value;
             view.enabled = value;
+            if (hole != null)
+                hole.SetActive(value);
         }
     }
 

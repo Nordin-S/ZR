@@ -185,13 +185,14 @@ public class ZrStream : MonoBehaviour
 
     void Point()
     {
+        float distance = 0;
         if (rig == null)
             return;
-        const OVRInput.Controller hand = OVRInput.Controller.RTouch;
-        Transform aim = rig.rightControllerAnchor;
-        var ray = new Ray(aim.position, aim.forward);
+        // The right controller or the right hand's pinch ray, whichever drives the right side now.
+        Pose aim = ZrInput.Aim;
+        var ray = ZrInput.Ray;
 
-        bool onPlane = new Plane(transform.forward, transform.position).Raycast(ray, out float distance);
+        bool onPlane = ZrInput.HasRay && new Plane(transform.forward, transform.position).Raycast(ray, out distance);
         Vector2 uv = sentUV;
         bool onPanel = false;
         if (onPlane)
@@ -204,17 +205,15 @@ public class ZrStream : MonoBehaviour
             onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1 && !ZrHandMenu.Covers(ray) && !ZrKeyboard.TakesRight;
         }
 
-        int raw = (OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, hand) ? InputModes.Left : 0)
-                | (OVRInput.Get(OVRInput.Button.One, hand) ? InputModes.Right : 0)
-                | (OVRInput.Get(OVRInput.Button.PrimaryThumbstick, hand) ? InputModes.Middle : 0);
+        // H1: the spec's 24 px target is ~1.5 cm at 1 m; how far the panel really is.
+        if (ZrInput.Pressed && onPanel)
+            Debug.Log($"zr: press {Vector3.Distance(rig.centerEyeAnchor.position, ray.GetPoint(distance)):F2} m from the eyes");
+        int raw = ZrInput.Buttons;
         // While a word is composing, A and the stick click commit the keyboard's suggestion instead.
         if (ZrKeyboard.TakesControls)
             raw &= InputModes.Left;
         int handle = modes.Current == InputModes.Mode.Edit && !modes.Dragging ? frame.HandleAt(ray) : -1;
-        var step = modes.Update(onPanel, handle, raw,
-            grip: OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, hand),
-            release: OVRInput.Get(OVRInput.Button.Two, hand),
-            time: Time.time);
+        var step = modes.Update(onPanel, handle, raw, ZrInput.Grip, ZrInput.Release, Time.time);
 
         if (step.Buttons >= 0 && (uv != sentUV || step.Buttons != sentButtons))
         {
@@ -252,7 +251,7 @@ public class ZrStream : MonoBehaviour
             Carry(aim);
             // The panel itself changes size only when the host's HELLO for the new window size arrives, so it
             // always shows what the app actually drew.
-            Vector2 s = Stick(hand) * (resizePixelsPerSecond * Time.deltaTime);
+            Vector2 s = ZrInput.Stick * (resizePixelsPerSecond * Time.deltaTime);
             resize.Update(s.x, s.y);
             Preview();
             ZrConsole.Status($"window {windowId}", $"window {windowId}: grabbed, logical {LogicalSize()}, asked {resize}");
@@ -286,7 +285,8 @@ public class ZrStream : MonoBehaviour
             scrollCarry = Vector2.zero;
             return;
         }
-        scrollCarry += Stick(hand) * (notchesPerSecond * 120f * Time.deltaTime);
+        scrollCarry += ZrInput.Stick * (notchesPerSecond * 120f * Time.deltaTime);
+        scrollCarry.y += ZrInput.Scroll;
         int vertical = (int)scrollCarry.y, horizontal = (int)scrollCarry.x;
         if (vertical != 0 || horizontal != 0)
         {
@@ -295,7 +295,7 @@ public class ZrStream : MonoBehaviour
         }
     }
 
-    void StartDrag(Transform aim, Ray ray)
+    void StartDrag(Pose aim, Ray ray)
     {
         if (modes.DragHandle < 0)
         {
@@ -339,7 +339,7 @@ public class ZrStream : MonoBehaviour
 
     /// A handle drag: the window's sides on the handle's side follow the ray across the panel's plane. The panel
     /// takes the new size when the host's HELLO for it arrives, placed from the anchor (Update).
-    void Drag(Transform aim, Ray ray)
+    void Drag(Pose aim, Ray ray)
     {
         if (modes.DragHandle < 0)
         {
@@ -357,7 +357,7 @@ public class ZrStream : MonoBehaviour
 
     /// The panel follows the controller, at a distance the left stick changes, and stays upright facing the user's
     /// head: following the controller's rotation would tilt and roll it with every turn of the wrist.
-    void Carry(Transform aim)
+    void Carry(Pose aim)
     {
         const OVRInput.Controller left = OVRInput.Controller.LTouch;
         // Held menu button + left stick sizes the debug console's text instead.

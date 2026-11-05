@@ -2,9 +2,10 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// The hand menu above the left controller, opened and closed with a tap on the left menu button and operated with
-/// the right controller's ray and trigger. The main page starts with a status line (clock, battery, Wi-Fi, volume)
-/// and has the debug console on or off; it leads to:
+/// The hand menu above the left controller, opened and closed with a tap on the left menu button (with hands, the
+/// left-palm pinch) and operated with the right ray and trigger, or the right hand's pinch ray and pinch (ZrInput).
+/// The main page starts with a status line (clock, battery, Wi-Fi, volume) and has the debug console on or off; it
+/// leads to:
 /// - Windows: every window the host offers, those on panels marked (◆ those visible to AI); each leads to its page,
 ///   which shows it on a panel or takes it off, and lets AI see it or not (off until turned on here).
 /// - Apps: the launcher; trigger starts the app, its window opens on a panel, and the menu closes.
@@ -16,8 +17,9 @@ using UnityEngine.UI;
 /// Long lists scroll with the right stick while the ray is on the menu. The host's status modules feed these
 /// (proto/wire.md, STATUS); a page whose module is unavailable isn't offered.
 ///
-/// An overlay layer like the console (ZrLayerCanvas), in front of the panels and behind the pointer, so the dot
-/// shows where the ray is. While the ray is on the menu, panels behind it get no input ([Covers]).
+/// A layer like the console (ZrLayerCanvas), but an underlay seen through a hole like the panels, so a hand in
+/// front of it covers it; in front of the panels by composition depth, and behind the pointer, so the dot shows
+/// where the ray is. While the ray is on the menu, panels behind it get no input ([Covers]).
 public class ZrHandMenu : MonoBehaviour
 {
     public const int CompositionDepth = ZrPointer.CompositionDepth + 1;
@@ -39,7 +41,6 @@ public class ZrHandMenu : MonoBehaviour
 
     ZrLayerCanvas layer;
     ZrDesktop desktop;
-    Transform aim;
     readonly List<Image> rowBackgrounds = new List<Image>();
     readonly List<Text> rowTexts = new List<Text>();
     // What each row does when picked, and every frame the ray is on it; both null for a header.
@@ -61,7 +62,7 @@ public class ZrHandMenu : MonoBehaviour
     static void Create() => instance = new GameObject("zr hand menu").AddComponent<ZrHandMenu>();
 
     /// Whether the ray hits the open menu, which then takes it from any panel behind.
-    public static bool Covers(Ray ray) => instance != null && instance.Hit(ray, out _, out _);
+    public static bool Covers(Ray ray) => instance != null && ZrInput.HasRay && instance.Hit(ray, out _, out _);
 
     void Start()
     {
@@ -72,10 +73,10 @@ public class ZrHandMenu : MonoBehaviour
             enabled = false;
             return;
         }
-        aim = rig.rightControllerAnchor;
         desktop = FindFirstObjectByType<ZrDesktop>();
 
-        layer = new ZrLayerCanvas("zr hand menu", 1, TextureSize, TextureSize, CompositionDepth, ZrTheme.Background, rig.leftControllerAnchor);
+        layer = new ZrLayerCanvas("zr hand menu", 1, TextureSize, TextureSize, CompositionDepth, ZrTheme.Background, rig.leftControllerAnchor,
+            ZrPanelTheme.Current.holeShader);
         // Tilted back toward the eyes, like a wrist display.
         layer.Quad.localPosition = Position;
         layer.Quad.localRotation = Quaternion.Euler(45, 0, 0);
@@ -103,34 +104,34 @@ public class ZrHandMenu : MonoBehaviour
 
     void Update()
     {
-        const OVRInput.Controller left = OVRInput.Controller.LTouch;
+        // With hands, Meta's left-palm pinch sends Start, as the menu button does on the controller.
+        const OVRInput.Controller left = OVRInput.Controller.LTouch | OVRInput.Controller.LHand;
         // Holding the button with the stick sizes the console's text instead.
         if (OVRInput.GetUp(OVRInput.Button.Start, left) && !ZrConsole.SizedThisPress)
             Open(!layer.Visible);
         if (!layer.Visible)
             return;
 
-        var ray = new Ray(aim.position, aim.forward);
+        var ray = ZrInput.Ray;
         hovered = -1;
         bool on = Hit(ray, out Vector3 point, out int row);
         if (on)
         {
-            // The ray on the menu leaves every panel, so the stick isn't scrolling a window meanwhile.
-            float y = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, OVRInput.Controller.RTouch).y;
-            if (Mathf.Abs(y) > 0.2f)
-                scroll -= y * RowsPerSecond * Time.deltaTime;
+            // The ray on the menu leaves every panel, so the stick (or a hand's middle-pinch scroll, a row a
+            // notch) isn't scrolling a window meanwhile.
+            scroll -= ZrInput.Stick.y * RowsPerSecond * Time.deltaTime + ZrInput.Scroll / 120f;
         }
         Build();
         if (on)
         {
-            ZrPointer.Show(point, layer.Quad.rotation, Vector3.Distance(aim.position, point));
+            ZrPointer.Show(point, layer.Quad.rotation, Vector3.Distance(ray.origin, point));
             if (row >= 0 && row < actions.Count && (actions[row] != null || hovers[row] != null))
                 hovered = row;
         }
         if (hovered >= 0)
         {
             hovers[hovered]?.Invoke();
-            if (actions[hovered] != null && OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, OVRInput.Controller.RTouch))
+            if (actions[hovered] != null && ZrInput.Pressed)
                 actions[hovered]();
         }
         // Here rather than while the stick moves, so the value it stops at is sent too.
@@ -457,8 +458,8 @@ public class ZrHandMenu : MonoBehaviour
     /// sends it to the host at most every VolumeSendSeconds.
     void ChangeVolume(int host)
     {
-        float x = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, OVRInput.Controller.RTouch).x;
-        if (Mathf.Abs(x) <= 0.2f)
+        float x = ZrInput.Stick.x;
+        if (x == 0)
             return;
         if (volume < 0)
             volume = host;

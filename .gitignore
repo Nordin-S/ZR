@@ -37,3 +37,4 @@ __pycache__/
 # Downloaded asset sources (art/hub/materials.py); BlenderKit files may not be redistributed
 /art/hub/cache/
 /quest/KeyboardTests/bin/
+/quest/HandsTests/bin/

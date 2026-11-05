@@ -1,11 +1,14 @@
 using UnityEngine;
 
-/// The dot where the right controller's ray hits a panel in Pointer mode. With zr-hypr's per-surface input the
+/// The dot where the right ray (controller or pinch ray, ZrInput) hits a panel in Pointer mode. With zr-hypr's per-surface input the
 /// desktop cursor never moves, so captured frames show no pointer; the headset draws its own. It is also ahead of
 /// the stream: it moves with this frame's ray, not with a frame that went through the host and the encoder.
 ///
 /// Like the console it is an overlay layer, since the panels' layers cover all scene geometry: in front of the
 /// panels and the hand menu, behind the console.
+///
+/// With a hand, a ring round the dot closes onto it as the index pinch closes, and is bright once it presses: the
+/// feedback a hand gets instead of a trigger's travel and haptics.
 public class ZrPointer : MonoBehaviour
 {
     public const int CompositionDepth = ZrConsole.CompositionDepth + 1;
@@ -14,10 +17,16 @@ public class ZrPointer : MonoBehaviour
     // 0.7 degrees, a little larger than a desktop cursor at arm's length.
     const float AngularSize = 0.012f;
     static readonly Vector3 Hidden = new Vector3(0, -10000, 0);
+    // The ring's diameter, in dot diameters, with the pinch open and at the press.
+    const float RingOpen = 3.2f, RingClosed = 1.5f;
+
+    /// The hand's index pinch toward a press, 0-1, or -1 for no ring (a controller). Set by ZrInput.
+    public static float Pinch = -1;
 
     static ZrPointer instance;
 
-    Transform quad;
+    Transform quad, ring;
+    OVROverlay ringOverlay;
     Transform eyes;
     // The nearest hit any panel reported this frame; panels report in their Update, the dot moves in LateUpdate.
     bool hit;
@@ -62,6 +71,18 @@ public class ZrPointer : MonoBehaviour
         overlay.compositionDepth = CompositionDepth;
         overlay.textures = new Texture[] { Dot(), null }; // one texture for both eyes
         go.SetActive(true);
+
+        var ringGo = new GameObject("zr pointer ring");
+        ringGo.SetActive(false);
+        ring = ringGo.transform;
+        ring.position = Hidden;
+        ringOverlay = ringGo.AddComponent<OVROverlay>();
+        ringOverlay.currentOverlayType = OVROverlay.OverlayType.Overlay;
+        ringOverlay.currentOverlayShape = OVROverlay.OverlayShape.Quad;
+        ringOverlay.compositionDepth = CompositionDepth;
+        ringOverlay.textures = new Texture[] { Ring(), null };
+        ringOverlay.overridePerLayerColorScaleAndOffset = true;
+        ringGo.SetActive(true);
     }
 
     void LateUpdate()
@@ -69,12 +90,43 @@ public class ZrPointer : MonoBehaviour
         if (!hit)
         {
             quad.position = Hidden;
+            ring.position = Hidden;
             return;
         }
         quad.SetPositionAndRotation(hitPoint, hitRotation);
         float size = Vector3.Distance(eyes.position, hitPoint) * AngularSize;
         quad.localScale = new Vector3(size, size, 1);
+        if (Pinch >= 0)
+        {
+            ring.SetPositionAndRotation(hitPoint, hitRotation);
+            float r = size * Mathf.Lerp(RingOpen, RingClosed, Pinch);
+            ring.localScale = new Vector3(r, r, 1);
+            float a = Pinch >= 1 ? 1 : Mathf.Lerp(0.35f, 0.7f, Pinch);
+            ringOverlay.colorScale = new Vector4(1, 1, 1, a);
+        }
+        else
+            ring.position = Hidden;
         hit = false;
+    }
+
+    // A thin white ring with a dark edge either side, so it shows on light and dark windows alike.
+    static Texture2D Ring()
+    {
+        var texture = new Texture2D(TextureSize, TextureSize, TextureFormat.RGBA32, false);
+        var pixels = new Color32[TextureSize * TextureSize];
+        float r = TextureSize / 2f;
+        for (int y = 0; y < TextureSize; y++)
+            for (int x = 0; x < TextureSize; x++)
+            {
+                // Distance from the ring's middle line, in pixels.
+                float d = Mathf.Abs(Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), new Vector2(r, r)) - (r - 4));
+                float alpha = Mathf.Clamp01(3.5f - d);
+                byte c = (byte)(Mathf.Clamp01(2f - d) * 255);
+                pixels[y * TextureSize + x] = new Color32(c, c, c, (byte)(alpha * 255));
+            }
+        texture.SetPixels32(pixels);
+        texture.Apply();
+        return texture;
     }
 
     // White with a dark rim, so it shows on light and dark windows alike; the edge is antialiased in the alpha.
