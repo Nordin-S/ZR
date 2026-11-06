@@ -32,15 +32,20 @@ public static class Hands
     // A button down when tracking goes is let up after this long without a valid pose.
     public const float LostSeconds = 0.15f;
 
-    // Watch pose (spec: Wrist hub, Summon and dismiss): the back of the left hand toward the eyes, the wrist near
-    // where the head looks, at arm's length, held a moment. Summoning also takes a fist (the user's call,
-    // 2026-11-06): the spec's 35 deg below the horizon, there to keep a hand at the laptop's keyboard out, made
-    // them hold the arm up in front of the face, and a typing hand isn't a fist. Once shown, the fist may open.
-    public const float WatchFacingDegrees = 40f, WatchGazeDegrees = 50f;
-    public const float WatchNear = 0.2f, WatchFar = 0.5f, WatchBelowDegrees = 70f;
-    public const float WatchHoldSeconds = 0.25f, WatchBreakSeconds = 0.4f;
-    // While the right fingertip is this close, a broken pose doesn't dismiss: poking often turns the wrist.
-    public const float WatchKeepNear = 0.10f;
+    // Palm pose (spec: Wrist hub, Summon and dismiss, changed): the left hand open with its palm up, the wrist near
+    // where the head looks, at arm's length, held a moment; the hub shows over the palm. It replaced the spec's
+    // watch pose (the user's call, 2026-11-06): over the back of the wrist, the right hand poking the hub covered
+    // the left from the headset's cameras and the hub shook. A hand at the laptop's keyboard faces down, so it
+    // needs nothing more to keep it out. Summoning takes the hand open (curl at most PalmOpenCurl); once shown,
+    // the palm up alone keeps it.
+    // Measured from how the user holds it (2026-11-06, the hub where they want it): the wrist 55-56 cm from the
+    // eyes, 55 deg below the horizon and 66-68 deg off gaze, the head near level, the palm 29-32 deg from up. The
+    // first limits (0.5 m, 50 deg) left the hub closing every few seconds. Once shown, the gaze may go further.
+    public const float PalmUpDegrees = 45f, PalmOpenCurl = 60f, PalmGazeDegrees = 75f, PalmKeepGazeDegrees = 90f;
+    public const float PalmNear = 0.2f, PalmFar = 0.65f, PalmBelowDegrees = 70f;
+    public const float PalmHoldSeconds = 0.25f, PalmBreakSeconds = 0.4f;
+    // While the right fingertip is this close, a broken pose doesn't dismiss: poking often turns the hand.
+    public const float PalmKeepNear = 0.10f;
 
     // Poke (spec: Wrist hub, Poke), metres from a button's front surface: hover in front, press this deep after
     // coming from in front, release on coming back out to this depth.
@@ -51,34 +56,66 @@ public static class Hands
     // How the menu follows the wrist (OneEuro): steady at rest (Hz), quicker the faster the wrist moves (per m/s).
     // Exponential smoothing either shook with tracking jitter or lagged behind the arm.
     public const float FollowMinCutoff = 0.8f, FollowBeta = 6f;
+    // Flicking the hub's list (spec: Layout, list panel): a fingertip in front of it, within PokeHover but not
+    // touching it, moving up or down this fast (m/s) starts scrolling; from then the list follows the finger.
+    // Slower drift is a finger lining up a poke.
+    public const float FlickSpeed = 0.25f, FlickClear = 0.005f;
 }
 
-/// The watch pose that summons the menu above the left wrist, and its dismissal (spec: Wrist hub, Summon and
-/// dismiss). Plain C# on vectors so it runs without Unity (HandsTests/); y is up.
-public class WatchPose
+/// Scrolling a list by flicking a fingertip up or down in front of it (spec: Wrist hub, Layout). The list follows
+/// the finger once it has moved fast enough, like a touch screen, until the finger leaves the space in front.
+public class Flick
 {
-    /// The menu is shown, by the pose.
+    bool had, moving;
+    float last;
+
+    /// One frame: the fingertip's distance in front of the list's surface (null when it isn't over the list), and
+    /// its height. Returns how far the list moves (metres, up positive).
+    public float Update(float? front, float y, float dt)
+    {
+        bool over = front is float f && f >= Hands.FlickClear && f <= Hands.PokeHover;
+        if (!over)
+        {
+            had = moving = false;
+            return 0;
+        }
+        float d = had ? y - last : 0;
+        bool was = had;
+        (had, last) = (true, y);
+        if (!was || dt <= 0)
+            return 0;
+        if (!moving && Math.Abs(d) / dt >= Hands.FlickSpeed)
+            moving = true;
+        return moving ? d : 0;
+    }
+}
+
+/// The palm pose that summons the hub over the left palm, and its dismissal (spec: Wrist hub, Summon and dismiss,
+/// changed to the palm). Plain C# on vectors so it runs without Unity (HandsTests/); y is up.
+public class PalmPose
+{
+    /// The hub is shown, by the pose.
     public bool Shown { get; private set; }
     /// Set on the frame it is shown: how long since the pose began (spec W1 counts from there).
     public float ShownAfter { get; private set; } = -1;
 
     float holdingSince = -1, brokenSince = -1;
 
-    /// One frame. `back` is the back of the hand's outward normal, `fist` the hand is one, `fingerNear` the right
-    /// fingertip is near the menu.
+    /// One frame. `back` is the back of the hand's outward normal, `open` the hand is open, `fingerNear` the right
+    /// fingertip is near the hub.
     public bool Update(bool confident, System.Numerics.Vector3 head, System.Numerics.Vector3 headForward,
-        System.Numerics.Vector3 wrist, System.Numerics.Vector3 back, bool fist, bool fingerNear, float time)
+        System.Numerics.Vector3 wrist, System.Numerics.Vector3 back, bool open, bool fingerNear, float time)
     {
         ShownAfter = -1;
-        bool pose = confident && Holds(head, headForward, wrist, back);
-        // To summon, a fist all along; to stay, the pose alone.
-        bool summoning = pose && fist;
+        bool pose = confident && Why(head, headForward, wrist, back, Shown) == null;
+        // To summon, open all along; to stay, the pose alone.
+        bool summoning = pose && open;
         if (pose && (Shown || summoning))
         {
             brokenSince = -1;
             if (holdingSince < 0)
                 holdingSince = time;
-            if (!Shown && time - holdingSince >= Hands.WatchHoldSeconds)
+            if (!Shown && time - holdingSince >= Hands.PalmHoldSeconds)
             {
                 Shown = true;
                 ShownAfter = time - holdingSince;
@@ -91,7 +128,7 @@ public class WatchPose
             {
                 if (brokenSince < 0)
                     brokenSince = time;
-                if (time - brokenSince >= Hands.WatchBreakSeconds)
+                if (time - brokenSince >= Hands.PalmBreakSeconds)
                     Shown = false;
             }
             else
@@ -107,21 +144,25 @@ public class WatchPose
         holdingSince = brokenSince = -1;
     }
 
-    public static bool Holds(System.Numerics.Vector3 head, System.Numerics.Vector3 headForward,
-        System.Numerics.Vector3 wrist, System.Numerics.Vector3 back)
+    /// Null if the pose holds, else which part of it doesn't (for the log). `shown`: the hub is up, and the gaze
+    /// may have gone to it.
+    public static string Why(System.Numerics.Vector3 head, System.Numerics.Vector3 headForward,
+        System.Numerics.Vector3 wrist, System.Numerics.Vector3 back, bool shown)
     {
         var toWrist = wrist - head;
         float distance = toWrist.Length();
-        if (distance < Hands.WatchNear || distance > Hands.WatchFar)
-            return false;
+        if (distance < Hands.PalmNear || distance > Hands.PalmFar)
+            return $"wrist {distance:F2} m from the head";
         var dir = toWrist / distance;
-        // Below the head's horizon by at most this much: a hand on the laptop's keyboard faces the eyes too.
-        if (Math.Asin(Math.Clamp(dir.Y, -1, 1)) * 180 / Math.PI < -Hands.WatchBelowDegrees)
-            return false;
-        if (Degrees(dir, headForward) > Hands.WatchGazeDegrees)
-            return false;
-        // The back of the hand faces the eyes: its normal points back along the line to them.
-        return Degrees(back, -dir) <= Hands.WatchFacingDegrees;
+        double below = Math.Asin(Math.Clamp(dir.Y, -1, 1)) * 180 / Math.PI;
+        if (below < -Hands.PalmBelowDegrees)
+            return $"wrist {below:F0} deg from the horizon";
+        double gaze = Degrees(dir, headForward);
+        if (gaze > (shown ? Hands.PalmKeepGazeDegrees : Hands.PalmGazeDegrees))
+            return $"wrist {gaze:F0} deg off gaze";
+        // The palm, opposite the back of the hand, faces up.
+        double up = Degrees(-back, System.Numerics.Vector3.UnitY);
+        return up <= Hands.PalmUpDegrees ? null : $"palm {up:F0} deg from up";
     }
 
     static double Degrees(System.Numerics.Vector3 a, System.Numerics.Vector3 b)

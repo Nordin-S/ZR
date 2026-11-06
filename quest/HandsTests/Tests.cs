@@ -35,6 +35,8 @@ static class Tests
         PokeNoDouble();
         PokeFromBehind();
         PokeSlides();
+        FlickScrolls();
+        FlickNotDrift();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -220,66 +222,72 @@ static class Tests
     /// Through InputModes, as ZrStream drives it: a pinch on the panel clicks the window.
     // Head at the origin looking along +z; a wrist ahead and a little below, its back toward the eyes.
     static readonly System.Numerics.Vector3 Head = System.Numerics.Vector3.Zero, Ahead = System.Numerics.Vector3.UnitZ;
-    static readonly System.Numerics.Vector3 Wrist = new System.Numerics.Vector3(0, -0.1f, 0.3f);
-    static System.Numerics.Vector3 Back(System.Numerics.Vector3 wrist) => System.Numerics.Vector3.Normalize(Head - wrist);
+    static readonly System.Numerics.Vector3 Wrist = new System.Numerics.Vector3(0, -0.2f, 0.3f);
+    // The back of the hand's normal with the palm up, and down.
+    static readonly System.Numerics.Vector3 PalmUp = -System.Numerics.Vector3.UnitY, PalmDown = System.Numerics.Vector3.UnitY;
 
-    /// Held 0.25 s, the menu shows, and says how long the pose had been held.
+    /// Held 0.25 s, the hub shows, and says how long the pose had been held.
     static void Watch()
     {
-        var w = new WatchPose();
+        var w = new PalmPose();
         float t = 0, after = -1;
         bool shownAt20 = false;
         for (int i = 0; i < 45; i++, t += Dt)
         {
-            w.Update(true, Head, Ahead, Wrist, Back(Wrist), true, false, t);
+            w.Update(true, Head, Ahead, Wrist, PalmUp, true, false, t);
             if (w.ShownAfter >= 0) after = w.ShownAfter;
             if (i == 18) shownAt20 = w.Shown;
         }
-        Check("watch: not before 0.25 s", !shownAt20);
-        Check($"watch: shown after 0.25 s (got {after:F3})", w.Shown && after >= Hands.WatchHoldSeconds && after < Hands.WatchHoldSeconds + 2 * Dt);
-        var palm = new WatchPose();
+        Check("palm: not before 0.25 s", !shownAt20);
+        Check($"palm: shown after 0.25 s (got {after:F3})", w.Shown && after >= Hands.PalmHoldSeconds && after < Hands.PalmHoldSeconds + 2 * Dt);
+        var tilted = new PalmPose();
+        var side = System.Numerics.Vector3.Normalize(new System.Numerics.Vector3(1, -0.8f, 0));
         for (int i = 0; i < 45; i++, t += Dt)
-            palm.Update(true, Head, Ahead, Wrist, -Back(Wrist), true, false, t);
-        Check("watch: palm toward the eyes (Meta's gesture) doesn't summon", !palm.Shown);
-        var low = new WatchPose();
+            tilted.Update(true, Head, Ahead, Wrist, side, true, false, t);
+        Check("palm: turned 50 deg from up doesn't summon", !tilted.Shown);
+        var closed = new PalmPose();
         for (int i = 0; i < 45; i++, t += Dt)
-            low.Update(false, Head, Ahead, Wrist, Back(Wrist), true, false, t);
-        Check("watch: not without High confidence", !low.Shown);
+            closed.Update(true, Head, Ahead, Wrist, PalmUp, false, false, t);
+        Check("palm: not with the hand closed", !closed.Shown);
+        var low = new PalmPose();
+        for (int i = 0; i < 45; i++, t += Dt)
+            low.Update(false, Head, Ahead, Wrist, PalmUp, true, false, t);
+        Check("palm: not without High confidence", !low.Shown);
     }
 
-    /// A hand at the laptop's keyboard, looked down at, faces the eyes too, but isn't a fist. A fist held as low
-    /// does summon: the arm needn't come up in front of the face.
+    /// A hand at the laptop's keyboard, looked down at, open: its palm faces down, so no summon. Once shown, the
+    /// hand may close; and not beyond arm's length.
     static void WatchNotAtKeyboard()
     {
-        var w = new WatchPose();
+        var w = new PalmPose();
         var keyboard = new System.Numerics.Vector3(0, -0.38f, 0.3f);
         var down = new System.Numerics.Vector3(0, -0.8f, 0.6f);
         float t = 0;
         for (int i = 0; i < 90; i++, t += Dt)
-            w.Update(true, Head, down, keyboard, Back(keyboard), false, false, t);
-        Check("watch: not at the laptop's keyboard (no fist)", !w.Shown);
+            w.Update(true, Head, down, keyboard, PalmDown, true, false, t);
+        Check("palm: not at the laptop's keyboard (palm down)", !w.Shown);
         for (int i = 0; i < 30; i++, t += Dt)
-            w.Update(true, Head, down, keyboard, Back(keyboard), true, false, t);
-        Check("watch: a fist as low summons", w.Shown);
+            w.Update(true, Head, down, keyboard, PalmUp, true, false, t);
+        Check("palm: turned up as low summons", w.Shown);
         for (int i = 0; i < 90; i++, t += Dt)
-            w.Update(true, Head, down, keyboard, Back(keyboard), false, false, t);
-        Check("watch: once shown, the hand may open", w.Shown);
-        w = new WatchPose();
-        var far = new System.Numerics.Vector3(0, 0, 0.6f);
+            w.Update(true, Head, down, keyboard, PalmUp, false, false, t);
+        Check("palm: once shown, the hand may close", w.Shown);
+        w = new PalmPose();
+        var far = new System.Numerics.Vector3(0, 0, 0.7f);
         for (int i = 0; i < 90; i++, t += Dt)
-            w.Update(true, Head, Ahead, far, Back(far), true, false, t);
-        Check("watch: not beyond 0.5 m", !w.Shown);
+            w.Update(true, Head, Ahead, far, PalmUp, true, false, t);
+        Check("palm: not beyond 0.65 m", !w.Shown);
     }
 
-    /// Broken for 0.4 s it hides; a shorter break or a finger near the menu keeps it.
+    /// Broken for 0.4 s it hides; a shorter break or a finger near the hub keeps it.
     static void WatchDismiss()
     {
-        var w = new WatchPose();
+        var w = new PalmPose();
         float t = 0;
         void Run(int frames, bool pose, bool near)
         {
             for (int i = 0; i < frames; i++, t += Dt)
-                w.Update(true, Head, Ahead, Wrist, pose ? Back(Wrist) : -Back(Wrist), true, near, t);
+                w.Update(true, Head, Ahead, Wrist, pose ? PalmUp : PalmDown, true, near, t);
         }
         Run(30, true, false);
         Run(30, false, false);
@@ -289,6 +297,19 @@ static class Tests
         Check("dismiss: kept while the finger is near", w.Shown);
         Run(40, false, false);
         Check("dismiss: hidden after 0.4 s broken", !w.Shown);
+        // Looking up at the hub: the wrist 77 deg off gaze keeps it, but doesn't summon it.
+        var up = new System.Numerics.Vector3(0, (float)Math.Sin(0.35), (float)Math.Cos(0.35));
+        var low = new System.Numerics.Vector3(0, -0.336f, 0.216f);
+        var kept = new PalmPose();
+        for (int i = 0; i < 30; i++, t += Dt)
+            kept.Update(true, Head, Ahead, Wrist, PalmUp, true, false, t);
+        for (int i = 0; i < 90; i++, t += Dt)
+            kept.Update(true, Head, up, low, PalmUp, true, false, t);
+        Check("dismiss: kept while looking up at the hub", kept.Shown);
+        var fresh = new PalmPose();
+        for (int i = 0; i < 90; i++, t += Dt)
+            fresh.Update(true, Head, up, low, PalmUp, true, false, t);
+        Check("palm: not summoned with the wrist 77 deg off gaze", !fresh.Shown);
     }
 
     /// The menu's follow: jitter at rest shrinks to a fraction, and a moving wrist is caught up with quickly.
@@ -349,6 +370,31 @@ static class Tests
     }
 
     /// A finger that touches row 3 and slides onto row 4 while pushing in presses row 3.
+    /// A finger flicked up 4 cm in front of the list, at 0.5 m/s: the list follows it from the frame it was fast.
+    static void FlickScrolls()
+    {
+        var f = new Flick();
+        float moved = 0, y = 0;
+        for (int i = 0; i < 8; i++, y += 0.5f * Dt)
+            moved += f.Update(0.015f, y, Dt);
+        Check($"flick: follows the finger once fast (moved {moved * 1000:F1} mm)", Math.Abs(moved - 7 * 0.5f * Dt) < 1e-4);
+        Check("flick: stops when the finger leaves", f.Update(null, y, Dt) == 0 && f.Update(0.015f, y + 0.01f, Dt) == 0);
+    }
+
+    /// A finger drifting up at 0.1 m/s as it lines up a poke, or pressing in while moving: no scroll.
+    static void FlickNotDrift()
+    {
+        var f = new Flick();
+        float moved = 0;
+        for (int i = 0; i < 30; i++)
+            moved += f.Update(0.015f, 0.1f * Dt * i, Dt);
+        Check("flick: slow drift doesn't scroll", moved == 0);
+        var g = new Flick();
+        for (int i = 0; i < 8; i++)
+            moved += g.Update(-0.002f, 0.5f * Dt * i, Dt);
+        Check("flick: not while touching the list", moved == 0);
+    }
+
     static void PokeSlides()
     {
         var p = new Poke();

@@ -1,20 +1,34 @@
 using UnityEngine;
 
 /// The device on the left wrist (spec: Hands and Wrist Hub, the band): the model art/wrist-device/device.py builds,
-/// or the user's Tripo model tripo.py readies, on the back of the tracked left wrist, shown while the drawn left hand
+/// or the user's Tripo model tripo.py readies, on the inside of the tracked left wrist, shown while the drawn left hand
 /// is. Its materials come in by name from the FBX and are swapped for zr/Device ones, so the look lives here rather
 /// than in the importer: device.py's four flat ones, or tripo.py's one with its texture.
 public class ZrWristDevice : MonoBehaviour
 {
     // A watch sits behind the wrist joint, on the forearm, where the wrist doesn't bend under it (metres along the
-    // arm, toward the elbow), and a little above the joint toward the back of the hand: level with it, the band's
-    // top sank into the skin there (the user's calls, 2026-11-06).
+    // arm, toward the elbow), and a little off the joint toward the device's face: level with it, the band's face
+    // sank into the skin (the user's calls, 2026-11-06, with the face on the back of the wrist).
     const float BehindWrist = 0.015f, AboveWrist = 0.002f;
     // The model fits a 6.2 x 4.6 cm wrist; Meta's hand is a little slimmer.
     const float Scale = 0.9f;
 
     Transform device;
     static Texture2D color;
+    // The model's highest point above its origin, scaled: where the face is.
+    static float faceHeight;
+
+    /// The device's face this frame, and its outward normal: where the hub's light cone starts. False while the
+    /// device isn't shown.
+    public static bool Face(out Vector3 at, out Vector3 normal)
+    {
+        at = normal = default;
+        if (faceHeight <= 0 || !Place(out Vector3 p, out Quaternion r))
+            return false;
+        normal = r * Vector3.up;
+        at = p + normal * faceHeight;
+        return true;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Create() => new GameObject("zr wrist device").AddComponent<ZrWristDevice>();
@@ -43,6 +57,10 @@ public class ZrWristDevice : MonoBehaviour
             r.receiveShadows = false;
         }
         device.gameObject.SetActive(false);
+        float top = 0;
+        foreach (var f in device.GetComponentsInChildren<MeshFilter>())
+            top = Mathf.Max(top, f.sharedMesh.bounds.max.y * f.transform.localScale.y);
+        faceHeight = top * Scale;
     }
 
     // device.py's materials, for a display without bloom: the glow is as bright as it can be, not HDR.
@@ -77,13 +95,22 @@ public class ZrWristDevice : MonoBehaviour
     // After the skeleton's bones have moved this frame.
     void LateUpdate()
     {
-        bool shown = ZrInput.LeftWristPose(out Pose wrist);
+        bool shown = Place(out Vector3 at, out Quaternion rotation);
         device.gameObject.SetActive(shown);
-        if (!shown)
-            return;
-        // The model's -Z is toward the hand and +Y out of the back of the wrist.
-        Quaternion rotation = wrist.rotation * Quaternion.Euler(0, 180, 0);
-        Vector3 at = wrist.position - wrist.forward * BehindWrist + (wrist.rotation * Vector3.up) * AboveWrist;
-        device.SetPositionAndRotation(at, rotation);
+        if (shown)
+            device.SetPositionAndRotation(at, rotation);
+    }
+
+    static bool Place(out Vector3 at, out Quaternion rotation)
+    {
+        at = default;
+        rotation = default;
+        if (!ZrInput.LeftWristPose(out Pose wrist))
+            return false;
+        // The model's -Z is toward the hand and +Y out of its face; turned round the arm so the face is on the
+        // inside of the wrist, where the hub shows over the palm (the user's call, 2026-11-06).
+        rotation = wrist.rotation * Quaternion.Euler(0, 180, 180);
+        at = wrist.position - wrist.forward * BehindWrist + (rotation * Vector3.up) * AboveWrist;
+        return true;
     }
 }

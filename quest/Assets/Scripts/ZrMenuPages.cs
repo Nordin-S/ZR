@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// The hand menu's pages and their rows, apart from how they are drawn (spec: Hands and Wrist Hub, slice 2): the
-/// flat menu draws them now, the wrist hub's list panel later. Rebuilt every frame the menu is open, from the
-/// host's status modules (ZrDesktop, proto/wire.md STATUS) and the headset's own state; a page whose module is
-/// unavailable isn't offered.
+/// The hand menu's pages and their rows, apart from how they are drawn (spec: Hands and Wrist Hub): the wrist hub's
+/// list panel draws them, and its icon ring picks the top pages (Windows, Apps, Notifications, Sound, Connections,
+/// Settings), which have no back row. Rebuilt every frame the hub is open, from the host's status modules
+/// (ZrDesktop, proto/wire.md STATUS) and the headset's own state.
 public class ZrMenuPages
 {
     /// One row: its text, whether it does anything (drawn dim if not), what picking it does, and what happens every
@@ -16,11 +16,13 @@ public class ZrMenuPages
         public System.Action Action, Hover;
     }
 
-    public enum Page { Main, Windows, Window, Apps, Wifi, Bluetooth, Sound, Notifications, Tray, TrayItem, Settings, Environment, Link, PokeTest }
+    public enum Page { Windows, Window, Apps, Tray, TrayItem, Notifications, Sound, Connections, Wifi, Bluetooth, Link, Settings, Environment, Hub, PokeTest }
 
     // Volume change at full stick deflection, in percent per second, and the fastest the host is asked to follow.
     const float VolumePerSecond = 60f;
     const float VolumeSendSeconds = 0.1f;
+    // A press of Louder or Quieter, for a hand, which has no stick (percent).
+    const int VolumeStep = 5;
 
     /// How many rows fit, and the characters of a row's text that do.
     public readonly int MaxRows, MaxLabel;
@@ -28,7 +30,7 @@ public class ZrMenuPages
     public System.Action Close;
     /// First list row shown, in rows; the drawing scrolls it.
     public float Scroll;
-    public Page Current { get; private set; } = Page.Main;
+    public Page Current { get; private set; } = Page.Windows;
 
     readonly ZrDesktop desktop;
     readonly List<Row> rows = new List<Row>();
@@ -95,11 +97,19 @@ public class ZrMenuPages
                 label = label.Substring(0, MaxLabel - 1) + "…";
             rows.Add(new Row { Label = label, Active = action != null || hover != null, Action = action, Hover = hover });
         }
-        // A list below a back row, from the scroll position, after `fixedRows` rows that don't scroll.
-        void List(string title, int count, System.Action<int> row, System.Action fixedRows = null, int fixedCount = 0, Page back = Page.Main)
+        // A top page's title, or a back row on the others.
+        void Title(string title, Page? back)
+        {
+            if (back is Page to)
+                Row($"‹ {title}", () => Go(to));
+            else
+                Row(title, null);
+        }
+        // A list below its title, from the scroll position, after `fixedRows` rows that don't scroll.
+        void List(string title, int count, System.Action<int> row, System.Action fixedRows = null, int fixedCount = 0, Page? back = null)
         {
             int header = rows.Count;
-            Row($"‹ {title}", () => Go(back));
+            Title(title, back);
             fixedRows?.Invoke();
             int visible = MaxRows - 1 - fixedCount;
             Scroll = Mathf.Clamp(Scroll, 0, Mathf.Max(0, count - visible));
@@ -108,7 +118,7 @@ public class ZrMenuPages
             if (count > visible)
             {
                 var r = rows[header];
-                r.Label = $"‹ {title}   {first + 1}–{last} of {count}";
+                r.Label = $"{r.Label}   {first + 1}–{last} of {count}";
                 rows[header] = r;
             }
             for (int i = first; i < last; i++)
@@ -129,38 +139,17 @@ public class ZrMenuPages
         var tray = Module("tray");
         switch (Current)
         {
-            case Page.Main:
-            {
-                var status = new List<string> { System.DateTime.Now.ToString("HH:mm") };
-                if (battery != null)
-                    status.Add($"{battery[0][0]}%{(battery[0][1] == "charging" ? " ↑" : "")}");
+            case Page.Connections:
+                Title("Connections", null);
                 if (wifi != null)
-                    status.Add(wifi[0][0] != "1" ? "Wi-Fi off" : wifi[0][1] != "" ? wifi[0][1] : "no Wi-Fi");
-                if (sound != null)
-                    status.Add(sound[0][1] == "1" ? "muted" : $"vol {sound[0][0]}%");
-                Row(string.Join("   ", status), null);
-                if (media != null && media[0][2] != "")
-                    Row($"{(media[0][1] == "Playing" ? "►" : "||")} {media[0][2]}", null);
-                if (notifications != null)
-                    Row($"Notifications ({notifications[0][0]})  ›", () => Go(Page.Notifications));
-                if (tray != null && tray[0][0] != "0")
-                    Row($"Tray ({tray[0][0]})  ›", () => Go(Page.Tray));
-                Row($"Windows ({desktop.Windows.Count})  ›", () => Go(Page.Windows));
-                Row($"Apps ({desktop.Apps.Count})  ›", () => Go(Page.Apps));
-                if (wifi != null)
-                    Row("Wi-Fi  ›", () => Go(Page.Wifi));
+                    Row($"Wi-Fi: {(wifi[0][0] != "1" ? "off" : wifi[0][1] != "" ? wifi[0][1] : "not connected")}  ›", () => Go(Page.Wifi));
                 if (bluetooth != null)
-                    Row("Bluetooth  ›", () => Go(Page.Bluetooth));
-                if (sound != null || media != null)
-                    Row("Sound  ›", () => Go(Page.Sound));
-                // The headset's own settings on a page of their own: with notifications and the tray up, the main page
-                // had more rows than fit, and the last (Theme, Console) were cut (W4).
-                Row("Settings  ›", () => Go(Page.Settings));
-                break;
-            }
-            case Page.Settings:
-                Row("‹ Settings", () => Go(Page.Main));
+                    Row($"Bluetooth: {(bluetooth[0][0] == "1" ? "on" : "off")}  ›", () => Go(Page.Bluetooth));
                 Row($"Link: {ZrLink.Short(ZrLink.Current)}  ›", () => Go(Page.Link));
+                break;
+            case Page.Settings:
+                Title("Settings", null);
+                Row($"Hub: {ZrHandMenu.Scale * 100:F0}%  ›", () => Go(Page.Hub));
                 if (ZrEnvironment.Instance != null)
                     Row($"Environment: {ZrEnvironment.Instance.Current}  ›", () => Go(Page.Environment));
                 if (ZrTheme.DesktopTheme != null)
@@ -172,6 +161,14 @@ public class ZrMenuPages
                     pokeTarget = pokeRandom.Next(1, MaxRows);
                     Go(Page.PokeTest);
                 });
+                break;
+            case Page.Hub:
+                // The wrist hub's size and place, kept on the headset.
+                Title($"Hub: {ZrHandMenu.Scale * 100:F0}%", Page.Settings);
+                Row("Larger", () => ZrHandMenu.Resize(1));
+                Row("Smaller", () => ZrHandMenu.Resize(-1));
+                Row(ZrInput.IsHand ? "Move: pinch and drag" : "Move: with hands only", ZrInput.IsHand ? ZrHandMenu.Move : null);
+                Row("Reset size and place", ZrHandMenu.ResetPlace);
                 break;
             case Page.PokeTest:
             {
@@ -229,7 +226,7 @@ public class ZrMenuPages
             {
                 // P7's link monitor (ZrLink): numbers over the last 3 s, then what to try if something is off.
                 var l = ZrLink.Current;
-                Row("‹ Link", () => Go(Page.Settings));
+                Title("Link", Page.Connections);
                 if (!l.Known)
                 {
                     Row("Not connected to the host", null);
@@ -246,6 +243,9 @@ public class ZrMenuPages
                 break;
             }
             case Page.Apps:
+            {
+                // The tray's apps first, when there are any: the ring has no place of its own for them.
+                bool hasTray = tray != null && tray[0][0] != "0";
                 List("Apps", desktop.Apps.Count, i =>
                 {
                     string id = desktop.Apps[i].Id;
@@ -254,12 +254,13 @@ public class ZrMenuPages
                         desktop.Launch(id);
                         Close?.Invoke();
                     });
-                });
+                }, hasTray ? () => Row($"Tray ({tray[0][0]})  ›", () => Go(Page.Tray)) : null, hasTray ? 1 : 0);
                 break;
+            }
             case Page.Wifi:
                 if (wifi == null)
                 {
-                    Go(Page.Main);
+                    Go(Page.Connections);
                     break;
                 }
                 bool wifiOn = wifi[0][0] == "1";
@@ -269,12 +270,12 @@ public class ZrMenuPages
                     var net = wifi[i + 1];
                     bool current = net[1] == wifi[0][1];
                     Row($"{(current ? "●" : "○")} {net[1]}   {net[2]}%", current ? null : () => desktop.Act("wifi", "connect", net[0]));
-                }, () => Row($"Wi-Fi: {(wifiOn ? "on" : "off")}", () => desktop.Act("wifi", "enable", wifiOn ? "0" : "1")), 1);
+                }, () => Row($"Wi-Fi: {(wifiOn ? "on" : "off")}", () => desktop.Act("wifi", "enable", wifiOn ? "0" : "1")), 1, Page.Connections);
                 break;
             case Page.Bluetooth:
                 if (bluetooth == null)
                 {
-                    Go(Page.Main);
+                    Go(Page.Connections);
                     break;
                 }
                 bool btOn = bluetooth[0][0] == "1";
@@ -284,14 +285,19 @@ public class ZrMenuPages
                     var d = bluetooth[i + 1];
                     bool connected = d[1] == "1";
                     Row($"{(connected ? "●" : "○")} {d[2]}", () => desktop.Act("bluetooth", connected ? "disconnect" : "connect", d[0]));
-                }, () => Row($"Bluetooth: {(btOn ? "on" : "off")}", () => desktop.Act("bluetooth", "power", btOn ? "0" : "1")), 1);
+                }, () => Row($"Bluetooth: {(btOn ? "on" : "off")}", () => desktop.Act("bluetooth", "power", btOn ? "0" : "1")), 1, Page.Connections);
                 break;
             case Page.Sound:
-                Row("‹ Sound", () => Go(Page.Main));
+                Title("Sound", null);
+                if (sound == null && media == null)
+                    Row("Not available", null);
                 if (sound != null)
                 {
                     int host = int.Parse(sound[0][0]);
-                    Row($"Volume: {(volume >= 0 ? (int)volume : host)}%   ‹ stick ›", null, () => ChangeVolume(host));
+                    int now = volume >= 0 ? (int)volume : host;
+                    Row($"Volume: {now}%   ‹ stick ›", null, () => ChangeVolume(host));
+                    Row("Louder", () => StepVolume(now, VolumeStep));
+                    Row("Quieter", () => StepVolume(now, -VolumeStep));
                     Row($"Mute: {(sound[0][1] == "1" ? "on" : "off")}", () => desktop.Act("volume", "mute"));
                 }
                 if (media != null)
@@ -307,7 +313,8 @@ public class ZrMenuPages
             case Page.Notifications:
                 if (notifications == null)
                 {
-                    Go(Page.Main);
+                    Title("Notifications", null);
+                    Row("Not available", null);
                     break;
                 }
                 List("Notifications", notifications.Length - 1, i =>
@@ -321,7 +328,7 @@ public class ZrMenuPages
             {
                 if (tray == null)
                 {
-                    Go(Page.Main);
+                    Go(Page.Apps);
                     break;
                 }
                 var items = new List<string[]>();
@@ -336,7 +343,7 @@ public class ZrMenuPages
                         Go(Page.TrayItem);
                         trayItem = key;
                     });
-                });
+                }, back: Page.Apps);
                 break;
             }
             case Page.TrayItem:
@@ -382,7 +389,7 @@ public class ZrMenuPages
     }
 
     /// A status module's lines, each split into fields; null when the host has it unavailable.
-    string[][] Module(string name)
+    public string[][] Module(string name)
     {
         if (!desktop.Status.TryGetValue(name, out var state) || state == "")
             return null;
@@ -391,6 +398,14 @@ public class ZrMenuPages
         for (int i = 0; i < lines.Length; i++)
             fields[i] = lines[i].Split('\t');
         return fields;
+    }
+
+    /// Louder or Quieter: the volume a step from where it is now, sent at once.
+    void StepVolume(int now, int step)
+    {
+        volume = Mathf.Clamp(now + step, 0, 100);
+        volumeChangedAt = Time.time;
+        volumeSentAt = -1;
     }
 
     /// While the ray is on the volume row: the right stick's left and right change the volume, shown at once; Tick

@@ -17,9 +17,15 @@ public class ZrTheme : MonoBehaviour
     static readonly Color ZrHover = new Color(0.25f, 0.3f, 0.45f, 1);
     static readonly Color ZrText = Color.white;
     static readonly Color ZrDim = new Color(0.65f, 0.65f, 0.75f, 1);
+    // The Hub's and the wrist device's glowing cyan.
+    static readonly Color ZrAccent = new Color(0.25f, 0.9f, 1f, 1);
+    // The hub's second light, the concept's violet.
+    static readonly Color ZrAccent2 = new Color(0.55f, 0.35f, 1f, 1);
 
-    /// Menu background, a raised surface on it (the toast), a hovered row, text, and text that isn't an action.
-    public static Color Background = ZrBackground, Raised = ZrRaised, Hover = ZrHover, Text = ZrText, Dim = ZrDim;
+    /// Menu background, a raised surface on it (the toast), a hovered row, text, text that isn't an action, and the
+    /// wrist hub's light and its second colour.
+    public static Color Background = ZrBackground, Raised = ZrRaised, Hover = ZrHover, Text = ZrText, Dim = ZrDim,
+        Accent = ZrAccent, Accent2 = ZrAccent2;
 
     /// Whether the Omarchy theme is in use (when the host sends one).
     public static bool Omarchy
@@ -70,6 +76,8 @@ public class ZrTheme : MonoBehaviour
         Hover = C("muted", C("selection", ZrHover));
         Text = C("bright_foreground", C("foreground", ZrText));
         Dim = C("foreground", ZrDim);
+        Accent = C("accent", ZrAccent);
+        Accent2 = C("magenta", C("purple", Accent));
 
         // A fresh copy of the asset per theme: the asset itself is never changed (in the editor it would be saved),
         // and colours the palette lacks stay the asset's.
@@ -93,6 +101,8 @@ public class ZrTheme : MonoBehaviour
         Hover = ZrHover;
         Text = ZrText;
         Dim = ZrDim;
+        Accent = ZrAccent;
+        Accent2 = ZrAccent2;
         // Null makes Current load the asset again.
         ZrPanelTheme.Current = null;
         if (panelTheme != null)

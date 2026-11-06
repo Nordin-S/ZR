@@ -339,6 +339,14 @@ Hands and the wrist hub (the user's call, 2026-11-05): spec in
       with a hand. H6: the user read every row on every page; `logs/look-20261106-131730/` kept, the Hub's core
       effects and motes drawing over the menu judged no problem by the user.)
 - [ ] Slice 3: the hub look: band, icon ring, tiles; replaces the overlay hand menu (W5-W6)
+      (In progress, 2026-11-06. Built and tried on the headset, decisions in ARCHITECTURE (Wrist menu, Hub look):
+      the palm pose for the watch pose, the device turned to the inside of the wrist, the hub placed where the user
+      held a fingertip and set in VR (Settings › Hub), list, icon ring, clock, status and media tiles, toast, the
+      card, funnel and dust shaders, the theme's colours; the orbits, motes and globe dropped. The user on the
+      look: "it looks great now!" Not yet measured: W5 (`./dev.sh budget` with `multi 6`, hub open 30 s), and the
+      dust's 24k triangles alone are over the spec's 20k for the hub; W6's side by side of this final look, to keep
+      in logs/ (the last, `logs/look-20261106-205626/`, predates the dust and the dropped parts). Hands tests 69
+      pass.)
 
 **Exit (deferred to the final checks, below):** a full session works without taking the headset off to use the
 desktop shell. Denied windows never leave the host (verified).
