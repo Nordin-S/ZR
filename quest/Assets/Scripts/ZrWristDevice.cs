@@ -1,8 +1,9 @@
 using UnityEngine;
 
 /// The device on the left wrist (spec: Hands and Wrist Hub, the band): the model art/wrist-device/device.py builds,
-/// on the back of the tracked left wrist, shown while the drawn left hand is. Its four materials come in by name from
-/// the FBX and are swapped for zr/Device ones, so the look lives here rather than in the importer.
+/// or the user's Tripo model tripo.py readies, on the back of the tracked left wrist, shown while the drawn left hand
+/// is. Its materials come in by name from the FBX and are swapped for zr/Device ones, so the look lives here rather
+/// than in the importer: device.py's four flat ones, or tripo.py's one with its texture.
 public class ZrWristDevice : MonoBehaviour
 {
     // A watch sits behind the wrist joint, on the forearm, where the wrist doesn't bend under it (metres along the
@@ -13,6 +14,7 @@ public class ZrWristDevice : MonoBehaviour
     const float Scale = 0.9f;
 
     Transform device;
+    static Texture2D color;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Create() => new GameObject("zr wrist device").AddComponent<ZrWristDevice>();
@@ -21,6 +23,7 @@ public class ZrWristDevice : MonoBehaviour
     {
         var model = Resources.Load<GameObject>("Wrist/wrist-device");
         var shader = Resources.Load<Shader>("Wrist/ZrDevice");
+        color = Resources.Load<Texture2D>("Wrist/wrist-device-color");
         if (model == null || shader == null)
         {
             Debug.LogWarning("zr: no wrist device model or shader");
@@ -46,7 +49,13 @@ public class ZrWristDevice : MonoBehaviour
     static Material Material(Shader shader, string name)
     {
         var m = new Material(shader) { name = name };
-        if (name.StartsWith("wrist-metal"))
+        if (name.StartsWith("wrist-textured") && color != null)
+        {
+            Set(m, Color.white, 0, 0.3f, Color.black);
+            m.SetTexture("_BaseMap", color);
+            m.EnableKeyword("_TEXTURED");
+        }
+        else if (name.StartsWith("wrist-metal"))
             Set(m, new Color(0.32f, 0.34f, 0.37f), 1, 0.28f, Color.black);
         else if (name.StartsWith("wrist-glow"))
             Set(m, Color.black, 0, 0.5f, new Color(0.25f, 0.9f, 1f));
