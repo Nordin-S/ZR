@@ -321,7 +321,23 @@ Hands and the wrist hub (the user's call, 2026-11-05): spec in
       with controllers 6.42/10.72, hands on and used 6.29/9.77; Unity main thread p95 5.51, 5.76, 5.60 ms: within
       0.5 and 1 ms. Two earlier runs read ~4 ms more GPU, hands or not, cause not found: single `multi` runs can
       be that far off. Readings in ARCHITECTURE decisions, Hands)
-- [ ] Slice 2: watch pose opens the menu above the left wrist, drawn in the scene, poked (W1-W4, H6)
+- [x] Slice 2: watch pose opens the menu above the left wrist, drawn in the scene, poked (W1-W4, H6)
+      (2026-11-06, on the headset, decisions in ARCHITECTURE (Wrist menu): W1 every summon 256 ms after the pose began (about a frame on top), p50 = p95, n = 11.
+      W2 (`logs/w2-*-20261106-*.log`): 6 min 38 s of laptop typing, hands driving, no summons; 6.5 min of panels
+      with the pinch ray (44 grabs, 39 presses), 2 summons, both the user's on purpose: none false. The typing run
+      made 10 pinch clicks wherever the ray pointed, outside W2 but a stray click; to look at. W3 (menu Settings ›
+      Poke test, `logs/w3*-20261106-*.log`): first run 46/50 (92%), all misses one row off; a press then counted the
+      row under the tip 8 mm in, so it now counts the row it touched at the surface; rerun 48/50 (96%), passes. No
+      double presses (fastest press 379 ms after the last, a new row), the menu moved 0.0 mm under the finger on
+      all 104. The rerun's two misses were the only presses that slid between rows, and the touched row was the
+      wrong one in one: the old rule would have scored 49; neither rule shown better. W4: every action reached from
+      the wrist; Theme and Console had been cut off the main page's 10 rows, now under Settings with Link and
+      Environment. The menu stuck to the user while the right hand covered the left: logged in the rerun, the left
+      hand lost twice for ~0.1 s, both while the menu was held for the tip anyway. The wrist device
+      came forward from slice 3: art/wrist-device/device.py after the user's Tripo design, 3.8k triangles, four
+      flat materials, `ZrWristDevice` on the tracked wrist, placed by the user's eye. No pointer dot on the menu
+      with a hand. H6: the user read every row on every page; `logs/look-20261106-131730/` kept, the Hub's core
+      effects and motes drawing over the menu judged no problem by the user.)
 - [ ] Slice 3: the hub look: band, icon ring, tiles; replaces the overlay hand menu (W5-W6)
 
 **Exit (deferred to the final checks, below):** a full session works without taking the headset off to use the

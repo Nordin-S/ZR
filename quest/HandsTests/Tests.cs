@@ -27,6 +27,14 @@ static class Tests
         PanelClick();
         PanelLostMidDrag();
         PanelFistEdit();
+        Watch();
+        WatchNotAtKeyboard();
+        WatchDismiss();
+        Follow();
+        PokePress();
+        PokeNoDouble();
+        PokeFromBehind();
+        PokeSlides();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -210,6 +218,150 @@ static class Tests
     }
 
     /// Through InputModes, as ZrStream drives it: a pinch on the panel clicks the window.
+    // Head at the origin looking along +z; a wrist ahead and a little below, its back toward the eyes.
+    static readonly System.Numerics.Vector3 Head = System.Numerics.Vector3.Zero, Ahead = System.Numerics.Vector3.UnitZ;
+    static readonly System.Numerics.Vector3 Wrist = new System.Numerics.Vector3(0, -0.1f, 0.3f);
+    static System.Numerics.Vector3 Back(System.Numerics.Vector3 wrist) => System.Numerics.Vector3.Normalize(Head - wrist);
+
+    /// Held 0.25 s, the menu shows, and says how long the pose had been held.
+    static void Watch()
+    {
+        var w = new WatchPose();
+        float t = 0, after = -1;
+        bool shownAt20 = false;
+        for (int i = 0; i < 45; i++, t += Dt)
+        {
+            w.Update(true, Head, Ahead, Wrist, Back(Wrist), true, false, t);
+            if (w.ShownAfter >= 0) after = w.ShownAfter;
+            if (i == 18) shownAt20 = w.Shown;
+        }
+        Check("watch: not before 0.25 s", !shownAt20);
+        Check($"watch: shown after 0.25 s (got {after:F3})", w.Shown && after >= Hands.WatchHoldSeconds && after < Hands.WatchHoldSeconds + 2 * Dt);
+        var palm = new WatchPose();
+        for (int i = 0; i < 45; i++, t += Dt)
+            palm.Update(true, Head, Ahead, Wrist, -Back(Wrist), true, false, t);
+        Check("watch: palm toward the eyes (Meta's gesture) doesn't summon", !palm.Shown);
+        var low = new WatchPose();
+        for (int i = 0; i < 45; i++, t += Dt)
+            low.Update(false, Head, Ahead, Wrist, Back(Wrist), true, false, t);
+        Check("watch: not without High confidence", !low.Shown);
+    }
+
+    /// A hand at the laptop's keyboard, looked down at, faces the eyes too, but isn't a fist. A fist held as low
+    /// does summon: the arm needn't come up in front of the face.
+    static void WatchNotAtKeyboard()
+    {
+        var w = new WatchPose();
+        var keyboard = new System.Numerics.Vector3(0, -0.38f, 0.3f);
+        var down = new System.Numerics.Vector3(0, -0.8f, 0.6f);
+        float t = 0;
+        for (int i = 0; i < 90; i++, t += Dt)
+            w.Update(true, Head, down, keyboard, Back(keyboard), false, false, t);
+        Check("watch: not at the laptop's keyboard (no fist)", !w.Shown);
+        for (int i = 0; i < 30; i++, t += Dt)
+            w.Update(true, Head, down, keyboard, Back(keyboard), true, false, t);
+        Check("watch: a fist as low summons", w.Shown);
+        for (int i = 0; i < 90; i++, t += Dt)
+            w.Update(true, Head, down, keyboard, Back(keyboard), false, false, t);
+        Check("watch: once shown, the hand may open", w.Shown);
+        w = new WatchPose();
+        var far = new System.Numerics.Vector3(0, 0, 0.6f);
+        for (int i = 0; i < 90; i++, t += Dt)
+            w.Update(true, Head, Ahead, far, Back(far), true, false, t);
+        Check("watch: not beyond 0.5 m", !w.Shown);
+    }
+
+    /// Broken for 0.4 s it hides; a shorter break or a finger near the menu keeps it.
+    static void WatchDismiss()
+    {
+        var w = new WatchPose();
+        float t = 0;
+        void Run(int frames, bool pose, bool near)
+        {
+            for (int i = 0; i < frames; i++, t += Dt)
+                w.Update(true, Head, Ahead, Wrist, pose ? Back(Wrist) : -Back(Wrist), true, near, t);
+        }
+        Run(30, true, false);
+        Run(30, false, false);
+        Check("dismiss: a 0.33 s break keeps it", w.Shown);
+        Run(30, true, false);
+        Run(90, false, true);
+        Check("dismiss: kept while the finger is near", w.Shown);
+        Run(40, false, false);
+        Check("dismiss: hidden after 0.4 s broken", !w.Shown);
+    }
+
+    /// The menu's follow: jitter at rest shrinks to a fraction, and a moving wrist is caught up with quickly.
+    static void Follow()
+    {
+        var f = new OneEuro(Hands.FollowMinCutoff, Hands.FollowBeta);
+        var rng = new Random(1);
+        float t = 0, worst = 0;
+        for (int i = 0; i < 180; i++, t += Dt)
+        {
+            var v = f.Filter(new System.Numerics.Vector3((float)(rng.NextDouble() - 0.5) * 0.004f, 0, 0), t);
+            if (i > 90) worst = Math.Max(worst, Math.Abs(v.X));
+        }
+        Check($"follow: 4 mm jitter held under a quarter (got {worst * 1000:F2})", worst < 0.001f);
+        float lag = 0;
+        for (int i = 0; i < 90; i++, t += Dt)
+        {
+            float x = i * Dt * 0.5f;
+            lag = x - f.Filter(new System.Numerics.Vector3(x, 0, 0), t).X;
+        }
+        Check($"follow: 0.5 m/s trailed by under 3 cm (got {lag * 100:F1})", lag < 0.03f);
+    }
+
+    /// From in front to 8 mm deep presses once; back out to 4 mm releases.
+    static void PokePress()
+    {
+        var p = new Poke();
+        int presses = 0;
+        foreach (float z in new[] { 0.05f, 0.02f, 0.01f, 0.0f, -0.004f, -0.009f, -0.012f, -0.006f })
+            presses += p.Update(true, z, 3) >= 0 ? 1 : 0;
+        Check("poke: one press", presses == 1 && p.Down == 3);
+        p.Update(true, -0.003f, 3);
+        Check("poke: released at 4 mm", p.Down < 0);
+        p.Update(true, 0.02f, 2);
+        Check("poke: hover within 3 cm", p.Hovered == 2);
+        p.Update(true, 0.05f, 2);
+        Check("poke: no hover beyond 3 cm", p.Hovered < 0);
+    }
+
+    /// Jitter about the press depth after a release, without coming back out in front, doesn't press again.
+    static void PokeNoDouble()
+    {
+        var p = new Poke();
+        int presses = 0;
+        foreach (float z in new[] { 0.02f, -0.01f, -0.003f, -0.009f, -0.003f, -0.01f, 0.01f, -0.01f })
+            presses += p.Update(true, z, 0) >= 0 ? 1 : 0;
+        Check($"poke: no double press from jitter (got {presses}, want 2)", presses == 2);
+    }
+
+    /// A tip already behind the surface (it came from the side or behind) never presses.
+    static void PokeFromBehind()
+    {
+        var p = new Poke();
+        int presses = 0;
+        foreach (float z in new[] { -0.05f, -0.03f, -0.01f, -0.02f })
+            presses += p.Update(true, z, 1) >= 0 ? 1 : 0;
+        Check("poke: none from behind", presses == 0);
+    }
+
+    /// A finger that touches row 3 and slides onto row 4 while pushing in presses row 3.
+    static void PokeSlides()
+    {
+        var p = new Poke();
+        int pressed = -1;
+        foreach (var (z, row) in new[] { (0.02f, 3), (0.004f, 3), (-0.002f, 3), (-0.005f, 4), (-0.009f, 4) })
+        {
+            int r = p.Update(true, z, row);
+            if (r >= 0)
+                pressed = r;
+        }
+        Check($"poke: the row touched, not the one slid onto (got {pressed})", pressed == 3 && p.Touched == 3 && p.Under == 4);
+    }
+
     static void PanelClick()
     {
         var h = new Hand();

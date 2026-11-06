@@ -113,7 +113,7 @@ public class ZrConsole : MonoBehaviour
         // Tilted back toward the eyes like a wrist display, directly above the hand menu in the same plane.
         var tilt = Quaternion.Euler(45, 0, 0);
         float height = Width * TextureHeight / TextureWidth;
-        float above = ZrHandMenu.Size / 2 + 0.01f + height / 2;
+        float above = ZrHandMenu.Height / 2 + 0.01f + height / 2;
         layer.Quad.localRotation = tilt;
         layer.Quad.localPosition = ZrHandMenu.Position + tilt * Vector3.up * above;
         layer.Quad.localScale = new Vector3(Width, height, 1);

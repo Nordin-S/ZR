@@ -31,6 +31,180 @@ public static class Hands
 
     // A button down when tracking goes is let up after this long without a valid pose.
     public const float LostSeconds = 0.15f;
+
+    // Watch pose (spec: Wrist hub, Summon and dismiss): the back of the left hand toward the eyes, the wrist near
+    // where the head looks, at arm's length, held a moment. Summoning also takes a fist (the user's call,
+    // 2026-11-06): the spec's 35 deg below the horizon, there to keep a hand at the laptop's keyboard out, made
+    // them hold the arm up in front of the face, and a typing hand isn't a fist. Once shown, the fist may open.
+    public const float WatchFacingDegrees = 40f, WatchGazeDegrees = 50f;
+    public const float WatchNear = 0.2f, WatchFar = 0.5f, WatchBelowDegrees = 70f;
+    public const float WatchHoldSeconds = 0.25f, WatchBreakSeconds = 0.4f;
+    // While the right fingertip is this close, a broken pose doesn't dismiss: poking often turns the wrist.
+    public const float WatchKeepNear = 0.10f;
+
+    // Poke (spec: Wrist hub, Poke), metres from a button's front surface: hover in front, press this deep after
+    // coming from in front, release on coming back out to this depth.
+    public const float PokeHover = 0.03f, PokePress = 0.008f, PokeRelease = 0.004f;
+    // The menu stops following the wrist while the fingertip is this near its surface: a target that moves away
+    // from the finger can't be hit.
+    public const float PokeHoldStill = 0.06f;
+    // How the menu follows the wrist (OneEuro): steady at rest (Hz), quicker the faster the wrist moves (per m/s).
+    // Exponential smoothing either shook with tracking jitter or lagged behind the arm.
+    public const float FollowMinCutoff = 0.8f, FollowBeta = 6f;
+}
+
+/// The watch pose that summons the menu above the left wrist, and its dismissal (spec: Wrist hub, Summon and
+/// dismiss). Plain C# on vectors so it runs without Unity (HandsTests/); y is up.
+public class WatchPose
+{
+    /// The menu is shown, by the pose.
+    public bool Shown { get; private set; }
+    /// Set on the frame it is shown: how long since the pose began (spec W1 counts from there).
+    public float ShownAfter { get; private set; } = -1;
+
+    float holdingSince = -1, brokenSince = -1;
+
+    /// One frame. `back` is the back of the hand's outward normal, `fist` the hand is one, `fingerNear` the right
+    /// fingertip is near the menu.
+    public bool Update(bool confident, System.Numerics.Vector3 head, System.Numerics.Vector3 headForward,
+        System.Numerics.Vector3 wrist, System.Numerics.Vector3 back, bool fist, bool fingerNear, float time)
+    {
+        ShownAfter = -1;
+        bool pose = confident && Holds(head, headForward, wrist, back);
+        // To summon, a fist all along; to stay, the pose alone.
+        bool summoning = pose && fist;
+        if (pose && (Shown || summoning))
+        {
+            brokenSince = -1;
+            if (holdingSince < 0)
+                holdingSince = time;
+            if (!Shown && time - holdingSince >= Hands.WatchHoldSeconds)
+            {
+                Shown = true;
+                ShownAfter = time - holdingSince;
+            }
+        }
+        else
+        {
+            holdingSince = -1;
+            if (Shown && !fingerNear && !pose)
+            {
+                if (brokenSince < 0)
+                    brokenSince = time;
+                if (time - brokenSince >= Hands.WatchBreakSeconds)
+                    Shown = false;
+            }
+            else
+                brokenSince = -1;
+        }
+        return Shown;
+    }
+
+    /// Closed some other way (the menu button): the pose must be made afresh to show it again.
+    public void Hide()
+    {
+        Shown = false;
+        holdingSince = brokenSince = -1;
+    }
+
+    public static bool Holds(System.Numerics.Vector3 head, System.Numerics.Vector3 headForward,
+        System.Numerics.Vector3 wrist, System.Numerics.Vector3 back)
+    {
+        var toWrist = wrist - head;
+        float distance = toWrist.Length();
+        if (distance < Hands.WatchNear || distance > Hands.WatchFar)
+            return false;
+        var dir = toWrist / distance;
+        // Below the head's horizon by at most this much: a hand on the laptop's keyboard faces the eyes too.
+        if (Math.Asin(Math.Clamp(dir.Y, -1, 1)) * 180 / Math.PI < -Hands.WatchBelowDegrees)
+            return false;
+        if (Degrees(dir, headForward) > Hands.WatchGazeDegrees)
+            return false;
+        // The back of the hand faces the eyes: its normal points back along the line to them.
+        return Degrees(back, -dir) <= Hands.WatchFacingDegrees;
+    }
+
+    static double Degrees(System.Numerics.Vector3 a, System.Numerics.Vector3 b)
+    {
+        float d = System.Numerics.Vector3.Dot(System.Numerics.Vector3.Normalize(a), System.Numerics.Vector3.Normalize(b));
+        return Math.Acos(Math.Clamp(d, -1, 1)) * 180 / Math.PI;
+    }
+}
+
+/// One fingertip poking a column of buttons (spec: Wrist hub, Poke). `front` is the tip's distance in front of the
+/// buttons' surface (negative: pushed through), `button` the one under it (-1: none).
+public class Poke
+{
+    /// Within hover range in front of this button, or holding it down.
+    public int Hovered { get; private set; } = -1;
+    /// Held down, and how deep (for drawing it sunk).
+    public int Down { get; private set; } = -1;
+    public float Depth { get; private set; }
+
+    // The tip has been in front of the surface since the last press: only then can it press, so a tip that comes
+    // in from the side or behind, or jitters around the press depth, doesn't.
+    bool armed;
+    // Last frame's depth: a press crosses PokePress going deeper, not a tip already behind the surface.
+    float last = float.MaxValue;
+    /// The button under the tip where it crossed the surface on its way to the last press, and the one under it at
+    /// the press: they differ when the finger slid while pushing in.
+    public int Touched { get; private set; } = -1;
+    public int Under { get; private set; } = -1;
+    // The button under the tip where it crossed the surface: what a press counts, not the button under it 8 mm in.
+    // A finger coming in at an angle slid onto the next 2.4 cm row on the way (W3, 2026-11-06: 4 misses of 50,
+    // all one row off).
+    int touched = -1;
+
+    /// One frame; returns the button pressed this frame, or -1.
+    public int Update(bool hasTip, float front, int button)
+    {
+        Hovered = -1;
+        Depth = 0;
+        float before = last;
+        last = hasTip ? front : float.MaxValue;
+        if (!hasTip)
+        {
+            armed = false;
+            Down = -1;
+            touched = -1;
+            return -1;
+        }
+        if (Down >= 0)
+        {
+            if (front >= -Hands.PokeRelease)
+                Down = -1;
+            else
+            {
+                Hovered = Down;
+                Depth = -front;
+                return -1;
+            }
+        }
+        if (front > 0)
+        {
+            armed = true;
+            touched = -1;
+            if (front <= Hands.PokeHover)
+                Hovered = button;
+            return -1;
+        }
+        if (armed && touched < 0 && before > 0)
+            touched = button;
+        if (front <= -Hands.PokePress && before > -Hands.PokePress && armed)
+        {
+            armed = false;
+            int pressed = touched >= 0 ? touched : button;
+            Touched = touched;
+            Under = button;
+            touched = -1;
+            if (pressed < 0)
+                return -1;
+            Down = Hovered = pressed;
+            Depth = -front;
+            return pressed;
+        }
+        return -1;
+    }
 }
 
 /// One frame of one tracked hand, as the headset reads it.
@@ -251,4 +425,37 @@ public class HandGestures
     }
 
     static float Distance(float x, float y, float z) => (float)Math.Sqrt(x * x + y * y + z * z);
+}
+
+/// The One Euro filter (Casiez et al., CHI 2012) for a position: a low-pass whose cutoff rises with speed, so it
+/// is steady when held and quick when moved. Speed is smoothed at DerivativeCutoff.
+public class OneEuro
+{
+    readonly float minCutoff, beta;
+    const float DerivativeCutoff = 1f;
+    System.Numerics.Vector3 value;
+    float speed, last;
+    bool started;
+
+    public OneEuro(float minCutoff, float beta) => (this.minCutoff, this.beta) = (minCutoff, beta);
+
+    /// Start again from the next value (the menu just opened).
+    public void Reset() => started = false;
+
+    public System.Numerics.Vector3 Filter(System.Numerics.Vector3 v, float time)
+    {
+        if (!started || time <= last)
+        {
+            started = true;
+            (value, speed, last) = (v, 0, time);
+            return value;
+        }
+        float dt = time - last;
+        last = time;
+        speed += Alpha(DerivativeCutoff, dt) * ((v - value).Length() / dt - speed);
+        value += Alpha(minCutoff + beta * speed, dt) * (v - value);
+        return value;
+    }
+
+    static float Alpha(float cutoff, float dt) => 1f / (1f + 1f / (2f * (float)Math.PI * cutoff * dt));
 }

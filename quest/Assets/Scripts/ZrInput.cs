@@ -37,10 +37,12 @@ public class ZrInput : MonoBehaviour
     const float FadeSeconds = 0.15f;
 
     static ZrInput instance;
+    // The keyboard's controller tip (ZrKeyboard.TipOffset): a point just past the controller's front.
+    const float ControllerTip = 0.06f;
 
     OVRCameraRig rig;
     OVRHand rightHand;
-    OVRSkeleton rightSkeleton;
+    OVRSkeleton rightSkeleton, leftSkeleton;
     readonly OVRHand[] hands = new OVRHand[2];
     readonly SkinnedMeshRenderer[] handRenderers = new SkinnedMeshRenderer[2];
     readonly float[] fade = new float[2];
@@ -77,12 +79,14 @@ public class ZrInput : MonoBehaviour
                 rightHand = hand;
                 rightSkeleton = hand.GetComponent<OVRSkeleton>();
             }
+            else
+                leftSkeleton = hand.GetComponent<OVRSkeleton>();
         }
         if (rightHand == null)
             Debug.LogWarning("zr: no right OVRHand in the scene; controllers only");
         block = new MaterialPropertyBlock();
         tick = gameObject.AddComponent<AudioSource>();
-        tick.clip = Tick();
+        tick.clip = TickClip();
         tick.playOnAwake = false;
         tick.spatialBlend = 0;
         tick.volume = 0.35f;
@@ -118,6 +122,80 @@ public class ZrInput : MonoBehaviour
         lastButtons = Buttons;
     }
 
+    /// The right index fingertip, or the right controller's tip, whichever drives the right side: what pokes the
+    /// hand menu. False while it isn't tracked well enough to press with.
+    public static bool RightTip(out Vector3 tip)
+    {
+        tip = default;
+        if (instance == null || instance.rig == null)
+            return false;
+        if (!IsHand)
+        {
+            Transform a = instance.rig.rightControllerAnchor;
+            tip = a.position + a.forward * ControllerTip;
+            return true;
+        }
+        var hand = instance.rightHand;
+        if (hand == null || !hand.IsTracked || hand.HandConfidence != OVRHand.TrackingConfidence.High)
+            return false;
+        Transform bone = Bone(instance.rightSkeleton, OVRSkeleton.BoneId.XRHand_IndexTip);
+        if (bone == null)
+            return false;
+        tip = bone.position;
+        return true;
+    }
+
+    /// The tracked left hand, for the watch pose and the menu above it: its wrist, the back of the hand's outward
+    /// normal, its curl (Curl) and whether it is tracked with High confidence. False while it isn't tracked at all.
+    /// Any confidence will do to follow: held up in the watch pose, the hand is often only Low to the cameras, and
+    /// the menu stopped following it there.
+    public static bool LeftWrist(out Vector3 wrist, out Vector3 back, out float curl, out bool confident)
+    {
+        wrist = back = default;
+        curl = 0;
+        confident = false;
+        var hand = instance != null ? instance.hands[0] : null;
+        if (hand == null || !hand.IsTracked)
+            return false;
+        confident = hand.HandConfidence == OVRHand.TrackingConfidence.High;
+        var skeleton = instance.leftSkeleton;
+        Transform w = Bone(skeleton, OVRSkeleton.BoneId.XRHand_Wrist);
+        Transform index = Bone(skeleton, OVRSkeleton.BoneId.XRHand_IndexProximal);
+        Transform little = Bone(skeleton, OVRSkeleton.BoneId.XRHand_LittleProximal);
+        if (w == null || index == null || little == null)
+            return false;
+        wrist = w.position;
+        // From the joints' positions, not a bone's axes (which depend on the skeleton's conventions): on a left
+        // hand, little-to-index knuckles crossed with wrist-to-knuckles points out of the back of the hand.
+        back = Vector3.Cross(little.position - w.position, index.position - w.position).normalized;
+        curl = Curl(skeleton);
+        return true;
+    }
+
+    /// Where the device on the left wrist sits: the wrist joint, with forward toward the knuckles and up out of the
+    /// back of the hand. False while the drawn left hand is hidden, so the device goes with it.
+    public static bool LeftWristPose(out Pose pose)
+    {
+        pose = default;
+        if (instance == null || instance.fade[0] <= 0 || !LeftWrist(out Vector3 wrist, out Vector3 back, out _, out _))
+            return false;
+        var skeleton = instance.leftSkeleton;
+        Transform index = Bone(skeleton, OVRSkeleton.BoneId.XRHand_IndexProximal);
+        Transform little = Bone(skeleton, OVRSkeleton.BoneId.XRHand_LittleProximal);
+        Vector3 forward = Vector3.ProjectOnPlane((index.position + little.position) / 2 - wrist, back);
+        if (forward.sqrMagnitude < 1e-8f)
+            return false;
+        pose = new Pose(wrist, Quaternion.LookRotation(forward, back));
+        return true;
+    }
+
+    /// The click's tick, for presses that aren't the pinch's (a poke).
+    public static void Tick()
+    {
+        if (instance != null && instance.tick != null)
+            instance.tick.Play();
+    }
+
     void FromController()
     {
         const OVRInput.Controller c = OVRInput.Controller.RTouch;
@@ -148,7 +226,7 @@ public class ZrInput : MonoBehaviour
             live = new Pose(space.TransformPoint(p.localPosition), space.rotation * p.localRotation);
         }
         Vector3 at = Wrist();
-        float curl = Curl();
+        float curl = Curl(rightSkeleton);
         var step = gestures.Update(new HandFrame
         {
             Tracked = tracked,
@@ -243,25 +321,25 @@ public class ZrInput : MonoBehaviour
 
     /// The least bend of middle, ring and little finger, each summed over its three joints: high only when all
     /// three are curled, as in a fist.
-    float Curl()
+    static float Curl(OVRSkeleton skeleton)
     {
-        if (rightSkeleton == null || !rightSkeleton.IsInitialized || !rightSkeleton.IsDataValid)
+        if (skeleton == null || !skeleton.IsInitialized || !skeleton.IsDataValid)
             return 0;
         return Mathf.Min(
-            Bend(OVRSkeleton.BoneId.XRHand_MiddleMetacarpal, OVRSkeleton.BoneId.XRHand_MiddleProximal, OVRSkeleton.BoneId.XRHand_MiddleIntermediate, OVRSkeleton.BoneId.XRHand_MiddleDistal, OVRSkeleton.BoneId.XRHand_MiddleTip),
-            Bend(OVRSkeleton.BoneId.XRHand_RingMetacarpal, OVRSkeleton.BoneId.XRHand_RingProximal, OVRSkeleton.BoneId.XRHand_RingIntermediate, OVRSkeleton.BoneId.XRHand_RingDistal, OVRSkeleton.BoneId.XRHand_RingTip),
-            Bend(OVRSkeleton.BoneId.XRHand_LittleMetacarpal, OVRSkeleton.BoneId.XRHand_LittleProximal, OVRSkeleton.BoneId.XRHand_LittleIntermediate, OVRSkeleton.BoneId.XRHand_LittleDistal, OVRSkeleton.BoneId.XRHand_LittleTip));
+            Bend(skeleton, OVRSkeleton.BoneId.XRHand_MiddleMetacarpal, OVRSkeleton.BoneId.XRHand_MiddleProximal, OVRSkeleton.BoneId.XRHand_MiddleIntermediate, OVRSkeleton.BoneId.XRHand_MiddleDistal, OVRSkeleton.BoneId.XRHand_MiddleTip),
+            Bend(skeleton, OVRSkeleton.BoneId.XRHand_RingMetacarpal, OVRSkeleton.BoneId.XRHand_RingProximal, OVRSkeleton.BoneId.XRHand_RingIntermediate, OVRSkeleton.BoneId.XRHand_RingDistal, OVRSkeleton.BoneId.XRHand_RingTip),
+            Bend(skeleton, OVRSkeleton.BoneId.XRHand_LittleMetacarpal, OVRSkeleton.BoneId.XRHand_LittleProximal, OVRSkeleton.BoneId.XRHand_LittleIntermediate, OVRSkeleton.BoneId.XRHand_LittleDistal, OVRSkeleton.BoneId.XRHand_LittleTip));
     }
 
     /// Angles between a finger's successive segments, from the joints' positions: independent of how the
     /// skeleton orients its bones.
-    float Bend(params OVRSkeleton.BoneId[] joints)
+    static float Bend(OVRSkeleton skeleton, params OVRSkeleton.BoneId[] joints)
     {
         float sum = 0;
         Vector3? previous = null;
         for (int i = 1; i < joints.Length; i++)
         {
-            Transform a = Bone(rightSkeleton, joints[i - 1]), b = Bone(rightSkeleton, joints[i]);
+            Transform a = Bone(skeleton, joints[i - 1]), b = Bone(skeleton, joints[i]);
             if (a == null || b == null)
                 return 0;
             Vector3 d = b.position - a.position;
@@ -284,7 +362,7 @@ public class ZrInput : MonoBehaviour
     }
 
     /// A short click: a few cycles of a high sine, decaying fast.
-    static AudioClip Tick()
+    static AudioClip TickClip()
     {
         const int rate = 48000;
         var samples = new float[rate / 100];
