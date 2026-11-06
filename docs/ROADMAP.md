@@ -343,10 +343,17 @@ Hands and the wrist hub (the user's call, 2026-11-05): spec in
       the palm pose for the watch pose, the device turned to the inside of the wrist, the hub placed where the user
       held a fingertip and set in VR (Settings › Hub), list, icon ring, clock, status and media tiles, toast, the
       card, funnel and dust shaders, the theme's colours; the orbits, motes and globe dropped. The user on the
-      look: "it looks great now!" Not yet measured: W5 (`./dev.sh budget` with `multi 6`, hub open 30 s), and the
-      dust's 24k triangles alone are over the spec's 20k for the hub; W6's side by side of this final look, to keep
-      in logs/ (the last, `logs/look-20261106-205626/`, predates the dust and the dropped parts). Hands tests 69
-      pass.)
+      look: "it looks great now!" W5 (`./dev.sh hub-ab`: `multi 6` while the open hub is drawn and hidden by turns,
+      5 s each, the user holding it still; `logs/multi-20261106-221814/`, all A/B seconds at 525 MHz): app GPU
+      p50/p95 shown 6.05/6.17 ms, hidden 5.37/5.53, so +0.63 ms p95, passes; draws +27 (58-60 against 31-33),
+      passes; triangles +3.9k (about 47-49k against 43-45k), within the spec's 20k, after the dust went from a
+      world lattice of 12,000 specks (24k triangles) to 1,500 living in the funnel. Stale frames: 1.7 a second shown,
+      0.8 hidden (max 4 in a second), so not none, and not none without the hub either: missed, baseline included.
+      No stall on opening: the first opening had frozen 0.6 s (`logs/multi-20261106-220046/`, 56 stale frames), the
+      hub is now drawn once at the start. The first run's open/closed split read +0.93 ms, but across views and
+      GPU clocks (441-525 MHz), so not a measure. Seen in passing: looking straight down into the Hub's core the app
+      runs 77 fps, 10.7 ms GPU, with nothing streamed (`logs/look-20261106-221539/`), for P8. Not yet: W6's side
+      by side of the final look, to keep in logs/. Hands tests 69 pass.)
 
 **Exit (deferred to the final checks, below):** a full session works without taking the headset off to use the
 desktop shell. Denied windows never leave the host (verified).
