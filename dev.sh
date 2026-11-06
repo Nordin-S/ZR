@@ -400,6 +400,51 @@ budget() {
 
 # Per step, skipping its first 5 s while clocks and the compositor settle: headset fps (min), stale frames, app GPU
 # time and GPU% (VrApi), GPU clock level, and Unity's CPU main thread and frame times (p50/p95).
+# P6 W5: what the open wrist hub costs. While the app finds a `hub-ab` file it draws and hides the open hub by turns,
+# 5 s each, so shown and hidden seconds share a view and pose; `multi 6` streams meanwhile. The summary pairs
+# them per GPU clock (MHz, not the level number, which moved while the clock held), since App= time follows it.
+hub_ab() {
+    local secs="${1:-90}"
+    adb shell touch "$files/hub-ab"
+    echo "hub A/B: hold the hub open, palm up and still, looking at it, for most of the ${secs}s"
+    multi 6 "$secs"
+    adb shell rm -f "$files/hub-ab"
+    hub_ab_summary "$(find "$root/logs" -maxdepth 1 -name 'multi-*' | sort | tail -1)"
+}
+
+hub_ab_summary() {
+    local out="$1"
+    echo "== hub A/B in $out"
+    { grep -h "zr: render with the hub" "$out/vrapi.log" || true; } | sed "s/.*zr: //" | sort | uniq -c
+    { grep -h "zr: a frame took" "$out/vrapi.log" || true; } | sed "s/.*zr: /  /"
+    awk '
+        function secs(t,   a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
+        function pct(list, q,   a, k, i, j, t) {
+            k = split(list, a, " ")
+            for (i = 2; i <= k; i++) for (j = i; j > 1 && a[j - 1] + 0 > a[j] + 0; j--) { t = a[j]; a[j] = a[j - 1]; a[j - 1] = t }
+            return k ? a[int((k - 1) * q) + 1] : 0
+        }
+        function val(key,   r) { if (match($0, key "=[0-9.]+")) { r = substr($0, RSTART + length(key) + 1, RLENGTH - length(key) - 1); return r + 0 } return "" }
+        /zr: hub A\/B shown/ { state = "shown"; since = secs($2); next }
+        /zr: hub A\/B hidden/ { state = "hidden"; since = secs($2); next }
+        /zr: palm pose broken|zr: palm pose, menu shown/ { state = ""; next }
+        # A VrApi line reports the second before it: only seconds wholly in one state.
+        /VrApi/ && state != "" && secs($2) - 1.1 >= since {
+            if (!match($0, /,[0-9]+\/[0-9]+MHz/)) next
+            split(substr($0, RSTART + 1, RLENGTH - 4), mhz, "/")
+            key = mhz[2] SUBSEP state
+            app[key] = app[key] " " val("App"); n[key]++; stale[state] += val("Stale"); secs_in[state]++; levels[mhz[2]] = 1
+        }
+        END {
+            printf "%-9s %-7s %4s %16s\n", "GPU MHz", "hub", "s", "app GPU p50/p95"
+            for (l in levels) for (st = 0; st < 2; st++) {
+                s = st ? "hidden" : "shown"; key = l SUBSEP s
+                if (n[key]) printf "%-9s %-7s %4d %7.2f/%5.2f ms\n", l, s, n[key], pct(app[key], 0.5), pct(app[key], 0.95)
+            }
+            printf "stale frames: shown %d in %d s, hidden %d in %d s\n", stale["shown"], secs_in["shown"], stale["hidden"], secs_in["hidden"]
+        }' "$out/vrapi.log"
+}
+
 budget_summary() {
     local out="$1"
     echo "== logs in $out"
@@ -554,6 +599,8 @@ case "${1:-help}" in
     multi-report) multi_summary "${2:?usage: ./dev.sh multi-report logs/multi-<time>}" ;;
     budget) budget "${2:-15}" ;;
     budget-report) budget_summary "${2:?usage: ./dev.sh budget-report logs/budget-<time>}" ;;
+    hub-ab) hub_ab "${2:-90}" ;;
+    hub-ab-report) hub_ab_summary "${2:?usage: ./dev.sh hub-ab-report logs/multi-<time>}" ;;
     look) shift && look "$@" ;;
     hub-bake) shift && hub_bake "$@" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
@@ -588,6 +635,10 @@ usage: ./dev.sh <command>
                   (secs per step, default 15); per-step headset fps, GPU and CPU times (logs/). Run multi 6 alongside
   budget-report <dir>
                   the summary again, from a budget run's logs
+  hub-ab [secs]   P6 W5: multi 6 for secs (default 90) while the open wrist hub is drawn and hidden by turns, 5 s
+                  each; its cost in app GPU time per GPU clock level, draws, triangles, stale frames and stalls
+  hub-ab-report <dir>
+                  the summary again, from that run's logs
   hub-bake [draft] [Object=size]...
                   rebuild, bake and export the Hub platform in Blender, then import it into the editor (draft:
                   quarter-size textures at 64 samples, a minute or two, for tuning; never commit one)
