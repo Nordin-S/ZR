@@ -193,8 +193,31 @@ public class ZrInput : MonoBehaviour
             $"curl {curl:F0}{(step.Freeze ? " frozen" : "")}{(Grip ? " fist" : "")} buttons {Buttons}");
     }
 
+    // H5: Unity's main thread time per frame, logged a second at a time (p50, p95) with the source driving input,
+    // so `dev.sh multi` compares hands with controllers. VrApi reports the GPU side.
+    readonly FrameTiming[] timing = new FrameTiming[1];
+    readonly System.Collections.Generic.List<double> mainMs = new System.Collections.Generic.List<double>();
+    float secondStart;
+
+    void Cost()
+    {
+        FrameTimingManager.CaptureFrameTimings();
+        if (FrameTimingManager.GetLatestTimings(1, timing) == 1 && timing[0].cpuMainThreadFrameTime > 0)
+            mainMs.Add(timing[0].cpuMainThreadFrameTime);
+        if (Time.realtimeSinceStartup - secondStart < 1)
+            return;
+        secondStart = Time.realtimeSinceStartup;
+        if (mainMs.Count == 0)
+            return;
+        mainMs.Sort();
+        Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture, "zr: cpu main p50={0:F2} p95={1:F2} source={2}",
+            mainMs[mainMs.Count / 2], mainMs[(int)((mainMs.Count - 1) * 0.95)], Current));
+        mainMs.Clear();
+    }
+
     void LateUpdate()
     {
+        Cost();
         if (!IsHand)
             ZrConsole.Status("hand", null);
         for (int i = 0; i < 2; i++)

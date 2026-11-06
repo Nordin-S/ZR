@@ -298,25 +298,29 @@ zr-host like panel layouts.
 Hands and the wrist hub (the user's call, 2026-11-05): spec in
 `docs/wrist-menu-feature/Hands and Wrist Hub — Implementation Spec.md`, look in `wrist hub concept.png`.
 
-- [ ] Slice 1: hands in zr: pinch ray, click, drag, right click, scroll, fist grab and Edit on panels; automatic
+- [x] Slice 1: hands in zr: pinch ray, click, drag, right click, scroll, fist grab and Edit on panels; automatic
       switching with controllers (spec H1-H5)
-      (2026-11-05, built and on the headset: hand tracking on (Controllers And Hands, frequency LOW, the default),
-      both hands drawn (`zr/Hand`), `ZrInput` as the right side's one source for panels and the hand menu, gestures
-      in `Hands.cs` with 40 checks in `quest/HandsTests/run.sh`, through `InputModes` as a panel drives it. The hand
-      menu opens with the left-palm pinch, takes the pinch ray, and is an underlay so the right hand covers it.
-      Measured with `./dev.sh targets <label> [px]` on a panel 1.84 m away, where the spec's 24 px at 1 m (0.86
-      deg) is 45 px. H1: hand 36/40 (90%), distance from the centre p50 16.6 px, p95 26 px; 35/40 (88%) at
-      frequency HIGH, no better (back to LOW); one tired run 29/40 (72%); controller 36/40 (90%) at normal speed,
-      40/40 slow. H1 revised from 95% to 85% (spec, the user's call, 2026-11-06): passes on the 88-90% runs. H2: 0
-      of 40 clicks dragged once the release was held at the frozen ray; the spec's 50 clicks on a text field still
-      to do. H3: 5 losses, buttons up after 154-156 ms; 20 tries still to do. Every run, controller too, lands
-      ~2-15 px right and ~3-8 px down of the dot. Not the mapping: capture matches Hyprland's geometry, and on
-      zr-0 the cursor lands within 1 px (`zr-host point`). Not the pinch: the ray turned -0.06 deg right, -0.07
-      down on average while it closed, and pressing at the ray from before it closed changed nothing (tried,
-      dropped). With hairlines drawn where the window gets the pointer, the user saw the dot sit on them, in sync,
-      so it is how people aim; it shrinks with practice (controller: 40/40, +1.7, +1.9 px). H4, H5 not yet
-      measured.
-      Readings in ARCHITECTURE decisions, Hands)
+      (2026-11-05/06, on the headset: hand tracking on (Controllers And Hands, frequency LOW, the default), both
+      hands drawn (`zr/Hand`), `ZrInput` as the right side's one source for panels and the hand menu, gestures in
+      `Hands.cs` with 42 checks in `quest/HandsTests/run.sh`, through `InputModes` as a panel drives it. The hand
+      menu opens with the left-palm pinch, takes the pinch ray, and is an underlay so the right hand covers it. H1
+      (`./dev.sh targets <label> [px]`, a panel 1.84 m away, where the spec's 24 px at 1 m, 0.86 deg, is 45 px):
+      hand 36/40 (90%), distance from the centre p50 16.6 px, p95 26 px; 35/40 (88%) at frequency HIGH, no better
+      (back to LOW); one tired run 29/40 (72%); controller 36/40 (90%) at normal speed, 40/40 slow. Revised from
+      95% to 85% (spec, the user's call, 2026-11-06): passes. Every run, controller too, lands ~2-15 px right and
+      ~3-8 px down of the dot: not the mapping (capture matches Hyprland's geometry, the cursor lands within 1 px
+      on zr-0, hairlines drawn where the window gets the pointer sit under the dot, in sync) nor the pinch
+      (pressing at the ray from before it closed changed nothing; tried, dropped), so it is how people aim. H2
+      (`./dev.sh textfield`, a GTK text view): 65 of 65 clicks left no selection; 2 deliberate drags did. H3: 20
+      of 20 drags released, none stuck; 18 lost tracking while held, the release reaching the window 162-173 ms
+      after tracking went (p50 166; the headset lets go at 155-157 ms). A first run lost 4 releases to GTK's
+      drag-and-drop of selected text, which takes the pointer; the tool now clears the selection. H4: 11 pick-ups
+      and 11 put-downs all switched the right side, within 0.5 s as the user saw it, no presses in the window. A
+      hand coming off the controller still curled was a fist and grabbed the panel 0.3 s later; a returning fist
+      now has to open first. H5 (`./dev.sh multi 6`, Hub, USB): app GPU p50/p95 hands off 6.14/10.21 ms, hands on
+      with controllers 6.42/10.72, hands on and used 6.29/9.77; Unity main thread p95 5.51, 5.76, 5.60 ms: within
+      0.5 and 1 ms. Two earlier runs read ~4 ms more GPU, hands or not, cause not found: single `multi` runs can
+      be that far off. Readings in ARCHITECTURE decisions, Hands)
 - [ ] Slice 2: watch pose opens the menu above the left wrist, drawn in the scene, poked (W1-W4, H6)
 - [ ] Slice 3: the hub look: band, icon ring, tiles; replaces the overlay hand menu (W5-W6)
 

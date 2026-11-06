@@ -18,6 +18,7 @@ static class Tests
         LostMidDrag();
         LostBriefly();
         ReturnsPinched();
+        ReturnsCurled();
         RightClick();
         Scroll();
         Fist();
@@ -132,6 +133,19 @@ static class Tests
             h.Step(new HandFrame { Tracked = false });
         h.Run(10, index: 1);
         Check("returning pinched: no press, no freeze", Count(h.log, x => x.Clicked) == 0 && !h.Last.Freeze);
+    }
+
+    /// A hand coming back curled (off a controller): no grip until it has opened, then a fist grips as usual.
+    static void ReturnsCurled()
+    {
+        var h = new Hand();
+        for (int i = 0; i < 20; i++)
+            h.Step(new HandFrame { Tracked = false });
+        h.Run(10, curl: 200);
+        Check("returning curled: no grip", Count(h.log, x => x.Grip) == 0);
+        h.Run(5, curl: 0);
+        h.Run(5, curl: 200);
+        Check("returning curled: a fist after it opens grips", h.Last.Grip);
     }
 
     /// A short middle pinch is a right click: press and release on consecutive frames, the ray frozen for both.

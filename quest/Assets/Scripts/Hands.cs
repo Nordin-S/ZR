@@ -85,7 +85,9 @@ public class HandGestures
 {
     bool indexDown, middleDown, fist;
     // Pinches already closed when they couldn't press (tracking returning, a fist opening): not a press until open.
-    bool indexLatched, middleLatched;
+    // The same for a fist once tracking returns: a hand coming off a controller is still curled round it (H4: it
+    // grabbed the panel 0.3 s after the controller was put down).
+    bool indexLatched, middleLatched, fistLatched;
     bool indexFrozen, freezeArmed = true;
     float middleAt, middleX, middleY, middleZ;
     bool scrolling;
@@ -113,7 +115,9 @@ public class HandGestures
         }
 
         bool forming = f.Curl >= Hands.FistFormingCurl;
-        if (fist ? f.Curl <= Hands.FistOpenCurl : f.Curl >= Hands.FistCurl && f.Confident && !indexDown && !middleDown)
+        if (fistLatched && f.Curl <= Hands.FistOpenCurl)
+            fistLatched = false;
+        if (fist ? f.Curl <= Hands.FistOpenCurl : f.Curl >= Hands.FistCurl && f.Confident && !fistLatched && !indexDown && !middleDown)
         {
             fist = !fist;
             if (!fist)
@@ -204,7 +208,7 @@ public class HandGestures
     public HandStep End()
     {
         Reset();
-        indexLatched = middleLatched = true;
+        indexLatched = middleLatched = fistLatched = true;
         released = true;
         return new HandStep { Release = true, Aim = true, Freeze = true };
     }
