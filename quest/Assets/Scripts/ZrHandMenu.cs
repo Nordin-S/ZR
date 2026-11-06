@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Collections.Generic;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -76,10 +78,11 @@ public class ZrHandMenu : MonoBehaviour
     // ConeTopY. With a top of fixed width, a hub far to one side stood partly outside it. Hub-local metres.
     static readonly Vector2 ConeAround = new Vector2(0.3f, 0.12f);
     const float ConeLow = -0.09f, ConeTopY = 0.16f;
-    // Dust in the air round it, lit where the funnel takes it in (zr/HubEmbers): about 6% of the box it lives in is
-    // in the light, so some 700 specks are. The box reaches as high up the funnel as dust shows (DustReach).
-    const int Embers = 12000;
-    const float EmberSize = 0.004f, EmberGlow = 1f, DustReach = 0.85f;
+    // Dust in the air round it, lit where the funnel takes it in (zr/HubEmbers). Each speck lives Epochs x
+    // EpochSeconds at a place in the funnel as it was when the speck appeared, so nearly all are in the light: a
+    // lattice filling a box round the funnel took 12,000 for this density, 24k triangles (W5, 2026-11-06).
+    const int Embers = 1500, Epochs = 8;
+    const float EmberSize = 0.004f, EmberGlow = 1f, EpochSeconds = 0.5f;
     const int ConeSegments = 48;
 
     // Ring discs: their icon (Noto Sans Symbols 2) and the page each opens.
@@ -125,8 +128,10 @@ public class ZrHandMenu : MonoBehaviour
     Mesh cone, beam, flare;
     Material embers;
     GameObject embersObject;
-    // The dust lattice's span: changed only when the funnel no longer fits it, since changing it scatters the dust.
-    Vector3 dustSpan;
+    // The funnel per epoch, for the specks born in it (foot, axis, top x and z each), and the epoch last kept.
+    readonly Vector4[] dustFrames = new Vector4[Epochs * 4];
+    int dustEpoch;
+    bool freshDust;
     bool oldPlace;
     int cards;
     Vector3[] coneVertices, beamVertices = new Vector3[4], flareVertices = new Vector3[4];
@@ -234,6 +239,37 @@ public class ZrHandMenu : MonoBehaviour
         }
         Attach(true);
         root.gameObject.SetActive(false);
+        StartCoroutine(Warm());
+    }
+
+    // The hub's first draw builds its shaders' pipelines and the fonts' glyphs: the first opening stalled 0.6 s
+    // (W5, 2026-11-06). So it is drawn for two frames at the start, too small to see.
+    IEnumerator Warm()
+    {
+        yield return null;
+        Transform eye = rig.centerEyeAnchor;
+        root.SetPositionAndRotation(eye.position + eye.forward * 0.5f, eye.rotation);
+        root.localScale = Vector3.one * 1e-4f;
+        var lights = new[] { coneObject, beamObject, flareObject, embersObject };
+        foreach (var o in lights)
+        {
+            o.transform.position = root.position;
+            o.SetActive(true);
+        }
+        root.gameObject.SetActive(true);
+        rows = pages.Build();
+        Fill();
+        Draw(-1);
+        yield return null;
+        yield return null;
+        foreach (var o in lights)
+        {
+            o.SetActive(false);
+            o.transform.position = Vector3.zero;
+        }
+        root.localScale = Vector3.one * scale;
+        root.gameObject.SetActive(open);
+        Debug.Log("zr: hub drawn once, hidden, to build its shaders");
     }
 
     void Build()
@@ -422,8 +458,45 @@ public class ZrHandMenu : MonoBehaviour
             root.SetParent(null, true);
     }
 
+    // Spec W5: what the open hub adds, from Unity's own counts a second after it shows and after it hides.
+    ProfilerRecorder draws, triangles;
+    float countAt;
+    // W5's measurement (`dev.sh hub-ab`): while this file is on the headset, the open hub is drawn and hidden by
+    // turns, AbSeconds each, so its cost shows at the same view and pose. Looked for once a second.
+    const string AbFile = "hub-ab";
+    const float AbSeconds = 5;
+    bool abOn, abHidden;
+    float abCheck, openedAt = -1, closedAt = -1;
+
+    void OnEnable()
+    {
+        draws = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
+        triangles = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
+    }
+
+    void OnDisable()
+    {
+        draws.Dispose();
+        triangles.Dispose();
+    }
+
     void Update()
     {
+        if (countAt > 0 && Time.time >= countAt)
+        {
+            countAt = 0;
+            Debug.Log($"zr: render with the hub {(open && !abHidden ? "shown" : "hidden")}: {draws.LastValue} draws, {triangles.LastValue} triangles" +
+                (draws.Valid ? "" : " (no draw counter in this build)"));
+        }
+        if (Time.time >= abCheck)
+        {
+            abCheck = Time.time + 1;
+            abOn = System.IO.File.Exists(System.IO.Path.Combine(Application.persistentDataPath, AbFile));
+        }
+        // Stalls round the hub, with when they came: the first opening once stalled 0.6 s (W5, 2026-11-06).
+        if (Time.unscaledDeltaTime > 0.05f && (open || (closedAt >= 0 && Time.time - closedAt < 3)))
+            Debug.Log($"zr: a frame took {Time.unscaledDeltaTime * 1000:F0} ms, the hub " +
+                (open ? $"open {Time.time - openedAt:F1} s" : $"closed {Time.time - closedAt:F1} s"));
         bool controller = OVRInput.IsControllerConnected(OVRInput.Controller.LTouch);
         if (controller != onController)
         {
@@ -447,6 +520,14 @@ public class ZrHandMenu : MonoBehaviour
             Palm();
         if (!open)
             return;
+        bool hide = abOn && (int)((Time.time - openedAt) / AbSeconds) % 2 == 1;
+        if (hide != abHidden)
+        {
+            abHidden = hide;
+            root.gameObject.SetActive(!hide);
+            countAt = Time.time + 1;
+            Debug.Log($"zr: hub A/B {(hide ? "hidden" : "shown")}");
+        }
         if (moving)
         {
             Drag();
@@ -756,6 +837,13 @@ public class ZrHandMenu : MonoBehaviour
             palm.Hide();
         }
         open = on;
+        countAt = Time.time + 1;
+        abHidden = false;
+        freshDust = true;
+        if (on)
+            openedAt = Time.time;
+        else
+            closedAt = Time.time;
         follow.Reset();
         followState = "";
         root.gameObject.SetActive(on);
@@ -868,7 +956,8 @@ public class ZrHandMenu : MonoBehaviour
         var et = new List<int>();
         for (int i = 0; i < Embers; i++)
         {
-            var a = new Vector2(E(), E());
+            // Its epoch slot, and seeds.
+            var a = new Vector2(i % Epochs, E());
             var b = new Vector4(E(), E(), E(), E());
             int at = ev.Count;
             foreach (var corner in new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right })
@@ -959,7 +1048,7 @@ public class ZrHandMenu : MonoBehaviour
         return m;
     }
 
-    /// Tells the dust where the funnel is: its frame, and the box round it the dust lives in.
+    /// Tells the dust where the funnel is now, to light the specks in it, and where it was when each was born.
     void Dust(Vector3 foot, Vector3 topAt, Vector3 x, Vector3 z)
     {
         Vector3 axis = topAt - foot;
@@ -968,19 +1057,20 @@ public class ZrHandMenu : MonoBehaviour
         embers.SetVector("_Inv0", frame.GetRow(0));
         embers.SetVector("_Inv1", frame.GetRow(1));
         embers.SetVector("_Inv2", frame.GetRow(2));
-        // The funnel as high as dust shows: the foot, and the ellipse there.
-        Vector3 top = foot + axis * DustReach;
-        Vector3 reach = new Vector3(Mathf.Sqrt(x.x * x.x + z.x * z.x), Mathf.Sqrt(x.y * x.y + z.y * z.y), Mathf.Sqrt(x.z * x.z + z.z * z.z)) * DustReach;
-        var box = new Bounds(foot, Vector3.zero);
-        box.Encapsulate(top - reach);
-        box.Encapsulate(top + reach);
-        Vector3 need = box.size + Vector3.one * 0.04f;
-        need.x = need.z = Mathf.Max(need.x, need.z);
-        for (int i = 0; i < 3; i++)
-            if (need[i] > dustSpan[i] || need[i] < dustSpan[i] - 0.25f)
-                dustSpan[i] = need[i] + 0.08f;
-        embers.SetVector("_Box", box.center);
-        embers.SetVector("_Span", dustSpan);
+        float epochs = Time.time / EpochSeconds;
+        int now = Mathf.FloorToInt(epochs);
+        // Just shown: every epoch's specks in the funnel as it is.
+        int from = freshDust ? now - Epochs + 1 : Mathf.Max(dustEpoch + 1, now - Epochs + 1);
+        freshDust = false;
+        for (int e = from; e <= now; e++)
+        {
+            int k = 4 * (((e % Epochs) + Epochs) % Epochs);
+            (dustFrames[k], dustFrames[k + 1], dustFrames[k + 2], dustFrames[k + 3]) = (foot, axis, x, z);
+        }
+        dustEpoch = now;
+        embers.SetVectorArray("_Frames", dustFrames);
+        embers.SetFloat("_Epoch", now);
+        embers.SetFloat("_Phase", epochs - now);
         embers.SetFloat("_Size", EmberSize * scale);
     }
 
@@ -989,7 +1079,7 @@ public class ZrHandMenu : MonoBehaviour
     void Light()
     {
         Vector3 foot = default;
-        bool shown = !onController && ZrWristDevice.Face(out foot, out _);
+        bool shown = !abHidden && !onController && ZrWristDevice.Face(out foot, out _);
         coneObject.SetActive(shown);
         beamObject.SetActive(shown);
         flareObject.SetActive(shown);
