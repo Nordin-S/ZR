@@ -276,6 +276,9 @@ Goal: replace Quickshell's role inside VR, under user control.
       switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
   - [x] The menu itself (tap left menu button; an overlay layer that takes the ray from panels behind it) with
         Console on/off and the window switcher, verified on the headset 2026-10-28. Theme still to come
+  - Since P6 hands slice 3 (2026-11-06) the wrist hub is this menu, with hands and controllers alike, and the
+    overlay menu is gone. Theme there (Settings) only switches between the desktop's theme and zr's own look.
+    Still open: picking and editing panel themes from `ZrPanelTheme` assets (noted 2026-11-07)
 - [x] `~/.config/zr/policy.toml`: deny rules by app_id/title regex, built-in rules without a file; every other
       window listed, only shown ones streamed (wire v6: WINDOW state closed / listed / shown). Shell-module
       exposure follows with the modules. Denied windows verified 2026-10-28 with a scripted headset against the
@@ -293,7 +296,9 @@ test moved to the final checks at the end of the roadmap (user's call, 2026-10-2
 
 Later, with the VR UI polish: the hand menu's main page as a dashboard the user arranges, a futuristic wrist hub.
 Modules (status, media, windows, tray, notifications) as tiles dragged into place with the ray, layout kept by
-zr-host like panel layouts.
+zr-host like panel layouts. The wrist hub now exists (slice 3 below); the rest of this is in its spec's Future
+work: tiles arranged by dragging, a laptop tile (CPU, memory, temperature; a new `system` status module), media
+artwork, pinning the hub in the world, fingertip typing on the VR keyboard, icons on the Apps page and the tray.
 
 Hands and the wrist hub (the user's call, 2026-11-05): spec in
 `docs/wrist-menu-feature/Hands and Wrist Hub — Implementation Spec.md`, look in `wrist hub concept.png`.
@@ -504,7 +509,12 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       unbaked and the baked meshes' UVs are unchanged).
       Parked 2026-11-04 at the user's call, to go on with the roadmap; taken up before the P8 exit test:
   - [ ] GPU load at render scale 0.8 (the 6.8-7.1 ms MISS above was at 1.0; since then the core's rings draw live
-        probe reflections and the orb's board and flares are new, so it needs measuring again)
+        probe reflections and the orb's board and flares are new, so it needs measuring again). Seen 2026-11-06
+        (P6 W5): looking straight down into the core the app runs 77 fps, 10.7 ms app GPU, with nothing streamed
+        (`logs/look-20261106-221539/`), so the core is the view to cut for
+  - [ ] Stale frames at 90 Hz with 6 panels: 0.8 a second with the wrist hub hidden, 1.7 shown, max 4 in a second
+        (P6 W5, `logs/multi-20261106-221814/`). The exit's "stable 90 Hz" needs their cause found, the baseline's
+        first
   - [ ] The 8K render of the space sky (on the headset at 4K until then)
   - [ ] The 6-panel measurement in the Hub at 90 Hz (the P8 exit criterion), with `./dev.sh multi 6`
   - [ ] The final full bake, last, once the scene is done (the orb is unbaked and the baked meshes' UVs are
@@ -628,7 +638,8 @@ host side exists; the work is mostly on the headset plus one wire message carryi
       thread; an unreadable file is kept as `.bad`), Forget words on the panel rebuilds the trie without them (2 more
       tests, 55 pass; on the headset 8 words came back after an app restart). Typing into a browser (Chromium) tried
       on the headset, prose habits on. The settings file waits for a settings UI: nothing would write it. Still
-      to do: audio, letter crossfade, strictHands, the hand-menu entry, frame drops while typing)
+      to do: audio, letter crossfade, strictHands, the hand-menu entry, frame drops while typing. The hand menu is
+      the wrist hub since P6 hands slice 3, so the entry goes there (noted 2026-11-07))
 
 **Exit:** the spec's acceptance criteria, typing into a streamed terminal and browser from VR.
 
@@ -654,7 +665,12 @@ Once the phases are through, go back over every part and refine it. Collected as
   into an RGBA texture on Unity's render thread, synced by the buffers' fences (Unity's shaders can't sample the
   decoder's format). Less sharp than a layer: the window is resampled into the eye buffer at render scale 0.8
 - Hand menu and console look like a first draft (flat rows, legacy font, size and tilt guessed): take the VR UI
-  to a high-end, AAA look once the P6 modules are in, together with theme sync
+  to a high-end, AAA look once the P6 modules are in, together with theme sync. The hand menu got its look as the
+  wrist hub (P6 hands slice 3); the console and the panel-side UI haven't
+- Stray pinch clicks while typing on the laptop with hands tracked: the W2 typing run (P6 hands slice 2) made 10
+  clicks wherever the ray happened to point. Not a false summon, so outside W2, but a click into a window
+- No look capture of the wrist hub's final look: the one kept for W6 (`logs/look-20261106-205626/`) is from before
+  the dust in the funnel and the dropped orbits, motes and globe
 
 ## Final checks (end of the roadmap)
 Exit tests moved here to run once, together, on the finished system:
