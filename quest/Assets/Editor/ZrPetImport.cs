@@ -31,6 +31,9 @@ public static class ZrPetImport
         // An avatar of its own, or the model gets no Animator and nothing plays.
         model.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
         model.importAnimation = true;
+        // Every baked key kept: keyframe reduction's error, small per bone, adds up down the legs and tail into
+        // jitter, and the clips are small.
+        model.animationCompression = ModelImporterAnimationCompression.Off;
         model.clipAnimations = model.defaultClipAnimations.Select(c =>
         {
             // Blender names a take "<armature>|<action>".

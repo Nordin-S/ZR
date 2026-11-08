@@ -650,6 +650,14 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         curving and leaning into turns, spring tail and ears (ARCHITECTURE decisions, Pet animation). Seen in the
         editor's play mode (follow, settle facing the user, sit down, stand up before walking); the look on the
         headset is the user's call.
+        On the headset the user saw jitter and snapping, and the pet erratic once at their feet. Measured: the
+        capture is clean (held poses within 0.7 mm of their own smoothing); the snaps were the retarget's. The tail
+        floor fix switched bone by bone (to 210,000 deg/s^2), now a continuous blend from carried to laid on the
+        floor (~11,000), and the solved poses are smoothed over time (a 1-frame Gaussian), which halved the legs';
+        the front paws now flick less sharply than the dog's own. Import keeps every key; switches ease without
+        overshoot. Erratic by the user: its spot moved with their head's yaw and their leaning; now it stays put
+        1.8 m from them and out of the front 35 degrees of their smoothed facing, the reflexes pick their target
+        once, and every move is logged with its reason.
         Step 2: COMPANION on the wire, state and the event log in zr-host, desktop events and Investigate
         (N3, N4, N6). Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)

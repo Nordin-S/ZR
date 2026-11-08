@@ -23,8 +23,16 @@ public class ZrPet : MonoBehaviour
 {
     public ZrPetKind kind;
 
-    // Where it settles relative to the user: beside them, a little behind, out of the way of what's in front.
-    const float Beside = 1.1f, Behind = 0.3f;
+    // Where it settles relative to the user: this far from them, and if it is in front of them (within InFront
+    // degrees of where they have been facing), round to their side (ToSide degrees off it), out of the way of what's
+    // ahead; far enough round that their facing swinging back and forth doesn't bring it in front again.
+    const float Beside = 1.1f, InFront = 35, ToSide = 85;
+    // Anywhere this near and far from the user is as good as beside them: it stays put, rather than moving each time
+    // they turn their head.
+    const float NearUser = 0.8f, FarUser = 1.8f;
+    // The user's place and facing as it settles by, smoothed over this many seconds, so their head leaning, looking
+    // down at it or glancing round doesn't move it.
+    const float UserSmoothing = 1, FacingSmoothing = 3;
     // It looks for a new spot only once the old one is this far off (metres), so it doesn't shuffle.
     const float Resettle = 0.7f;
     // Its own room on the walk area: off the core's ledge and the parapet by this much more than the user's eyes.
@@ -40,8 +48,12 @@ public class ZrPet : MonoBehaviour
     const float TurnWalking = 200, TurnTrotting = 110, Accel = 1.5f, Decel = 2f;
     // Facing something, the most it is off before it turns to it, standing; settled, before it gets up to turn.
     const float FacedDegrees = 10, TurnAround = 120;
-    // How fast a switched clip's difference dies away (inertialization), per second: gone in about half a second.
+    // How fast a switched clip's difference dies away (inertialization), per second: gone in about half a second,
+    // easing out without overshoot.
     const float Ease = 10;
+    // Stepping round on the spot keeps going this long after the turn, so it doesn't flick between stepping and
+    // standing.
+    const float StepHold = 0.3f;
     // Turning, its back curves this many degrees per degree a second, and it leans this many per (degree a second
     // times metre a second).
     const float Curve = 0.15f, Lean = 0.1f;
@@ -83,15 +95,21 @@ public class ZrPet : MonoBehaviour
     Posture changingTo;
     float pace, yawRate, lastYaw;  // pace: metres a second it walks now
     bool turning;  // stepping round on the spot
+    float steppedAt = -1;
+    Vector3 userSmooth, facingSmooth;
+    bool haveUser;
+    Vector3? away;  // where a reflex is taking it, fixed for the episode
+    Vector3? greetAt;  // where it greets the user, fixed when the greeting starts
+    Vector3 lastGoal;
 
-    // Inertialization: each bone's pose as shown the last two frames, and the eased difference since the last switch.
+    // Inertialization: each bone's pose as shown last frame, and the difference at the last switch, easing out.
     Transform[] bones;
     Transform hips, spine, chest;
-    Quaternion[] shown, shownBefore;
-    Vector3[] offset, offsetSpeed;
-    Vector3 hipsShown, hipsShownBefore, hipsOffset, hipsOffsetSpeed;
+    Quaternion[] shown;
+    Vector3[] offset;
+    Vector3 hipsShown, hipsOffset;
     bool switched, haveShown;
-    float since, lastStep = 1f / 72;
+    float since;
 
     // Springs: tail and ears, root to tip; each bone's tip in the world, trailing where the clip puts it.
     class Spring
@@ -127,9 +145,7 @@ public class ZrPet : MonoBehaviour
         }
         bones = GetComponentInChildren<SkinnedMeshRenderer>().bones;
         shown = new Quaternion[bones.Length];
-        shownBefore = new Quaternion[bones.Length];
         offset = new Vector3[bones.Length];
-        offsetSpeed = new Vector3[bones.Length];
         AddSprings();
         BuildNavMesh();
         Animate();
@@ -280,7 +296,18 @@ public class ZrPet : MonoBehaviour
     {
         turning = false;
         Vector3 eye = rig.centerEyeAnchor.position;
-        Vector3 user = new Vector3(eye.x, transform.position.y, eye.z);
+        Vector3 head = new Vector3(eye.x, transform.position.y, eye.z);
+        Vector3 facing = rig.centerEyeAnchor.forward;
+        facing.y = 0;
+        if (!haveUser)
+        {
+            userSmooth = head;
+            facingSmooth = facing;
+            haveUser = true;
+        }
+        userSmooth = Vector3.Lerp(userSmooth, head, 1 - Mathf.Exp(-Time.deltaTime / UserSmoothing));
+        facingSmooth = Vector3.Lerp(facingSmooth, facing, 1 - Mathf.Exp(-Time.deltaTime / FacingSmoothing));
+        Vector3 user = userSmooth;
         Senses(eye);
         if (Time.time >= thinkAt)
         {
@@ -303,6 +330,7 @@ public class ZrPet : MonoBehaviour
                 pose = null;
                 wandering = false;
                 exploreUntil = 0;
+                greetAt = null;
                 Debug.Log($"zr: pet {b.ToString().ToLowerInvariant()} (energy {mind.Energy:F2}, curiosity {mind.Curiosity:F2}, " +
                           $"affection {mind.Affection:F2}, play {mind.Play:F2})");
             }
@@ -374,23 +402,35 @@ public class ZrPet : MonoBehaviour
         Episode(ref wayStart, inWay, "in the line to the working panel");
         float toUser = Vector3.Distance(user, transform.position);
         Episode(ref feetStart, toUser < Feet, "by the user's feet");
+        // Each episode picks where to go once and goes there; a new place only once there and still in the way.
         if (inWay)
         {
-            // Sideways off the line, to the side it is already on.
-            Vector3 line = panel.transform.position - eye;
-            Vector3 side = Vector3.Cross(Vector3.up, new Vector3(line.x, 0, line.z)).normalized;
-            if (Vector3.Dot(transform.position - user, side) < 0)
-                side = -side;
-            Go(transform.position + side * 0.8f, kind.walkSpeed * 1.5f);
+            if (away == null || !Moving)
+            {
+                // Sideways off the line, to the side it is already on.
+                Vector3 line = panel.transform.position - eye;
+                Vector3 side = Vector3.Cross(Vector3.up, new Vector3(line.x, 0, line.z)).normalized;
+                if (Vector3.Dot(transform.position - user, side) < 0)
+                    side = -side;
+                away = transform.position + side * 0.8f;
+                Go(away.Value, kind.walkSpeed * 1.5f, "out of the line to the working panel");
+            }
             return true;
         }
-        if (toUser < Feet + 0.1f)
+        if (toUser < Feet)
         {
-            Vector3 away = transform.position - user;
-            away.y = 0;
-            Go(transform.position + (away.sqrMagnitude > 1e-4f ? away.normalized : transform.forward) * 0.7f, kind.walkSpeed);
+            if (away == null || !Moving)
+            {
+                Vector3 from = transform.position - user;
+                from.y = 0;
+                away = user + (from.sqrMagnitude > 1e-4f ? from.normalized : -transform.forward) * Beside;
+                Go(away.Value, kind.walkSpeed, "off the user's feet");
+            }
             return true;
         }
+        if (away != null && Moving)
+            return true;  // finishing the move aside
+        away = null;
         return false;
     }
 
@@ -407,12 +447,10 @@ public class ZrPet : MonoBehaviour
 
     void Behave(Vector3 user, Vector3 eye)
     {
-        Vector3 forward = rig.centerEyeAnchor.forward;
-        forward.y = 0;
-        forward = forward.sqrMagnitude > 1e-4f ? forward.normalized : Vector3.forward;
+        Vector3 forward = facingSmooth.sqrMagnitude > 1e-4f ? facingSmooth.normalized : Vector3.forward;
         Vector3 right = Vector3.Cross(Vector3.up, forward);
         float side = Vector3.Dot(transform.position - user, right) >= 0 ? 1 : -1;
-        Vector3 besideUser = user + right * side * Beside - forward * Behind;
+        Vector3 besideUser = SettleSpot(user, forward, side);
         lookAt = null;
         Ears(null);
         bool wag = false;
@@ -438,8 +476,8 @@ public class ZrPet : MonoBehaviour
                 Ears(mind.Current == B.Sleep ? "ears_flat" : null);
                 break;
             case B.Greet:
-                Vector3 greet = user + (forward * 0.7f + right * side * 0.5f);
-                Settle(greet, side, user, kind.trotSpeed);
+                greetAt ??= user + (forward * 0.7f + right * side * 0.5f);
+                Settle(greetAt.Value, side, user, kind.trotSpeed);
                 lookAt = eye;
                 wag = true;
                 Ears("ears_perk");
@@ -454,7 +492,7 @@ public class ZrPet : MonoBehaviour
                 // To a spot on the deck, half the time the rail; there it sits and looks out, then on to the next.
                 if (!wandering)
                 {
-                    Go(Wander(user), kind.walkSpeed);
+                    Go(Wander(user), kind.walkSpeed, "explore");
                     wandering = true;
                 }
                 else if (!Moving && exploreUntil == 0)
@@ -486,7 +524,7 @@ public class ZrPet : MonoBehaviour
                         pose = null;
                         playStep++;
                         Vector3 around = Quaternion.Euler(0, playStep * 90, 0) * (right * side);
-                        Go(user + around * 1.0f, kind.trotSpeed);
+                        Go(user + around * 1.0f, kind.trotSpeed, "play");
                     }
                     else if (pose == null && Faced(user))
                         pose = "play_bow";
@@ -494,6 +532,24 @@ public class ZrPet : MonoBehaviour
                 break;
         }
         tailWeight = Mathf.MoveTowards(tailWeight, wag ? 1 : 0, Time.deltaTime * 2);
+    }
+
+    // Where to settle by the user: where it is, if that is a comfortable distance and not in front of them; else on
+    // the line from them to it at Beside, turned round to their side if that is in front.
+    Vector3 SettleSpot(Vector3 user, Vector3 forward, float side)
+    {
+        Vector3 from = transform.position - user;
+        from.y = 0;
+        float d = from.magnitude;
+        if (d < 1e-3f)
+            from = -forward;
+        float bearing = Vector3.SignedAngle(forward, from, Vector3.up);
+        bool inFront = Mathf.Abs(bearing) < InFront;
+        if (d >= NearUser && d <= FarUser && !inFront)
+            return transform.position;
+        if (inFront)
+            from = Quaternion.AngleAxis(side * ToSide, Vector3.up) * forward;
+        return user + from.normalized * Beside;
     }
 
     // To a spot near `want`, on the NavMesh and out of the way, going again only once the spot moved far enough.
@@ -511,7 +567,7 @@ public class ZrPet : MonoBehaviour
             if (Vector3.Distance(hit.position, transform.position) > 0.15f)
             {
                 spot = hit.position;
-                Go(spot, speed);
+                Go(spot, speed, mind.Current.ToString().ToLowerInvariant());
                 settled = false;
                 pose = null;
                 return;
@@ -539,10 +595,18 @@ public class ZrPet : MonoBehaviour
         return transform.position;
     }
 
-    void Go(Vector3 to, float speed)
+    void Go(Vector3 to, float speed, string why)
     {
         if (!NavMesh.SamplePosition(to, out var hit, 1f, NavMesh.AllAreas))
             return;
+        if (Vector3.Distance(hit.position, lastGoal) > 0.3f)
+        {
+            // Where it goes and why, to see on the headset's log what makes it move.
+            var u = userSmooth;
+            Debug.Log($"zr: pet goes {Vector3.Distance(transform.position, hit.position):F2} m ({why}), " +
+                      $"{Vector3.Distance(u, hit.position):F2} m from the user, it was {Vector3.Distance(u, transform.position):F2}");
+            lastGoal = hit.position;
+        }
         agent.speed = speed;
         agent.SetDestination(hit.position);
         pose = null;
@@ -610,13 +674,15 @@ public class ZrPet : MonoBehaviour
                 bool trot = pace > (playing == "trot" ? mid - 0.05f : mid + 0.05f);
                 Play(trot ? "trot" : "walk", pace / (trot ? kind.trotSpeed : kind.walkSpeed));
             }
-            else if (turning)
+            else if (turning || Time.time - steppedAt < StepHold)
                 Play("walk", 0.5f);
             else if (posture == Posture.Stand)
                 Play(pose != null && PostureOf(pose) == Posture.Stand ? pose : "idle");
             else
                 Play(posture.ToString().ToLowerInvariant());
         }
+        if (turning)
+            steppedAt = Time.time;
         posedFor = playing == was ? posedFor + Time.deltaTime : 0;
     }
 
@@ -680,44 +746,35 @@ public class ZrPet : MonoBehaviour
         Swing();
     }
 
-    // The pose shown last eased into the clip just switched to: their difference per bone, and how fast the old pose
-    // was moving, decaying together as a critically damped spring, so the old motion carries on into the new.
+    // The pose shown last eased into the clip just switched to: their difference per bone decays as a critically
+    // damped spring from rest. (Starting it with the old pose's motion carried a leg's swing on past the new clip's
+    // and back: twitches on the headset.)
     void Inertialize()
     {
-        float dt = Mathf.Max(Time.deltaTime, 1e-4f);
         if (switched)
         {
             switched = false;
             since = 0;
             for (int i = 0; i < bones.Length; i++)
-            {
                 offset[i] = Vector(shown[i] * Quaternion.Inverse(bones[i].localRotation));
-                offsetSpeed[i] = Vector3.ClampMagnitude(Vector(shown[i] * Quaternion.Inverse(shownBefore[i])) / lastStep, 10);
-            }
             hipsOffset = hipsShown - hips.localPosition;
-            hipsOffsetSpeed = Vector3.ClampMagnitude((hipsShown - hipsShownBefore) / lastStep, 1);
         }
-        float decay = Mathf.Exp(-Ease * since);
-        if (decay > 1e-3f)
+        float ease = (1 + Ease * since) * Mathf.Exp(-Ease * since);
+        if (ease > 1e-3f)
         {
             for (int i = 0; i < bones.Length; i++)
             {
-                Vector3 x = (offset[i] + (offsetSpeed[i] + Ease * offset[i]) * since) * decay;
+                Vector3 x = offset[i] * ease;
                 float a = x.magnitude;
                 if (a > 1e-5f)
                     bones[i].localRotation = Quaternion.AngleAxis(a * Mathf.Rad2Deg, x / a) * bones[i].localRotation;
             }
-            hips.localPosition += (hipsOffset + (hipsOffsetSpeed + Ease * hipsOffset) * since) * decay;
+            hips.localPosition += hipsOffset * ease;
         }
-        since += dt;
+        since += Time.deltaTime;
         for (int i = 0; i < bones.Length; i++)
-        {
-            shownBefore[i] = haveShown ? shown[i] : bones[i].localRotation;
             shown[i] = bones[i].localRotation;
-        }
-        hipsShownBefore = haveShown ? hipsShown : hips.localPosition;
         hipsShown = hips.localPosition;
-        lastStep = dt;
         haveShown = true;
     }
 

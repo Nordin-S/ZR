@@ -558,7 +558,8 @@ def mocap(blend, folder, out=None, only=None):
     targets = leg_ik(a)
 
     def put(p):
-        pose = {b: Matrix(m.tolist()) for b, m in body.finish(p).items()}
+        body.clamp(p)
+        pose = {b: Matrix(m.tolist()) for b, m in body.pose(p).items()}
         for pb in pbs:
             pb.rotation_mode = "QUATERNION"
             if pb.name in pose:
@@ -621,6 +622,9 @@ def mocap(blend, folder, out=None, only=None):
         for p in poses:
             body.place(p)
         speed = mc.lock(poses, 1 / FPS, loops, kind == "stride")
+        for p in poses:
+            body.fit(p)
+        poses = mc.settle(poses, loops)
         if loops:
             poses.append(poses[0])
         samples, worst = [], {}

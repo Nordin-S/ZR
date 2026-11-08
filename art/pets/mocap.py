@@ -308,15 +308,14 @@ def stride_period(take, a, b):
 class Body:
     """The pet's rig, posed from a Pose: the torso and tail turned as the dog's, each paw placed from its own shoulder
     or hip as the dog's is, scaled by the leg (the pet's legs stand differently under it: its front paws ahead of the
-    shoulders, the dog's behind), then planted paws held still (lock), legs kept within reach, and each tail bone
-    lifted with the rest of the tail until it clears the floor by the tail's thickness there, the curl
-    rolling over onto its side when the base meets the floor.
+    shoulders, the dog's behind), then planted paws held still (lock), legs kept within reach, and the tail laid on
+    the floor as far as the hips would sink it into it (fit).
 
     rest: bone -> its 4x4 rest matrix in the rig's space; parents: bone -> parent or None; legs: leg -> (upper,
     lower, paw); lengths: bone -> length; tail_radius: tail bone -> the tail's thickness round it."""
 
     REACH = 0.97  # of a leg's length, the most it is asked to reach: straighter snaps
-    ROLL, ROLL_FULL = 90, 40  # degrees the tail's curl rolls over, once its base is lifted this far off the floor
+    SINK = 0.12  # metres the carried tail would sink into the floor where it is laid on it fully
 
     def __init__(self, rig, rest, parents, legs, lengths, tail_radius, chain):
         self.rig, self.rest, self.parents, self.legs, self.chain = rig, rest, parents, legs, chain
@@ -325,6 +324,13 @@ class Body:
         self.reach = {leg: self.REACH * (lengths[u] + lengths[l]) for leg, (u, l, _) in legs.items()}
         self.tail_radius = tail_radius
         self.tail = [b for b in chain if b.startswith("tail.")]
+        # The roll that lays the curl to the pet's left (+y), about the first bone's length.
+        for angle in (math.pi / 2, -math.pi / 2):
+            self.roll = _axis_angle(np.array([0, 1.0, 0]), angle)
+            laid = self.laid(np.array([0, 0, 0.3]))
+            tip = sum(laid[b][:, 1] * lengths[b] for b in self.tail)
+            if tip[1] > 0:
+                break
 
     def pose(self, p):
         out = {}
@@ -352,8 +358,8 @@ class Body:
             tilt = between(ref_joint - ref_toe, joint - toe)
             p.feet[leg] = (toes + tilt @ (rig.rest_joint[leg] - rig.rest_toe[leg]), toes)
 
-    def finish(self, p):
-        """p's legs kept within reach and its tail off the floor; the bones' 4x4 matrices in the rig's space."""
+    def clamp(self, p):
+        """p's legs kept within reach: a wrist or hock too far from its shoulder or hip pulled in, the toes with it."""
         pose = self.pose(p)
         for leg in self.legs:
             root = self.root(pose, leg)
@@ -363,38 +369,67 @@ class Body:
             if over > 0:
                 shift = -d / np.linalg.norm(d) * over
                 p.feet[leg] = (joint + shift, toes + shift)
-        for k, b in enumerate(self.tail):
-            if self._end(pose, b)[2] >= self.tail_radius[b]:
-                continue
-            d = pose[b][:3, 1]
-            axis = np.cross(d, [0, 0, 1.0])
-            axis = axis / np.linalg.norm(axis) if np.linalg.norm(axis) > 1e-6 else np.array([0, 1.0, 0])
-            turn = dict(p.turn)
-            lo, hi = 0.0, math.pi / 2
-            for _ in range(14):
-                mid = (lo + hi) / 2
-                self._lift(p, turn, self.tail[k:], axis, mid)
-                if self._end(self.pose(p), b)[2] < self.tail_radius[b]:
-                    lo = mid
-                else:
-                    hi = mid
-            self._lift(p, turn, self.tail[k:], axis, hi)
-            if k == 0:
-                # The base pressed onto the floor: the curl beyond it rolls over onto its side, round the pet's
-                # left, as a fox's tail wraps its feet, the more the harder it is pressed.
-                pose = self.pose(p)
-                roll = math.radians(self.ROLL) * min(1.0, hi / math.radians(self.ROLL_FULL))
-                self._lift(p, dict(p.turn), self.tail[1:], -pose[b][:3, 1], -roll)
-            pose = self.pose(p)
-        return pose
+
+    def fit(self, p):
+        """p's legs kept within reach and its tail off the floor: the tail as the hips carry it, blended toward it laid
+        on the floor (laid) the deeper the carried tail would sink into it, so it never snaps from frame to frame."""
+        self.clamp(p)
+        pose = self.pose(p)
+        depth = max(self.tail_radius[b] - self._end(pose, b)[2] for b in self.tail)
+        g = min(max(depth / self.SINK, 0.0), 1.0)
+        g = g * g * (3 - 2 * g)
+        if g <= 0:
+            return
+        laid = self.laid(pose[self.tail[0]][:3, 3])
+        for b in self.tail:
+            carried = p.turn[b] @ self.rest[b][:3, :3]
+            p.turn[b] = frac(laid[b] @ carried.T, g) @ p.turn[b]
+
+    def laid(self, root):
+        """The tail laid on the floor from root, each bone's rotation: its first bone running straight back down to
+        the floor's height of the thickest part, the curl beyond as at rest but rolled flat onto its side, round the
+        pet's left, as a fox's wraps its feet."""
+        first = self.tail[0]
+        length = self.lengths[first]
+        drop = min(max(root[2] - max(self.tail_radius.values()), 0.0), length * 0.95)
+        y = np.array([-math.sqrt(length ** 2 - drop ** 2), 0, -drop]) / length
+        x = np.array([0, 1.0, 0])  # crosswise, level: the curl's plane once rolled
+        x = x - y * (x @ y)
+        x /= np.linalg.norm(x)
+        base = np.column_stack([x, y, np.cross(x, y)])
+        rest1 = self.rest[first][:3, :3]
+        return {b: base @ self.roll @ rest1.T @ self.rest[b][:3, :3] for b in self.tail}
 
     def _end(self, pose, b):
         return (pose[b] @ np.array([0, self.lengths[b], 0, 1]))[:3]
 
-    def _lift(self, p, turn, bones, axis, angle):
-        r = _axis_angle(axis, angle)
-        for b in bones:
-            p.turn[b] = r @ turn[b]
+
+def settle(poses, cyclic, sigma=1.0):
+    """The poses smoothed over time, a Gaussian of sigma frames, round the loop when cyclic: what the fitting steps
+    leave of sudden turns and kinks (legs pulled into reach, paws locked and let go) is eased out."""
+    n = len(poses)
+    r = int(math.ceil(2.5 * sigma))
+    w = [math.exp(-0.5 * (k / sigma) ** 2) for k in range(-r, r + 1)]
+
+    def near(i):
+        for k, wk in zip(range(-r, r + 1), w):
+            j = i + k
+            if cyclic:
+                yield poses[j % n], wk
+            elif 0 <= j < n:
+                yield poses[j], wk
+
+    out = []
+    for i in range(n):
+        ws = list(near(i))
+        total = sum(wk for _, wk in ws)
+        q = Pose.__new__(Pose)
+        q.__dict__.update(poses[i].__dict__)
+        q.turn = {b: orthonormal(sum(wk * x.turn[b] for x, wk in ws)) for b in poses[i].turn}
+        q.hips = sum(wk * x.hips for x, wk in ws) / total
+        q.feet = {leg: tuple(sum(wk * x.feet[leg][k] for x, wk in ws) / total for k in (0, 1)) for leg in poses[i].feet}
+        out.append(q)
+    return out
 
 
 def lock(poses, dt, cyclic, moving):
