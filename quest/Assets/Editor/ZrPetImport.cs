@@ -4,18 +4,28 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// The fox from art/pets/fox.py export (Assets/Pets/Fox/Fox.fbx) made ready: its clips named by the names every kind
-/// shares and looped or not, its material (zr/Fox), its kind (Fox.asset), and the fox placed in the Hub. Rerunnable
-/// after each export: zr -> Import Pet Fox.
+/// shares and looped or not, its sounds (art/pets/sounds.py), its material (zr/Fox), its kind (Fox.asset), and the fox
+/// placed in the Hub and the Void (with a walk area of its own there). Rerunnable after each export: zr -> Import Pet
+/// Fox.
 public static class ZrPetImport
 {
     const string Dir = "Assets/Pets/Fox/";
     const string Hub = "Assets/Environments/Hub/Hub.unity";
+    const string Void = "Assets/Environments/Void/Void.unity";
+    // The Void's floor goes on for ever, so the pet gets a deck of its own round where the user stands, the user
+    // still kept where they stand (ZrWalkArea.user).
+    const float VoidDeck = 3.5f;
     // Played once, the moves from one posture to another and the accents; the others loop (art/pets/mocap.py and
     // fox.py CLIPS).
     static readonly string[] Once = { "sit_down", "stand_up", "sit_to_lie", "lie_to_sit", "lie_down", "get_up",
                                       "look_around", "play_bow", "stretch" };
     // On the deck, side on to the deck viewpoint (Look.txt `deck`, `fox`) with its nose to the right, as in the concept.
     static readonly Vector3 Place = new Vector3(-0.6f, 0, -4.6f);
+    // In the Void, ahead and to the right of the user, facing them.
+    static readonly Vector3 VoidPlace = new Vector3(1.0f, 0, 1.5f);
+    // Its sounds under the shared names.
+    static readonly (string, string)[] Sounds = { ("chirp", "FoxChirp"), ("query", "FoxQuery"), ("content", "FoxContent"),
+                                                  ("sigh", "FoxSigh") };
 
     [MenuItem("zr/Import Pet Fox")]
     static void Menu() => Debug.Log(Import());
@@ -72,15 +82,51 @@ public static class ZrPetImport
         // The toe bones' lengths, from fox.py FRONT and HIND: the ball of the foot to the toes' tip.
         kind.frontToes = 0.041f;
         kind.hindToes = 0.048f;
+        foreach (var (name, file) in Sounds)
+        {
+            var sound = (AudioImporter)AssetImporter.GetAtPath(Dir + "Sounds/" + file + ".wav");
+            var settings = sound.defaultSampleSettings;
+            // Short and played at once: decoded on load, so the first doesn't wait on a decoder.
+            settings.loadType = AudioClipLoadType.DecompressOnLoad;
+            sound.defaultSampleSettings = settings;
+            sound.forceToMono = true;
+            sound.SaveAndReimport();
+        }
+        kind.sounds = Sounds.Select(s => new ZrPetKind.Sound
+            { name = s.Item1, clip = AssetDatabase.LoadAssetAtPath<AudioClip>(Dir + "Sounds/" + s.Item2 + ".wav") }).ToArray();
         EditorUtility.SetDirty(kind);
         AssetDatabase.SaveAssets();
 
-        var scene = EditorSceneManager.OpenScene(Hub);
-        var pet = scene.GetRootGameObjects().FirstOrDefault(g => g.name == "Pet") ?? new GameObject("Pet");
-        pet.transform.SetPositionAndRotation(Place, Quaternion.LookRotation(Vector3.right));
+        var skin = PlaceIn(Hub, Place, Quaternion.LookRotation(Vector3.right), kind, material, out var pet, out var body);
+        // Its nose should point along the Pet's forward: the head bone ahead of the hips there.
+        var head = body.GetComponentsInChildren<Transform>().First(t => t.name == "head");
+        var hips = body.GetComponentsInChildren<Transform>().First(t => t.name == "hips");
+        Vector3 nose = pet.transform.InverseTransformPoint(head.position) - pet.transform.InverseTransformPoint(hips.position);
+        // Read before the Void's scene replaces the Hub's.
+        string done = $"fox: {clips.Length} clips ({string.Join(", ", kind.clips.Select(c => c.name + (c.clip.isLooping ? "" : " once")))}); " +
+                      $"{kind.sounds.Count(s => s.clip != null)} sounds; " +
+                      $"{skin.sharedMesh.vertexCount} vertices, {skin.sharedMesh.triangles.Length / 3} triangles, {skin.bones.Length} bones, " +
+                      $"size {skin.sharedMesh.bounds.size}; head from hips in the pet's frame {nose}";
+        PlaceIn(Void, VoidPlace, Quaternion.LookRotation(-VoidPlace), kind, material, out _, out _);
+        return done;
+    }
+
+    // The fox in that environment's scene, at `at`, made afresh from the model; the Void gets its walk area.
+    static SkinnedMeshRenderer PlaceIn(string path, Vector3 at, Quaternion facing, ZrPetKind kind, Material material,
+                                     out GameObject pet, out GameObject body)
+    {
+        var scene = EditorSceneManager.OpenScene(path);
+        if (path == Void && !scene.GetRootGameObjects().Any(g => g.GetComponentInChildren<ZrWalkArea>() != null))
+        {
+            var deck = new GameObject("PetDeck").AddComponent<ZrWalkArea>();
+            deck.radius = VoidDeck;
+            deck.user = false;
+        }
+        pet = scene.GetRootGameObjects().FirstOrDefault(g => g.name == "Pet") ?? new GameObject("Pet");
+        pet.transform.SetPositionAndRotation(at, facing);
         foreach (Transform child in pet.transform.Cast<Transform>().ToList())
             Object.DestroyImmediate(child.gameObject);
-        var body = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(Dir + "Fox.fbx"),
+        body = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(Dir + "Fox.fbx"),
                                                                pet.transform);
         body.transform.localPosition = Vector3.zero;
         body.transform.localRotation = Quaternion.identity;
@@ -91,13 +137,6 @@ public static class ZrPetImport
         (pet.GetComponent<ZrPet>() ?? pet.AddComponent<ZrPet>()).kind = kind;
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene);
-
-        // Its nose should point along the Pet's forward: the head bone ahead of the hips there.
-        var head = body.GetComponentsInChildren<Transform>().First(t => t.name == "head");
-        var hips = body.GetComponentsInChildren<Transform>().First(t => t.name == "hips");
-        Vector3 nose = pet.transform.InverseTransformPoint(head.position) - pet.transform.InverseTransformPoint(hips.position);
-        return $"fox: {clips.Length} clips ({string.Join(", ", kind.clips.Select(c => c.name + (c.clip.isLooping ? "" : " once")))}); " +
-               $"{skin.sharedMesh.vertexCount} vertices, {skin.sharedMesh.triangles.Length / 3} triangles, {skin.bones.Length} bones, " +
-               $"size {skin.sharedMesh.bounds.size}; head from hips in the pet's frame {nose}";
+        return skin;
     }
 }

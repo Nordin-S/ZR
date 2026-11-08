@@ -28,6 +28,11 @@ static class Tests
         InvestigatesDesktopEvents();
         InvestigatesOnlyWhenFree();
         Restores();
+        ComesWhenBeckoned();
+        ComeGivesUp();
+        PettedWhileStroked();
+        StrokingWakesAndInterrupts();
+        PokeMakesPlayful();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -252,6 +257,77 @@ static class Tests
         Check("asleep, it sleeps on", m.Current == B.Sleep && m.Think(Tick, Near()) == B.Sleep);
         m.Restore(0.8f, 0.3f, 0.5f, 0.3f, B.Investigate);
         Check("what ends by itself comes back as rest", m.Current == B.Rest);
+        m.Restore(0.8f, 0.3f, 0.5f, 0.3f, B.Petted);
+        Check("petted comes back as rest", m.Current == B.Rest);
+    }
+
+    static void ComesWhenBeckoned()
+    {
+        var m = new ZrPetMind();
+        var s = new ZrPetMind.Senses { UserDistance = 2.5f, Beckoned = true };
+        Check("a hand held out calls it, past following", Run(m, s, 0.4f) == B.Come);
+        s.Beckoned = false;
+        Check("keeps coming once the hand is lowered", Run(m, s, 3) == B.Come);
+        m.Finished(B.Come);
+        Check("there, it follows on as usual", Run(m, s, 0.4f) == B.Follow);
+        Check("coming is attention", m.Affection > 0.5f);
+    }
+
+    static void ComeGivesUp()
+    {
+        var m = new ZrPetMind();
+        var s = new ZrPetMind.Senses { UserDistance = 1, Beckoned = true };
+        Run(m, s, 0.4f);
+        s.Beckoned = false;
+        Check("a call it can't answer ends", Run(m, s, ZrPetMind.ComeGiveUp + 1) == B.Rest);
+    }
+
+    static void PettedWhileStroked()
+    {
+        var m = new ZrPetMind();
+        var s = new ZrPetMind.Senses { UserDistance = 0.8f, Stroked = true };
+        Check("stroked, it stays to be petted", Run(m, s, 0.4f) == B.Petted);
+        float a = m.Affection;
+        Run(m, s, 4);
+        Check("stroking raises affection fast", m.Affection - a > 4 * ZrPetMind.AffectionAttended);
+        s.Stroked = false;
+        Check("lingers a moment after the last stroke", Run(m, s, ZrPetMind.PettedLinger - 0.5f) == B.Petted);
+        Check("then goes back to rest", Run(m, s, 1) == B.Rest);
+    }
+
+    static void StrokingWakesAndInterrupts()
+    {
+        var m = new ZrPetMind { Energy = 0.1f };
+        Run(m, Near(), 1);
+        var s = new ZrPetMind.Senses { UserDistance = 0.8f, Stroked = true };
+        Check("a stroke wakes it", Run(m, s, 0.4f) == B.Petted);
+        m = new ZrPetMind();
+        var c = new ZrPetMind.Senses { UserDistance = 2.5f, Beckoned = true };
+        Run(m, c, 0.4f);
+        Check("stroked on the way, it stops for it", Run(m, s, 0.4f) == B.Petted);
+        m = new ZrPetMind { Play = 1 };
+        var p = new ZrPetMind.Senses { UserDistance = 1, Attending = true };
+        Run(m, p, 0.4f);
+        Check("stroked mid-play, it stops for it", Run(m, s, 0.4f) == B.Petted);
+        m = new ZrPetMind { Play = 1 };
+        Run(m, p, 0.4f);
+        Check("called mid-play, it comes", Run(m, c, 0.4f) == B.Come);
+        m = new ZrPetMind();
+        Run(m, Near(), 1);
+        m.Notice();
+        Run(m, Near(), 0.4f);
+        Check("stroked while investigating, it stops for it", Run(m, s, 0.4f) == B.Petted);
+    }
+
+    static void PokeMakesPlayful()
+    {
+        var m = new ZrPetMind();
+        float before = m.Play;
+        var s = new ZrPetMind.Senses { UserDistance = 1, Poked = true };
+        m.Think(Tick, s);
+        Check("a poke adds play", m.Play >= before + ZrPetMind.PokePlay - 0.01f);
+        m.Think(Tick, s);
+        Check("poked again, it plays", m.Current == B.Play, $"{m.Current} play {m.Play}");
     }
 
     static void Check(string what, bool ok, string detail = "")

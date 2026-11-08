@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
+using Unity.Profiling;
 using B = ZrPetMind.Behaviour;
 
 /// The pet (companions spec, The pet): its body and senses around ZrPetMind. It senses the user (where they are and
@@ -22,6 +23,10 @@ using B = ZrPetMind.Behaviour;
 /// - Its paws hold the floor (Plant): a paw on the ground stays where it was put while the body turns or moves over it,
 ///   and steps once the body has gone too far over it, so a turn on the spot is the paws stepping round, not a glide.
 /// - Turning, its back curves into the turn and it leans into it; its tail and ears trail on springs.
+///
+/// It senses gestures at it (Gestures): a hand held out low toward it calls it over (Come), a fingertip stroking its
+/// back holds it there content (Petted), the ray on it with a pinch is a poke. It makes a few soft sounds from its
+/// head (Say), none while the user works a panel or media plays.
 public class ZrPet : MonoBehaviour
 {
     public ZrPetKind kind;
@@ -76,6 +81,31 @@ public class ZrPet : MonoBehaviour
     const float BendMost = 75, Arc = 0.25f, ArcPace = 0.15f, SpotLead = 0.5f, BendRate = 6, Lean = 0.1f;
     static readonly float[] BendShares = { 0.25f, 0.25f, 0.5f };
 
+    // Gestures at it (companions spec, Perception). A hand held out low toward it: the wrist this far below the eyes
+    // and out from them (an arm reaching down, not a hand in the lap), toward it within BeckonDegrees, slower than
+    // BeckonStill m/s, for BeckonHold s, with it BeckonFrom to BeckonTo m away (nearer, it's there already). Stroking:
+    // a fingertip within StrokeNear of its back's line (hips, chest, neck; the fox is 0.19 m wide), not under it,
+    // moving along it about StrokeTravel within StrokeWithin s; stroked until StrokeHold s after.
+    const float BeckonBelow = 0.45f, BeckonOut = 0.42f, BeckonDegrees = 40, BeckonStill = 0.3f, BeckonHold = 0.8f;
+    const float BeckonFrom = 1.2f, BeckonTo = 4;
+    const float StrokeNear = 0.1f, StrokeTravel = 0.06f, StrokeWithin = 1, StrokeHold = 0.6f;
+    // Called over, it comes to this far from the user toward the hand, and sniffs at it this long.
+    const float ComeTo = 0.75f, SniffFor = 1.5f;
+    readonly float[] beckonFor = new float[2], handSpeed = new float[2], strokeTravel = new float[2];
+    readonly float[] strokeAt = { -1, -1 };
+    readonly Vector3[] lastWrist = new Vector3[2];
+    readonly bool[] hadWrist = new bool[2];
+    bool beckoned, poked, wasBeckoned, wasStroked;
+    float strokedUntil = -1;
+    Vector3 beckonHand;
+    Vector3? comeAt;
+    float sniffedFor;
+
+    // Sounds: from its head, at most one every SayEvery seconds, quieter than the Hub's ambience (0.5, all round).
+    const float SayEvery = 3, Voice = 0.25f;
+    AudioSource voice;
+    float sayAt = -SayEvery;
+
     enum Posture { Stand, Sit, Lie, Sleep }
 
     ZrPetMind mind = new ZrPetMind();
@@ -108,7 +138,17 @@ public class ZrPet : MonoBehaviour
     float? leadYaw;  // walking, degrees its head leads the turn by
     Vector3 gazeLocal;  // the head's gaze in the head bone's own frame (straight ahead in the rest pose)
     float glanceUntil, glanceNext;
-    float wayStart = -1, feetStart = -1;
+    float wayStart = -1, feetStart = -1, ledgeStart = -1, workStart = -1;
+
+    // N1's measurement (`dev.sh pet-ab`): while this file is on the headset, the pet is drawn and hidden by turns,
+    // AbSeconds each, its animation and update stopped while hidden, so its whole cost shows at the same view. Looked
+    // for once a second; Unity's draw and triangle counts logged a second after each turn.
+    const string AbFile = "pet-ab";
+    const float AbSeconds = 5;
+    bool abOn, abHidden;
+    float abCheck, abSince, countAt;
+    ProfilerRecorder draws, triangles;
+    SkinnedMeshRenderer skin;
 
     // Persistence (companions spec; proto/wire.md, COMPANION): its state goes to the host and into the headset's own
     // copy every SaveSeconds and on each behaviour change, once the host's copy has been heard (or after HostWait
@@ -199,7 +239,7 @@ public class ZrPet : MonoBehaviour
             if (t.name == "spine") spine = t;
             if (t.name == "chest") chest = t;
         }
-        var skin = GetComponentInChildren<SkinnedMeshRenderer>();
+        skin = GetComponentInChildren<SkinnedMeshRenderer>();
         bones = skin.bones;
         // The head's gaze from the rig's rest pose, where the fox looks straight ahead: its bone's rotation there from
         // the mesh's bind pose, so it holds whatever pose the scene starts in.
@@ -213,10 +253,13 @@ public class ZrPet : MonoBehaviour
         offset = new Vector3[bones.Length];
         AddSprings();
         AddLegs();
+        AddVoice();
         BuildNavMesh();
         Animate();
         OVRManager.HMDUnmounted += Unmounted;
         OVRManager.HMDMounted += Mounted;
+        draws = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
+        triangles = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
         startedAt = Time.time;
         petName = kind.name;
         Restore(ZrPetState.Load(), true);
@@ -353,7 +396,7 @@ public class ZrPet : MonoBehaviour
         settings.agentRadius = kind.radius;
         settings.agentHeight = kind.height;
         settings.agentClimb = 0.05f;
-        float outer = area.radius - RailMargin, inner = area.inner + LedgeMargin;
+        float outer = area.radius - RailMargin, inner = area.inner > 0 ? area.inner + LedgeMargin : 0;
         const int n = 96;
         var vertices = new Vector3[n * 2];
         var triangles = new int[n * 6];
@@ -395,7 +438,7 @@ public class ZrPet : MonoBehaviour
             transform.position = hit.position;
         }
         spot = transform.position;
-        Debug.Log($"zr: pet on a NavMesh ring {inner:F2}-{outer:F2} m round the core");
+        Debug.Log($"zr: pet on a NavMesh ring {inner:F2}-{outer:F2} m round the centre");
     }
 
     void Animate()
@@ -415,6 +458,31 @@ public class ZrPet : MonoBehaviour
         AnimationPlayableOutput.Create(graph, "pet", animator).SetSourcePlayable(layers);
         graph.Play();
         Play("idle");
+    }
+
+    void AddVoice()
+    {
+        var go = new GameObject("voice");
+        go.transform.SetParent(head != null ? head : transform, false);
+        voice = go.AddComponent<AudioSource>();
+        voice.playOnAwake = false;
+        voice.spatialBlend = 1;
+        voice.rolloffMode = AudioRolloffMode.Linear;
+        voice.minDistance = 0.5f;
+        voice.maxDistance = 6;
+        voice.dopplerLevel = 0;
+        voice.volume = Voice;
+    }
+
+    /// One of its sounds, unless it spoke just now, the user works a panel or media plays (quiet during focus).
+    void Say(string name)
+    {
+        var clip = name == null ? null : kind.SoundOf(name);
+        if (clip == null || Time.time - sayAt < SayEvery || WorkingPanel() != null || (desktop != null && desktop.MediaPlaying))
+            return;
+        sayAt = Time.time;
+        voice.pitch = Random.Range(0.95f, 1.05f);
+        voice.PlayOneShot(clip);
     }
 
     // Tail stiffer at its root than its tip, swinging a little past and back; ears stiffer still.
@@ -514,8 +582,39 @@ public class ZrPet : MonoBehaviour
         graph.Connect(ears, 0, layers, 2);
     }
 
+    // True while the A/B has it hidden.
+    bool Ab()
+    {
+        if (Time.time >= abCheck)
+        {
+            abCheck = Time.time + 1;
+            bool on = System.IO.File.Exists(System.IO.Path.Combine(Application.persistentDataPath, AbFile));
+            if (on && !abOn)
+                abSince = Time.time;
+            abOn = on;
+        }
+        bool hide = abOn && (int)((Time.time - abSince) / AbSeconds) % 2 == 1;
+        if (hide != abHidden)
+        {
+            abHidden = hide;
+            skin.enabled = !hide;
+            animator.enabled = !hide;
+            countAt = Time.time + 1;
+            Debug.Log($"zr: pet A/B {(hide ? "hidden" : "shown")}");
+        }
+        if (countAt > 0 && Time.time >= countAt)
+        {
+            countAt = 0;
+            Debug.Log($"zr: render with the pet {(abHidden ? "hidden" : "shown")}: {draws.LastValue} draws, {triangles.LastValue} triangles" +
+                      (draws.Valid ? "" : " (no draw counter in this build)"));
+        }
+        return abHidden;
+    }
+
     void Update()
     {
+        if (Ab())
+            return;
         turned = false;
         Vector3 eye = rig.centerEyeAnchor.position;
         Vector3 head = new Vector3(eye.x, transform.position.y, eye.z);
@@ -527,6 +626,7 @@ public class ZrPet : MonoBehaviour
         userSmooth = Vector3.Lerp(userSmooth, head, 1 - Mathf.Exp(-Time.deltaTime / UserSmoothing));
         Vector3 user = userSmooth;
         Senses(eye);
+        Gestures(eye);
         if (Time.time >= thinkAt)
         {
             thinkAt = Time.time + ThinkSeconds;
@@ -539,8 +639,12 @@ public class ZrPet : MonoBehaviour
                 Moving = Moving,
                 Returned = returned,
                 Quiet = quiet,
+                Beckoned = beckoned,
+                Stroked = Time.time < strokedUntil,
+                Poked = poked,
             };
             returned = false;
+            beckoned = poked = false;
             var b = mind.Think(ThinkSeconds, s);
             long answered = answering;
             answering = 0;
@@ -555,9 +659,19 @@ public class ZrPet : MonoBehaviour
                 wandering = false;
                 exploreUntil = 0;
                 greetAt = null;
-                // A fresh spot by the user after it has been off doing something of its own.
+                comeAt = null;
+                sniffedFor = 0;
+                // A fresh spot by the user after it has been off doing something of its own; called over, it stays
+                // where it came to.
                 if (was == B.Explore || was == B.Play || was == B.Greet)
                     restAt = null;
+                if (was == B.Come)
+                    restAt = transform.position;
+                // Those walk paths of their own (Go), not to the spot: whatever settles next plans afresh, or it walks on
+                // along the old path while it thinks itself headed for the spot.
+                if (was == B.Explore || was == B.Play || was == B.Investigate)
+                    spot = Vector3.positiveInfinity;
+                Say(b == B.Come ? "query" : b == B.Petted ? "content" : b == B.Greet ? "chirp" : b == B.Sleep ? "sigh" : null);
                 Debug.Log($"zr: pet {b.ToString().ToLowerInvariant()} (energy {mind.Energy:F2}, curiosity {mind.Curiosity:F2}, " +
                           $"affection {mind.Affection:F2}, play {mind.Play:F2})");
                 Report("behaviour", was, b.ToString().ToLowerInvariant(), b == B.Investigate ? answered : 0);
@@ -598,6 +712,130 @@ public class ZrPet : MonoBehaviour
         attended = angle < AttendDegrees ? attended + Time.deltaTime : 0;
         bool busy = attended > 0 || WorkingPanel() != null;
         quiet = busy ? 0 : quiet + Time.deltaTime;
+    }
+
+    // Gestures at it, each hand: held out low toward it (beckoned while held), a fingertip stroking along its back
+    // (stroked until StrokeHold after), and the right ray on it with a pinch, no panel or menu nearer (poked).
+    void Gestures(Vector3 eye)
+    {
+        float dt = Time.deltaTime;
+        Vector3 toPet = transform.position - eye;
+        toPet.y = 0;
+        for (int i = 0; i < 2; i++)
+        {
+            if (!ZrInput.Hand(i == 0, out var tip, out var wrist))
+            {
+                hadWrist[i] = false;
+                beckonFor[i] = strokeTravel[i] = 0;
+                strokeAt[i] = -1;
+                continue;
+            }
+            // Smoothed over a fifth of a second: a tracked hand jitters frame to frame.
+            float speed = hadWrist[i] && dt > 0 ? Vector3.Distance(wrist, lastWrist[i]) / dt : BeckonStill;
+            handSpeed[i] = hadWrist[i] ? Mathf.Lerp(handSpeed[i], speed, 1 - Mathf.Exp(-dt / 0.2f)) : speed;
+            lastWrist[i] = wrist;
+            hadWrist[i] = true;
+            Vector3 reach = wrist - eye;
+            float below = -reach.y;
+            reach.y = 0;
+            bool held = below >= BeckonBelow && reach.magnitude >= BeckonOut && toPet.magnitude >= BeckonFrom &&
+                        toPet.magnitude <= BeckonTo && Vector3.Angle(reach, toPet) <= BeckonDegrees && handSpeed[i] < BeckonStill;
+            beckonFor[i] = held ? beckonFor[i] + dt : 0;
+            if (beckonFor[i] >= BeckonHold)
+            {
+                beckoned = true;
+                beckonHand = wrist;
+            }
+
+            if (hips == null || chest == null || neck == null)
+                continue;
+            float along = Along(tip, out float off, out Vector3 near);
+            if (off < StrokeNear && tip.y > near.y - 0.02f)
+            {
+                if (strokeAt[i] >= 0)
+                    strokeTravel[i] += Mathf.Abs(along - strokeAt[i]);
+                strokeAt[i] = along;
+            }
+            else
+                strokeAt[i] = -1;
+            // What it travelled over about the last StrokeWithin seconds.
+            strokeTravel[i] *= Mathf.Exp(-dt / StrokeWithin);
+            if (strokeTravel[i] >= StrokeTravel)
+                strokedUntil = Time.time + StrokeHold;
+        }
+
+        if (ZrInput.Pressed && ZrInput.HasRay && WorkingPanel() == null && !ZrHandMenu.TakesRight && !ZrKeyboard.TakesRight)
+        {
+            var ray = ZrInput.Ray;
+            if (!ZrHandMenu.Covers(ray) && Hit(ray, out float d) && !PanelBefore(ray, d))
+            {
+                poked = true;
+                Debug.Log($"zr: pet poked {d:F2} m from the hand");
+            }
+        }
+
+        // Logged as each starts, to tune the thresholds on the headset.
+        bool stroked = Time.time < strokedUntil, beckoning = beckonFor[0] >= BeckonHold || beckonFor[1] >= BeckonHold;
+        if (beckoning && !wasBeckoned)
+            Debug.Log($"zr: pet beckoned, {toPet.magnitude:F2} m away");
+        if (stroked && !wasStroked)
+            Debug.Log("zr: pet stroked");
+        wasBeckoned = beckoning;
+        wasStroked = stroked;
+    }
+
+    // Where along its back's line (hips, chest, neck; metres from the hips) the point nearest p is, how far p is
+    // from it, and the point.
+    float Along(Vector3 p, out float off, out Vector3 nearest)
+    {
+        float a = Segment(p, hips.position, chest.position, out float offA, out Vector3 nearA);
+        float b = Segment(p, chest.position, neck.position, out float offB, out Vector3 nearB);
+        bool first = offA <= offB;
+        off = first ? offA : offB;
+        nearest = first ? nearA : nearB;
+        return first ? a : Vector3.Distance(hips.position, chest.position) + b;
+    }
+
+    static float Segment(Vector3 p, Vector3 a, Vector3 b, out float off, out Vector3 nearest)
+    {
+        Vector3 ab = b - a;
+        float t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f));
+        nearest = a + ab * t;
+        off = Vector3.Distance(p, nearest);
+        return t * ab.magnitude;
+    }
+
+    // The ray on its body: within its radius of its back's line, at five points along it.
+    bool Hit(Ray ray, out float distance)
+    {
+        distance = float.MaxValue;
+        if (hips == null || chest == null || neck == null)
+            return false;
+        Vector3 h = hips.position, c = chest.position, n = neck.position;
+        foreach (var p in new[] { h, (h + c) / 2, c, (c + n) / 2, n })
+        {
+            float t = Vector3.Dot(p - ray.origin, ray.direction);
+            if (t > 0 && Vector3.Distance(ray.GetPoint(t), p) < kind.radius && t < distance)
+                distance = t;
+        }
+        return distance < float.MaxValue;
+    }
+
+    // A panel the ray meets before `distance`: the press is the panel's.
+    bool PanelBefore(Ray ray, float distance)
+    {
+        if (desktop == null)
+            return false;
+        foreach (var panel in desktop.Panels)
+        {
+            var t = panel.transform;
+            if (!new Plane(t.forward, t.position).Raycast(ray, out float d) || d >= distance)
+                continue;
+            Vector3 local = t.InverseTransformPoint(ray.GetPoint(d));
+            if (Mathf.Abs(local.x) <= 0.5f && Mathf.Abs(local.y) <= 0.5f)
+                return true;
+        }
+        return false;
     }
 
     void Unmounted() => unmountedAt = Time.realtimeSinceStartup;
@@ -648,8 +886,13 @@ public class ZrPet : MonoBehaviour
         var panel = WorkingPanel();
         bool inWay = panel != null && Hides(eye, transform.position, panel);
         Episode(ref wayStart, inWay, "in the line to the working panel");
+        // Being stroked, the user leans over it: their head near it then isn't their feet, and it stays under the hand.
         float toUser = Vector3.Distance(user, transform.position);
-        Episode(ref feetStart, toUser < Feet, "by the user's feet");
+        bool atFeet = toUser < Feet && mind.Current != B.Petted;
+        Episode(ref feetStart, atFeet, "by the user's feet");
+        // N2: inside the core's ledge (the NavMesh keeps it out: this checks it does), and how long the user worked.
+        Episode(ref ledgeStart, area.inner > 0 && area.Distance(transform.position) < area.inner, "inside the core's ledge");
+        Episode(ref workStart, panel != null, "with the user working a panel");
         // Each episode picks where to go once and goes there; a new place only once there and still in the way.
         if (inWay)
         {
@@ -665,7 +908,7 @@ public class ZrPet : MonoBehaviour
             }
             return true;
         }
-        if (toUser < Feet)
+        if (atFeet)
         {
             if (away == null || !Moving)
             {
@@ -788,6 +1031,36 @@ public class ZrPet : MonoBehaviour
                 }
                 break;
             }
+            case B.Come:
+            {
+                // Over to the hand held out: just short of the user toward it, where it sniffs at the hand, wagging,
+                // and stays (restAt).
+                Vector3 toHand = beckonHand - user;
+                toHand.y = 0;
+                comeAt ??= user + (toHand.sqrMagnitude > 1e-4f ? toHand.normalized : fromUser) * ComeTo;
+                Settle(comeAt.Value, user, Vector3.Distance(user, transform.position) > 2 ? kind.trotSpeed : kind.walkSpeed);
+                wag = true;
+                Ears("ears_perk");
+                if (settled && Faced(new Vector3(beckonHand.x, transform.position.y, beckonHand.z)))
+                {
+                    lookAt = beckonHand;
+                    if (sniffedFor == 0)
+                        Say("chirp");
+                    if ((sniffedFor += Time.deltaTime) > SniffFor)
+                        mind.Finished(B.Come);
+                }
+                break;
+            }
+            case B.Petted:
+                // Still under the hand: it stops where it is and sits (lying, it stays down), looks up at the user, ears
+                // back, wagging.
+                if (agent.hasPath)
+                    agent.ResetPath();
+                pose = posture == Posture.Lie || posture == Posture.Sleep ? "lie" : "sit";
+                lookAt = eye;
+                wag = true;
+                Ears("ears_flat");
+                break;
             case B.Play:
                 wag = true;
                 lookAt = eye;
@@ -881,6 +1154,8 @@ public class ZrPet : MonoBehaviour
                 return;
             }
             spot = hit.position;
+            if (agent.hasPath)
+                agent.ResetPath();
         }
         if (!Moving && !settled)
             settled = true;
@@ -1059,7 +1334,7 @@ public class ZrPet : MonoBehaviour
 
     void LateUpdate()
     {
-        if (!enabled || hips == null)
+        if (!enabled || hips == null || abHidden)
             return;
         Inertialize();
         Bend();
@@ -1366,6 +1641,12 @@ public class ZrPet : MonoBehaviour
     {
         OVRManager.HMDUnmounted -= Unmounted;
         OVRManager.HMDMounted -= Mounted;
+        // Started only once Start got as far as the NavMesh.
+        if (agent != null)
+        {
+            draws.Dispose();
+            triangles.Dispose();
+        }
         if (desktop != null)
             desktop.Companion -= FromHost;
         if (kind != null && agent != null)

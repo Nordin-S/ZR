@@ -39,6 +39,18 @@ public class ZrDesktop : MonoBehaviour
     /// Status modules by name (battery, wifi, ...): their state as the host sent it (proto/wire.md, STATUS).
     public readonly Dictionary<string, string> Status = new Dictionary<string, string>();
 
+    /// The desktop plays media (its sound is the laptop's): the media module's first player is Playing.
+    public bool MediaPlaying
+    {
+        get
+        {
+            if (!Status.TryGetValue("media", out var media) || media == "")
+                return false;
+            var fields = media.Split('\n')[0].Split('\t');
+            return fields.Length > 1 && fields[1] == "Playing";
+        }
+    }
+
     /// The panels shown, for what the pet keeps out of the way of (ZrPet).
     public IEnumerable<ZrStream> Panels => panels.Values;
 

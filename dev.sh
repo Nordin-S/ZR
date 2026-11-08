@@ -675,6 +675,92 @@ print(f"N3: {len(done)} of {len(rows)} events answered; latency p50 {pct(50):.0f
 PY
 }
 
+# Companions N1: what the pet costs. While the app finds a `pet-ab` file, the pet is drawn and hidden by turns, 5 s
+# each, its animation and update stopped while hidden; nothing is streamed unless you stream alongside. The summary
+# pairs app GPU time per GPU clock (MHz; App= time follows it) and Unity's main thread p95 with each state, and lists
+# Unity's draw and triangle counts for each.
+pet_ab() {
+    local secs="${1:-120}" out
+    out="$root/logs/pet-ab-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$out"
+    adb logcat -T 1 -s VrApi:I Unity:I >"$out/vrapi.log" 2>&1 &
+    local logcat=$!
+    adb shell touch "$files/pet-ab"
+    echo "pet A/B: stand still looking at the pet, resting by you, for ${secs}s"
+    sleep "$secs"
+    adb shell rm -f "$files/pet-ab"
+    sleep 2
+    kill "$logcat" 2>/dev/null || true
+    pet_ab_summary "$out"
+}
+
+pet_ab_summary() {
+    local out="$1"
+    echo "== pet A/B in $out"
+    { grep -h "zr: render with the pet" "$out/vrapi.log" || true; } | sed "s/.*zr: //" | sort | uniq -c
+    awk '
+        function secs(t,   a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
+        function pct(list, q,   a, k, i, j, t) {
+            k = split(list, a, " ")
+            for (i = 2; i <= k; i++) for (j = i; j > 1 && a[j - 1] + 0 > a[j] + 0; j--) { t = a[j]; a[j] = a[j - 1]; a[j - 1] = t }
+            return k ? a[int((k - 1) * q) + 1] : 0
+        }
+        function val(key,   r) { if (match($0, key "=[0-9.]+")) { r = substr($0, RSTART + length(key) + 1, RLENGTH - length(key) - 1); return r + 0 } return "" }
+        /zr: pet A\/B shown/ { state = "shown"; since = secs($2); next }
+        /zr: pet A\/B hidden/ { state = "hidden"; since = secs($2); next }
+        # A VrApi or main thread line reports the second before it: only seconds wholly in one state.
+        /zr: cpu main p50=/ && state != "" && secs($2) - 1.1 >= since { main[state] = main[state] " " val("p95"); next }
+        /VrApi/ && state != "" && secs($2) - 1.1 >= since {
+            if (!match($0, /,[0-9]+\/[0-9]+MHz/)) next
+            split(substr($0, RSTART + 1, RLENGTH - 4), mhz, "/")
+            key = mhz[2] SUBSEP state
+            app[key] = app[key] " " val("App"); n[key]++; levels[mhz[2]] = 1
+        }
+        END {
+            printf "%-9s %-7s %4s %16s\n", "GPU MHz", "pet", "s", "app GPU p50/p95"
+            for (l in levels) for (st = 0; st < 2; st++) {
+                s = st ? "hidden" : "shown"; key = l SUBSEP s
+                if (n[key]) printf "%-9s %-7s %4d %7.2f/%5.2f ms\n", l, s, n[key], pct(app[key], 0.5), pct(app[key], 0.95)
+            }
+            for (st = 0; st < 2; st++) { s = st ? "hidden" : "shown"
+                if (main[s] != "") printf "Unity main thread, pet %s: p95 %.2f ms (median of the one-second p95s)\n", s, pct(main[s], 0.5) }
+            print "N1: shown minus hidden at the same MHz: at most 0.5 ms app GPU p95, 20 draws, 10k triangles, 0.5 ms main thread p95"
+        }' "$out/vrapi.log"
+}
+
+# Companions N2: the pet out of the way while the user works. Records the app's log for that many minutes while you
+# work panels (stream with ./dev.sh stream in another terminal), then sums the pet's episodes (ZrPet logs each one as
+# it ends): the longest in the line to the working panel, any by the feet or inside the core's ledge, and how long
+# panels were worked.
+pet_way() {
+    local minutes="${1:-10}" out
+    out="$root/logs/pet-way-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$out"
+    adb logcat -T 1 -s Unity:I >"$out/unity.log" 2>&1 &
+    local logcat=$!
+    echo "pet way: work panels as usual for ${minutes} min, the pet about"
+    sleep $((minutes * 60))
+    kill "$logcat" 2>/dev/null || true
+    pet_way_summary "$out"
+}
+
+pet_way_summary() {
+    local out="$1"
+    echo "== pet way in $out"
+    awk '
+        function secs(line) { return match(line, /for [0-9.]+ s/) ? substr(line, RSTART + 4, RLENGTH - 6) + 0 : 0 }
+        /zr: pet was in the line to the working panel/ { n_way++; t = secs($0); if (t > way) way = t; next }
+        /zr: pet was by the user.s feet/ { n_feet++; feet += secs($0); next }
+        /zr: pet was inside the core.s ledge/ { n_ledge++; ledge += secs($0); next }
+        /zr: pet was with the user working a panel/ { worked += secs($0); next }
+        END {
+            printf "worked panels %.1f min\n", worked / 60
+            printf "in the line to the working panel: %d times, longest %.1f s (criterion at most 2 s)\n", n_way, way
+            printf "by the feet: %d times, %.1f s in all (criterion never)\n", n_feet, feet
+            printf "inside the core ledge: %d times, %.1f s in all (criterion never)\n", n_ledge, ledge
+        }' "$out/unity.log"
+}
+
 # Cloudflare WARP (the user's own) routes and firewalls the home network into its tunnel, so the laptop can't reach
 # the Quest over Wi-Fi while it's connected. Off for Wi-Fi sessions, on again after.
 warp() {
@@ -717,6 +803,10 @@ case "${1:-help}" in
     warp) warp "${2:-status}" ;;
     pet-react) pet_react "${2:-20}" ;;
     pet-report) pet_report "${2:-0}" ;;
+    pet-ab) pet_ab "${2:-120}" ;;
+    pet-ab-report) pet_ab_summary "${2:?usage: ./dev.sh pet-ab-report logs/pet-ab-<time>}" ;;
+    pet-way) pet_way "${2:-10}" ;;
+    pet-way-report) pet_way_summary "${2:?usage: ./dev.sh pet-way-report logs/pet-way-<time>}" ;;
     pair) pair ;;
     wifi) wifi ;;
     wifilock) wifilock "${2:-}" ;;
@@ -746,6 +836,14 @@ usage: ./dev.sh <command>
                   ./dev.sh stream running and the headset awake; the pet's reactions and their latency p50/p95
   pet-report [since-ms]
                   the same report from companions.db, for test events logged since that unix time in ms
+  pet-ab [secs]   companions N1: for secs (default 120) the pet is drawn and hidden by turns, 5 s each; its cost in
+                  app GPU time per GPU clock, Unity main thread p95, draws and triangles. Look at it, still
+  pet-ab-report <dir>
+                  the summary again, from that run's logs
+  pet-way [min]   companions N2: the app's log while you work panels for min (default 10); the pet's longest time in
+                  the line to the working panel, and any by your feet or inside the core's ledge
+  pet-way-report <dir>
+                  the summary again, from that run's logs
   budget-report <dir>
                   the summary again, from a budget run's logs
   hub-ab [secs]   P6 W5: multi 6 for secs (default 90) while the open wrist hub is drawn and hidden by turns, 5 s

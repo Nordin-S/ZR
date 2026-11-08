@@ -145,6 +145,33 @@ public class ZrInput : MonoBehaviour
         return true;
     }
 
+    /// Either hand's index fingertip and wrist, for what the pet senses (a hand held out to it, a finger stroking its
+    /// back): a controller's tip and its anchor while one is connected on that side, else the tracked hand's joints
+    /// (any confidence). False while neither is tracked.
+    public static bool Hand(bool left, out Vector3 tip, out Vector3 wrist)
+    {
+        tip = wrist = default;
+        if (instance == null || instance.rig == null)
+            return false;
+        if (OVRInput.IsControllerConnected(left ? OVRInput.Controller.LTouch : OVRInput.Controller.RTouch))
+        {
+            Transform a = left ? instance.rig.leftControllerAnchor : instance.rig.rightControllerAnchor;
+            wrist = a.position;
+            tip = a.position + a.forward * ControllerTip;
+            return true;
+        }
+        var hand = instance.hands[left ? 0 : 1];
+        if (hand == null || !hand.IsTracked)
+            return false;
+        var skeleton = left ? instance.leftSkeleton : instance.rightSkeleton;
+        Transform t = Bone(skeleton, OVRSkeleton.BoneId.XRHand_IndexTip), w = Bone(skeleton, OVRSkeleton.BoneId.XRHand_Wrist);
+        if (t == null || w == null)
+            return false;
+        tip = t.position;
+        wrist = w.position;
+        return true;
+    }
+
     /// The tracked left hand, for the watch pose and the menu above it: its wrist, the back of the hand's outward
     /// normal, its curl (Curl) and whether it is tracked with High confidence. False while it isn't tracked at all.
     /// Any confidence will do to follow: held up in the watch pose, the hand is often only Low to the cameras, and

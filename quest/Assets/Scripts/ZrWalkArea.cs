@@ -1,12 +1,16 @@
 using UnityEngine;
 
 /// Where the user may move in an environment: a disc on the floor, centred on this transform and at its height, less
-/// a disc in its middle (the Hub's core). An environment without one keeps the user where they stand (ZrLocomotion).
+/// a disc in its middle (the Hub's core). An environment without one for the user keeps them where they stand
+/// (ZrLocomotion); the pet walks it too (ZrPet).
 public class ZrWalkArea : MonoBehaviour
 {
     // Measured to the eyes, so the head stops short of whatever bounds the area (the Hub's parapet, its core's ledge).
     public float radius = 6.8f;
     public float inner = 0f;
+    // Off, the area is the pet's only: the Void's endless floor gives the pet a deck round the user and keeps the user
+    // where they stand.
+    public bool user = true;
 
     public float Floor => transform.position.y;
 

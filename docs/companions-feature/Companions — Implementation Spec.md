@@ -137,30 +137,41 @@ flicker):
 | Follow | the user moves more than 2 m away | Walks to a spot near the user |
 
 The spot by the user is picked at random 0.9–1.4 m from them, on the side the pet is already on, and kept until the user
-is less than 0.6 m or more than 2 m from it. Where the user looks plays no part. Telling it where (come, sit, ...) by
-gesture or voice comes later (the user's call, 2026-11-08: a spot from their facing made it sit behind them and move
-when they turned).
+is less than 0.6 m or more than 2 m from it. Where the user looks plays no part (the user's call, 2026-11-08: a spot
+from their facing made it sit behind them and move when they turned). A hand held out calls it over (Come); where to sit
+and the like, by gesture or voice, come later.
 | Watch | the user is working a panel (Pointer mode) | Stays put, quiet, looks at the user or the panel; no new behaviour for a while |
 | Investigate | a window opens, a notification arrives, a toast shows | Walks a few steps toward it (the window's panel, else the toast's spot) or turns to it, ears up, looks, then returns; only turning while sitting or lying or while the user works a panel. Asleep, following, greeting or playing, it only pricks its ears |
 | Greet | the user comes back (headset on after a pause, or after 10+ min away from the pet) | Comes over, play bow |
 | Explore | curiosity high, user idle | Wanders the deck, stops at the rail to look out |
-| Play | play high and the user attends to it | Bounces, circles; slice 1 has no toy |
+| Play | play high and the user attends to it | Bounces, circles; slice 1 has no toy. A poke on it adds 0.25 play |
+| Come | a hand held out low toward it | Walks (trots from over 2 m) to 0.75 m from the user toward the hand, wagging, ears up; sniffs at the hand 1.5 s, chirps, then rests there. Gives up after 10 s; play gives way to it |
+| Petted | a fingertip stroking along its back | Stops where it is and sits (lying, stays down), looks up at the user, ears back, wagging, a content purr; affection rises fast (1/8 a second). Lasts 2 s past the last stroke; wakes it; play, coming and investigating give way to it |
 | Sleep | energy low, or the room idle for long | Curls up near the user; wakes on attention |
 | Move aside | it stands in the line from the user's eyes to the panel they're working | Steps out of the line; a reflex, it beats every behaviour |
 
 **Perception** (headset, each a typed event): where the user is and looks; the user looking at the pet for 1 s; a hand
-held out low toward it; a hand stroking it (a fingertip moving along its back); the right ray on it with a pinch; a
-panel entering Pointer mode; desktop events from zr-host (window opened/closed, notification, media started/stopped,
-theme or environment changed). Desktop events carry only what the policy lets through: app_id always, titles and
+held out low toward it (the wrist 0.45 m or more below the eyes and 0.42 m or more out from them, within 40 degrees of
+the pet, still, for 0.8 s, the pet 1.2-4 m away); a hand stroking it (a fingertip within 0.1 m of the line along its
+back, hips to neck, moving along it about 6 cm a second); the right ray on it with a pinch, no panel or menu nearer and
+no panel in Pointer mode; a panel entering Pointer mode; desktop events from zr-host (window opened/closed,
+notification, media started/stopped, theme or environment changed). Each gesture counts as attention. Desktop events carry only what the policy lets through: app_id always, titles and
 content never unless that window is visible to AI.
 
 **Rules that hold in every layer**
 
 - Never in the way: out of the line to the working panel (reflex above), ≥ 0.5 m from the user's feet, never inside
-  the core's ledge, never through panels.
+  the core's ledge, never through panels. While it is petted the feet rule waits: the user leans over it, so their
+  head (where the feet are taken to be) comes near it, and it stays under the hand.
 - Quiet during focus: no sounds while a panel is in Pointer mode or media plays; reactions to desktop events are
   body language only then.
-- Sounds: a few soft, generated cues (`art/hub/audio.py`'s pipeline), quieter than the Hub's ambience, ducked with it.
+- Sounds: a few soft, generated cues (`art/pets/sounds.py` on `art/hub/audio.py`'s pipeline): a chirp (greeting,
+  arriving when called), a query (called), a content purr (petted), a sigh (lying down to sleep). From its head, at
+  most one every 3 s, at 0.25 against the ambience's 0.5.
+
+**Where it lives.** The Hub's deck (its walk area, less the core's ledge) and the Void, whose floor goes on for ever: a
+walk area of its own there, 3.5 m round where the user stands, that keeps the user still as before
+(`ZrWalkArea.user` off).
 
 **Persistence:** name, needs, position and current behaviour, learned weights and the persona values Claude has set
 are sent to zr-host every 5 s and on change, saved, and restored on HELLO, so an app or host restart continues where

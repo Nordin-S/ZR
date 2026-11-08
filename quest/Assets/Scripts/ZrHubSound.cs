@@ -85,12 +85,7 @@ public class ZrHubSound : MonoBehaviour
 
     void Update()
     {
-        bool playing = false;
-        if (desktop != null && desktop.Status.TryGetValue("media", out var media) && media != "")
-        {
-            var fields = media.Split('\n')[0].Split('\t');
-            playing = fields.Length > 1 && fields[1] == "Playing";
-        }
+        bool playing = desktop != null && desktop.MediaPlaying;
         gain = Mathf.MoveTowards(gain, playing ? duck : 1, Time.deltaTime / 1.5f);
         for (int i = 0; i < sources.Length; i++)
             sources[i].volume = levels[i] * gain;

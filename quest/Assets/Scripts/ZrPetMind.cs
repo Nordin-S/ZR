@@ -4,15 +4,17 @@ using System;
 /// the pet does, a utility score per behaviour from the needs and what it senses, the highest winning, and the one
 /// running kept unless another beats it by Margin, so it doesn't flicker. Plain C# with no Unity, so it's tested on
 /// its own (quest/CompanionTests); ZrPet senses, carries out the behaviour, and calls Think about five times a second.
-/// Investigate follows a desktop event from zr-host (Notice); moving aside is a reflex in ZrPet.
+/// Investigate follows a desktop event from zr-host (Notice); moving aside is a reflex in ZrPet. Gestures at the pet
+/// (a hand held out low to it, a finger stroking its back, the ray on it with a pinch) are attention too: a hand held
+/// out calls it over (Come), stroking holds it there content (Petted), a poke on it makes it playful.
 public class ZrPetMind
 {
-    public enum Behaviour { Rest, Follow, Watch, Greet, Explore, Play, Sleep, Investigate }
+    public enum Behaviour { Rest, Follow, Watch, Greet, Explore, Play, Sleep, Investigate, Come, Petted }
 
     // Rates per second, tuned on the headset (spec: constants in one file).
     public const float EnergyActive = 1f / 600, EnergyStill = 1f / 2400, EnergyAsleep = 1f / 240;
     public const float CuriosityQuiet = 1f / 300, CuriosityExploring = 1f / 40;
-    public const float AffectionAttended = 1f / 20, AffectionAlone = 1f / 3600;
+    public const float AffectionAttended = 1f / 20, AffectionAlone = 1f / 3600, AffectionStroked = 1f / 8;
     public const float PlayRise = 1f / 600, PlayPlaying = 1f / 25;
 
     // Follow starts once the user is this far (metres, from the pet) and stops once back within the second: past the
@@ -30,6 +32,9 @@ public class ZrPetMind
     // A desktop event is worth looking into for this long after it came (seconds), unless something else is going on;
     // investigating gives up after the second, and each one leaves it this much less curious.
     public const float NoticeFor = 5, InvestigateGiveUp = 12, InvestigateCuriosity = 0.1f;
+    // A hand held out calls it for this long after it was last seen held out; coming gives up after the second. A
+    // poke on it adds this much play. Petted lingers this long after the last stroke.
+    public const float BeckonFor = 2, ComeGiveUp = 10, PokePlay = 0.25f, PettedLinger = 2;
     // A challenger must beat the running behaviour by this much.
     public const float Margin = 0.1f;
     // Tired, sleep beats following (0.8) by the margin: a tired pet lies down rather than trail the user forever.
@@ -48,11 +53,16 @@ public class ZrPetMind
         public bool Moving;         // the pet is walking
         public bool Returned;       // the user came back: the headset put on again after a pause, or 10+ min away
         public float Quiet;         // seconds since the user last attended, worked a panel, or anything new happened
+        public bool Beckoned;       // a hand held out low toward it, still for a moment
+        public bool Stroked;        // a finger stroking along its back
+        public bool Poked;          // the ray on it with a pinch, this tick
     }
 
     bool greeting;
     float sinceAttended = float.MaxValue;
     float noticed;  // seconds a desktop event stays worth investigating
+    float beckoned, sinceStroked = float.MaxValue;
+    bool coming;
 
     /// A desktop event (a window opened, a notification): investigated if nothing more pressing is on, else only an
     /// ear for it. Asleep it doesn't wake.
@@ -66,7 +76,7 @@ public class ZrPetMind
         Curiosity = Clamp(curiosity);
         Affection = Clamp(affection);
         Play = Clamp(play);
-        Current = b == Behaviour.Greet || b == Behaviour.Investigate ? Behaviour.Rest : b;
+        Current = b == Behaviour.Greet || b == Behaviour.Investigate || b == Behaviour.Come || b == Behaviour.Petted ? Behaviour.Rest : b;
         Since = 0;
     }
 
@@ -75,11 +85,25 @@ public class ZrPetMind
     {
         if (s.Returned)
             greeting = true;
+        // Every gesture at it is attention.
+        s.Attending |= s.Beckoned || s.Stroked || s.Poked;
+        if (s.Beckoned)
+        {
+            beckoned = BeckonFor;
+            coming = true;
+        }
+        else
+            beckoned -= dt;
+        if (s.Poked)
+            Play = Clamp(Play + PokePlay);
+        sinceStroked = s.Stroked ? 0 : sinceStroked + dt;
         sinceAttended = s.Attending ? 0 : sinceAttended + dt;
         Drift(dt, s);
         Since += dt;
         if (Current == Behaviour.Greet && Since > GreetGiveUp)
             greeting = false;
+        if (Current == Behaviour.Come && Since > ComeGiveUp)
+            coming = false;
         noticed = Current == Behaviour.Investigate ? (Since > InvestigateGiveUp ? 0 : noticed) : noticed - dt;
 
         var best = Current;
@@ -106,6 +130,8 @@ public class ZrPetMind
     {
         if (b == Behaviour.Greet)
             greeting = false;
+        if (b == Behaviour.Come)
+            coming = false;
         if (b == Behaviour.Investigate && Current == Behaviour.Investigate)
         {
             noticed = 0;
@@ -118,7 +144,7 @@ public class ZrPetMind
         bool asleep = Current == Behaviour.Sleep;
         Energy += dt * (asleep ? EnergyAsleep : s.Moving || Current == Behaviour.Play ? -EnergyActive : -EnergyStill);
         Curiosity += dt * (Current == Behaviour.Explore ? -CuriosityExploring : asleep ? 0 : CuriosityQuiet);
-        Affection += dt * (s.Attending ? AffectionAttended : -AffectionAlone);
+        Affection += dt * (s.Stroked ? AffectionStroked : s.Attending ? AffectionAttended : -AffectionAlone);
         Play += dt * (Current == Behaviour.Play ? -PlayPlaying : asleep ? 0 : PlayRise);
         Energy = Clamp(Energy);
         Curiosity = Clamp(Curiosity);
@@ -145,7 +171,7 @@ public class ZrPetMind
                 return !s.Working && Curiosity > from ? 0.4f + 0.35f * (Curiosity - Curious + 0.25f) / 0.7f : 0;
             case Behaviour.Play:
                 bool attended = s.Attending || (Current == Behaviour.Play && sinceAttended < PlayAttention);
-                return attended && !s.Working && Play > (Current == Behaviour.Play ? 0.1f : Playful) ? 0.6f + 0.3f * Play : 0;
+                return attended && !s.Working && !s.Stroked && !s.Beckoned && Play > (Current == Behaviour.Play ? 0.1f : Playful) ? 0.6f + 0.3f * Play : 0;
             case Behaviour.Sleep:
                 // Attention wakes it; asleep it stays down until rested.
                 if (s.Attending)
@@ -153,6 +179,13 @@ public class ZrPetMind
                 if (Current == Behaviour.Sleep)
                     return Energy < Rested ? 0.9f : 0;
                 return Energy < Tired ? SleepTired : s.Quiet > QuietSleep && !s.Working ? 0.85f : 0;
+            case Behaviour.Come:
+                // Called by a hand held out: it comes until it's there (ZrPet says so), or the hand has gone a while.
+                return coming && !s.Stroked && (beckoned > 0 || Current == Behaviour.Come) ? 0.93f : 0;
+            case Behaviour.Petted:
+                // Beats all but a greeting by the margin (coming and play give way to a stroke, as play does to a call),
+                // and a stroke wakes it.
+                return sinceStroked <= (Current == Behaviour.Petted ? PettedLinger : 0) ? 0.99f : 0;
             case Behaviour.Investigate:
                 // Beats resting, watching and exploring; not following, greeting or playing, and asleep it stays down.
                 return noticed > 0 && Current != Behaviour.Sleep ? 0.88f : 0;

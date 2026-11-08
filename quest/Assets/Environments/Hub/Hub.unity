@@ -162,7 +162,7 @@ Transform:
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
-  - {fileID: 941401782}
+  - {fileID: 1363790816}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1001 &149682769
@@ -6089,7 +6089,7 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1001 &941401781
+--- !u!1001 &1363790815
 PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
@@ -6158,10 +6158,10 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
---- !u!4 &941401782 stripped
+--- !u!4 &1363790816 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
-  m_PrefabInstance: {fileID: 941401781}
+  m_PrefabInstance: {fileID: 1363790815}
   m_PrefabAsset: {fileID: 0}
 --- !u!1 &1449628134
 GameObject:
@@ -6306,6 +6306,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ZrWalkArea
   radius: 6.9
   inner: 3.5
+  user: 1
 --- !u!4 &1637742371
 Transform:
   m_ObjectHideFlags: 0

@@ -67,8 +67,8 @@ public class ZrLocomotion : MonoBehaviour
         area = null;
         if (to.IsValid())
             foreach (var root in to.GetRootGameObjects())
-                if (area == null)
-                    area = root.GetComponentInChildren<ZrWalkArea>();
+                if (area == null && root.GetComponentInChildren<ZrWalkArea>() is ZrWalkArea a && a.user)
+                    area = a;
         aiming = false;
         ShowArc(false);
     }

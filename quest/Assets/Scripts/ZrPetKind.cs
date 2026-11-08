@@ -14,7 +14,16 @@ public class ZrPetKind : ScriptableObject
         public AnimationClip clip;
     }
 
+    [Serializable]
+    public struct Sound
+    {
+        public string name;
+        public AudioClip clip;
+    }
+
     public Clip[] clips;
+    [Tooltip("Its sounds under the shared names: chirp, query, content, sigh")]
+    public Sound[] sounds;
     [Tooltip("Metres a second the walk covers at speed 1, so the feet don't slide")]
     public float walkSpeed = 0.409f;
     [Tooltip("Metres a second the trot covers at speed 1")]
@@ -32,6 +41,15 @@ public class ZrPetKind : ScriptableObject
         foreach (var c in clips)
             if (c.name == name)
                 return c.clip;
+        return null;
+    }
+
+    public AudioClip SoundOf(string name)
+    {
+        if (sounds != null)
+            foreach (var s in sounds)
+                if (s.name == name)
+                    return s.clip;
         return null;
     }
 }

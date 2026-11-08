@@ -707,7 +707,19 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         investigating in one think, 0.6 m toward the toast's spot, then back; after a restart needs and behaviour back
         as saved. `./dev.sh pet-react` measures N3 on the headset. Still to measure there: N3, N4 (app and host
         restart), N6 (host stopped 10 minutes).
-        Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
+        Step 3 (2026-11-08): gestures, sounds, the Void. A hand held out low toward it calls it over (Come: to 0.75 m
+        from the user toward the hand, a sniff and a chirp, then it rests there); a fingertip stroking along its back
+        holds it (Petted: it sits, looks up, ears back, purrs, affection up fast; the feet rule waits meanwhile, since
+        the user leans over it); the right ray on it with a pinch is a poke (+0.25 play). Play gives way to a call and
+        a stroke. Four soft generated cues (`art/pets/sounds.py`: chirp, query, content, sigh) from its head, one per
+        3 s at most, none while a panel is worked or media plays (`ZrDesktop.MediaPlaying`, shared with the Hub's
+        sound). The Void has the fox too, on a walk area of its own (3.5 m, `ZrWalkArea.user` off). Tests: 58 for the
+        mind. In the editor's play mode, gestures faked: a call from 2.2 m to Come in one think, trotting to 0.83 m,
+        then rest; a stroke to Petted, affection 0.50 to 0.85 in 5 s; a poke into Play; a call mid-play to Come, after
+        a fix (it walked on along play's path, its old spot still near). The gesture thresholds are guesses until
+        tried on the headset. N1 and N2 tooling: `./dev.sh pet-ab` (the pet drawn and hidden by turns: app GPU per
+        GPU clock, main thread p95, draws, triangles) and `./dev.sh pet-way` (the pet's episodes over minutes of
+        work: in the line, by the feet, inside the ledge). Still to measure on the headset: N1-N4, N6.)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
