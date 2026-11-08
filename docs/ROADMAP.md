@@ -625,7 +625,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         auto-rig dropped: 40 bones, unnamed, legs ending under the feet. Renders by the concept: the user's OK.
         The rig the same day (`fox.py rig`): 25 bones (spine 5, ears 2, legs 3 each, tail 6) named for any kind,
         joints off the side view, the tail's recentred in its cross-sections; automatic weights reach all 868
-        vertices; test poses (crouch, look, tail swing, stride) bend without tearing)
+        vertices; test poses (crouch, look, tail swing, stride) bend without tearing. The clips the same day
+        (`fox.py clips`), the spec's twelve, as functions of time baked into fox.blend: idle, walk, trot, sit,
+        lie, sleep, look_around, ears_perk, ears_flat, tail_wag, play_bow, stretch. Feet placed by IK and baked
+        to plain keys, so they stay planted; locomotion in place, the walk 0.30 m/s and the trot 0.75 m/s at
+        speed 1 for ZrPetKind. Bone rolls set so +X bends every bone in the side view, the same for each)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)

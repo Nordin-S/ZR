@@ -32,6 +32,15 @@ from the hock; upper arm, forearm and front paw from the wrist) and six down the
 of pet so clips map by name (spec, Kinds are swappable). The joints are read off the fixed model's side view on a
 5 cm grid; the tail's follow its own centre line, Tripo's tail chain recentred in each cross-section, which rode high
 in the lower curl. Weights are Blender's automatic (bone heat). Test poses render the rig bending each part.
+
+The clips (spec, Animation), baked into the same file as one action each, after the rig (CLIPS, below; a list of
+names bakes only those):
+
+    blender -b --factory-startup --python art/pets/fox.py -- clips art/pets/fox.blend [<dir> [idle,walk,...]]
+    python3 art/pets/fox.py clip-sheet <dir>
+
+With a dir, every other frame of each clip is rendered side on and from above, and clip-sheet makes a GIF per clip and
+view and one sheet. Each clip prints how far its legs reach for their feet (1.00 straight; over it the foot lifts).
 """
 
 import os
@@ -233,7 +242,10 @@ def rig(blend, poses=None):
     def bone(name, head, tail, parent=None, connect=False):
         b = eb.new(name)
         b.head, b.tail = Vector(head), Vector(tail)
-        b.roll = 0
+        # Every bone's X axis across the body (to the fox's right), so X bends it in the side view, Z sideways and
+        # Y twists it, the same for each bone: +X turns the tip from forward towards up.
+        d = b.tail - b.head
+        b.align_roll(Vector((-d.z, 0, d.x)))
         if parent:
             b.parent = eb[parent]
             b.use_connect = connect
@@ -268,7 +280,7 @@ def rig(blend, poses=None):
 
 
 # Each test pose bends one part, so a bad weight shows as a tear or a part dragged along. (bone, x, y, z degrees in the
-# bone's own axes: x bends it up or down, z sideways, y twists it along its length.)
+# bone's own axes: +x turns its tip from forward towards up, z sideways, y twists it along its length.)
 POSES = {
     "rest": [],
     "crouch": [("thigh.L", 35, 0, 0), ("thigh.R", 35, 0, 0), ("shin.L", -50, 0, 0), ("shin.R", -50, 0, 0),
@@ -304,6 +316,394 @@ def test_poses(a, o, out):
             scene.render.filepath = os.path.join(out, f"pose-{name}-{view}.png")
             bpy.ops.render.render(write_still=True)
             bpy.data.objects.remove(cam)
+
+
+# The clips (spec, Animation), named the same for every kind of pet. Each is a function of time giving a pose: the hips
+# moved (dx, dz metres in the fox's frame), bones turned (x, y, z degrees, as the test poses) and each foot placed
+# (dx, dz metres from where it stands, and the paw's angle in degrees: the line from the toes up to the wrist or hock
+# turned about the toes, + towards the back: a front paw lies flat at about +25, a hind one at +80). Feet are solved by IK, so they stay planted where a clip puts them while
+# the body moves, then baked to plain bone keys; a foot given as None is posed by its bones' rotations instead.
+# Locomotion is in place, the NavMesh moving the pet: at speed 1 the walk covers WALK["speed"], the trot TROT["speed"]
+# (ZrPetKind's, so the feet don't slide). Loops end on their first pose.
+FPS = 30
+LEGS = {f"{leg}.{side}": (f"{d['names'][0]}.{side}", f"{d['names'][1]}.{side}", f"{d['names'][2]}.{side}")
+        for leg, d in (("front", FRONT), ("hind", HIND)) for side in "LR"}
+WALK = dict(period=0.8, duty=0.62, speed=0.30, lift=0.035,
+            phases={"hind.L": 0, "front.L": 0.25, "hind.R": 0.5, "front.R": 0.75})
+TROT = dict(period=0.5, duty=0.42, speed=0.75, lift=0.05,
+            phases={"front.L": 0, "hind.R": 0, "front.R": 0.5, "hind.L": 0.5})
+# The paws' angles over a stride: (at touch-down, at lift-off, folded mid-swing). The hind paw is the whole
+# hock-to-toe; it tips forward through the stance so the hock stays within the leg's reach.
+GAIT_PAW = {"front": (8, -12, 55), "hind": (12, -22, 30)}
+# The tail's bones' directions at rest in the side view, degrees from forward towards up, unwrapped down the chain
+# (it curls back over itself); clips() checks them against the rig.
+TAIL_REST = (-168.7, -177.5, -228.1, -315.8, -357.3, -390.5)
+
+
+def zero(v):
+    return None if v is None else {} if isinstance(v, dict) else tuple(0 for _ in v) if isinstance(v, tuple) else 0
+
+
+def lerp(a, b, f):
+    if a is None or b is None:
+        return a if f < 0.5 else b
+    if isinstance(a, dict):
+        return {k: lerp(a.get(k, zero(b.get(k))), b.get(k, zero(a.get(k))), f) for k in set(a) | set(b)}
+    if isinstance(a, tuple):
+        return tuple(lerp(x, y, f) for x, y in zip(a, b))
+    return a + (b - a) * f
+
+
+def add(*ps):
+    """Poses summed, part by part: a base pose and the motion on top of it."""
+    def two(a, b):
+        if a is None or b is None:
+            return None
+        if isinstance(a, dict):
+            return {k: two(a[k], b[k]) if k in a and k in b else a.get(k, b.get(k)) for k in set(a) | set(b)}
+        if isinstance(a, tuple):
+            return tuple(x + y for x, y in zip(a, b))
+        return a + b
+    out = {}
+    for p in ps:
+        out = two(out, p)
+    return out
+
+
+def keys(t, ks):
+    """The pose at t from (time, pose) keys, eased in and out between them, held past the ends."""
+    if t <= ks[0][0]:
+        return ks[0][1]
+    for (t0, p0), (t1, p1) in zip(ks, ks[1:]):
+        if t <= t1:
+            f = (t - t0) / (t1 - t0)
+            return lerp(p0, p1, f * f * (3 - 2 * f))
+    return ks[-1][1]
+
+
+def wave(t, period, phase=0):
+    import math
+    return math.sin(2 * math.pi * (t / period + phase))
+
+
+def tail_sway(t, period, amp, lag=0.08, lift=0):
+    """Side to side, each bone a little behind the one before, so it travels down the tail."""
+    return {f"tail.{k}": (lift, 0, amp * (0.6 + 0.1 * k) * wave(t, period, -lag * k)) for k in range(1, TAIL_BONES + 1)}
+
+
+def tail_line(*angles, side=(0,) * TAIL_BONES, pitch=0):
+    """The tail laid out by each bone's direction in the side view (-180 straight back, -135 back and down), with
+    sideways turns, under hips pitched by pitch: rotations relative to each bone's parent, so it blends from rest."""
+    rot, before = {}, 0
+    for k, (a, rest) in enumerate(zip(angles, TAIL_REST)):
+        change = a - pitch - rest
+        rot[f"tail.{k + 1}"] = (change - before, 0, side[k])
+        before = change
+    return rot
+
+
+def breathe(t, period=3.2, depth=1.0):
+    return {"hips": (0, 0.0015 * depth * wave(t, period)),
+            "rot": {"chest": (0.8 * depth * wave(t, period, 0.1), 0, 0), "neck": (-0.5 * depth * wave(t, period), 0, 0)}}
+
+
+def gait(t, g):
+    import math
+    feet = {}
+    travel = g["speed"] * g["period"] * g["duty"]
+    for leg, ph in g["phases"].items():
+        touch, lift, fold = GAIT_PAW[leg.split(".")[0]]
+        p = (t / g["period"] + ph) % 1
+        if p < g["duty"]:
+            s = p / g["duty"]
+            feet[leg] = (travel / 2 - travel * s, 0, touch + (lift - touch) * s)
+        else:
+            s = (p - g["duty"]) / (1 - g["duty"])
+            e = s * s * (3 - 2 * s)
+            feet[leg] = (-travel / 2 + travel * e, g["lift"] * math.sin(math.pi * s),
+                         lift + (touch - lift) * e - fold * math.sin(math.pi * s))
+    return feet
+
+
+# Held poses the clips are made of.
+# Sitting: the body pitched up 40 degrees about the hips with the hip joints low over the hocks, which lie on the
+# floor behind the hind paws; the front legs straight under the shoulders; the head level; the tail along the floor
+# and round the left of the feet.
+SIT = {"hips": (-0.105, -0.165), "feet": {"front.L": (-0.16, 0, 0), "front.R": (-0.16, 0, 0),
+                                         "hind.L": (0.04, 0, 80), "hind.R": (0.04, 0, 80)},
+       "rot": {"hips": (40, 0, 0), "spine": (5, 0, 0), "chest": (10, 0, 0), "neck": (-30, 0, 0), "head": (-25, 0, 0),
+               **tail_line(-175, -180, -180, -180, -180, -180, side=(0, 30, 40, 45, 40, 30), pitch=40)}}
+# Lying like a sphinx: the forearms flat on the floor, the hocks under the hips, the tail down and round to the left.
+# The shoulders an upper arm's length up, the elbows on the floor under them.
+LIE = {"hips": (0, -0.135), "feet": {"front.L": (0.09, 0, 25), "front.R": (0.09, 0, 25),
+                                     "hind.L": (0.09, 0, 80), "hind.R": (0.09, 0, 80)},
+       "rot": {"neck": (-5, 0, 0), **tail_line(-130, -175, -180, -180, -180, -180, side=(0, 20, 30, 30, 30, 25))}}
+# Asleep, curled up: the body bent round to the left, the head down on the floor looking back along the left side, the
+# ears back, the tail wrapped forward round the left to the nose; the legs tucked under by their bones, as the body
+# bends out of their plane.
+TUCK = {"upperarm": (-35, 0, 0), "forearm": (-125, 0, 0), "frontpaw": (60, 0, 0),
+        "thigh": (70, 0, 0), "shin": (-95, 0, 0), "hindpaw": (100, 0, 0)}
+SLEEP = {"hips": (0, -0.15), "feet": {leg: None for leg in LEGS},
+         "rot": {"spine": (0, 0, 25), "chest": (0, 0, 25), "neck": (-35, 0, 55), "head": (-20, 0, 30),
+                 "ear.L": (-30, 0, 0), "ear.R": (-30, 0, 0),
+                 **{f"{b}.{side}": r for b, r in TUCK.items() for side in "LR"},
+                 **tail_line(-130, -175, -180, -180, -180, -180, side=(0, 30, 45, 50, 50, 45))}}
+BOW = {"hips": (-0.01, -0.02), "feet": {"front.L": (0.07, 0, 25), "front.R": (0.07, 0, 25)},
+       "rot": {"hips": (-16, 0, 0), "spine": (-4, 0, 0), "chest": (-6, 0, 0), "neck": (22, 0, 0), "head": (5, 0, 0),
+               "ear.L": (10, 0, 0), "ear.R": (10, 0, 0), "tail.1": (-15, 0, 0)}}
+EARS_PERK = {"rot": {"ear.L": (14, 0, -6), "ear.R": (14, 0, 6)}}
+EARS_FLAT = {"rot": {"ear.L": (-55, 0, 15), "ear.R": (-55, 0, -15)}}
+
+
+def idle(t):
+    ear = keys(t, [(0, {}), (2.55, {}), (2.65, {"rot": {"ear.R": (-18, 0, 12)}}), (2.85, {})])
+    return add(breathe(t), ear, {"rot": {"neck": (0, 0, 3 * wave(t, 4)), "head": (2 * wave(t, 4, 0.2), 0, 0),
+                                         **tail_sway(t, 4, 5)}})
+
+
+def walk(t):
+    w = WALK["period"]
+    return {"hips": (0, -0.006 + 0.004 * wave(t, w / 2, 0.25)), "feet": gait(t, WALK),
+            "rot": {"hips": (0, 1.5 * wave(t, w), 2 * wave(t, w)), "chest": (0, 0, -2 * wave(t, w)),
+                    "neck": (-4, 0, -1.5 * wave(t, w)), "head": (4, 0, 0), **tail_sway(t, w, 7, lift=-3)}}
+
+
+def trot(t):
+    w = TROT["period"]
+    return {"hips": (0, -0.008 + 0.006 * wave(t, w / 2, 0.25)), "feet": gait(t, TROT),
+            "rot": {"hips": (1.5 * wave(t, w / 2), 0, 0), "neck": (-8, 0, 0), "head": (6, 0, 0),
+                    "ear.L": (-10, 0, 0), "ear.R": (-10, 0, 0), **tail_sway(t, w, 5, lift=-8)}}
+
+
+def sit(t):
+    return add(SIT, breathe(t), {"rot": {"neck": (0, 0, 2 * wave(t, 5)), "tail.5": (0, 0, 6 * wave(t, 5)),
+                                         "tail.6": (0, 0, 9 * wave(t, 5, -0.1))}})
+
+
+def lie(t):
+    return add(LIE, breathe(t, 3.6), {"rot": {"tail.5": (0, 0, 5 * wave(t, 6)), "tail.6": (0, 0, 8 * wave(t, 6, -0.1))}})
+
+
+def sleep(t):
+    return add(SLEEP, breathe(t, 5, 1.6))
+
+
+def look_around(t):
+    left = {"rot": {"neck": (4, 0, 35), "head": (2, 0, 25), "ear.L": (10, 0, 0), "ear.R": (10, 0, 0)}}
+    right = {"rot": {"neck": (4, 0, -35), "head": (2, 0, -25), "ear.L": (10, 0, 0), "ear.R": (10, 0, 0)}}
+    up = {"rot": {"neck": (18, 0, 5), "head": (12, 0, 5), "ear.L": (15, 0, -5), "ear.R": (15, 0, 5)}}
+    return add(breathe(t), keys(t, [(0, {}), (0.5, left), (1.4, left), (2.0, right), (2.9, right), (3.4, up),
+                                    (3.8, up), (4.4, {})]))
+
+
+def ears_perk(t):
+    return EARS_PERK
+
+
+def ears_flat(t):
+    return EARS_FLAT
+
+
+def tail_wag(t):
+    return {"rot": {"tail.1": (-25, 0, 0), **tail_sway(t, 0.6, 18, lag=0.12)}}
+
+
+def play_bow(t):
+    bounce = {"hips": (0, 0.012 * max(0, wave(t, 0.5))), "rot": tail_sway(t, 0.5, 14, lag=0.12)}
+    return add(keys(t, [(0, {}), (0.35, BOW), (1.9, BOW), (2.4, {})]),
+               keys(t, [(0, {}), (0.35, {}), (0.5, bounce), (1.75, bounce), (1.9, {})]))
+
+
+def stretch(t):
+    reach = add(BOW, {"hips": (-0.02, -0.02), "feet": {"front.L": (0.02, 0, 0), "front.R": (0.02, 0, 0)},
+                      "rot": {"neck": (-10, 0, 0), "head": (15, 0, 0), "ear.L": (-20, 0, 0), "ear.R": (-20, 0, 0)}})
+    forward = {"hips": (0.05, -0.01), "rot": {"hips": (-4, 0, 0), "neck": (10, 0, 0), "head": (-5, 0, 0)},
+               "feet": {"hind.R": (-0.12, 0.03, -40)}}
+    return keys(t, [(0, {}), (0.6, reach), (1.5, reach), (2.1, forward), (2.7, forward), (3.4, {})])
+
+
+# name: (seconds, loops, pose at t)
+CLIPS = {"idle": (4.0, True, idle), "walk": (WALK["period"], True, walk), "trot": (TROT["period"], True, trot),
+         "sit": (5.0, True, sit), "lie": (7.2, True, lie), "sleep": (5.0, True, sleep),
+         "look_around": (4.4, False, look_around), "ears_perk": (1.0, True, ears_perk),
+         "ears_flat": (1.0, True, ears_flat), "tail_wag": (0.6, True, tail_wag), "play_bow": (2.4, False, play_bow),
+         "stretch": (3.4, False, stretch)}
+
+
+def clips(blend, out=None, only=None):
+    """Bakes CLIPS into fox.blend, one action each (the clips there are replaced); with out, renders their frames."""
+    import math
+
+    import bpy
+    from mathutils import Matrix, Vector
+    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(blend))
+    scene = bpy.context.scene
+    scene.render.fps = FPS
+    a = bpy.data.objects["fox-rig"]
+    for act in list(bpy.data.actions):
+        if not only or act.name in only.split(","):
+            bpy.data.actions.remove(act)
+    a.animation_data_create()
+    pbs = a.pose.bones
+    rest = {b.name: b.matrix_local.copy() for b in a.data.bones}
+    angles = [math.degrees(math.atan2(rest[f"tail.{k}"].col[1][2], rest[f"tail.{k}"].col[1][0]))
+              for k in range(1, TAIL_BONES + 1)]
+    for want, got in zip(TAIL_REST, angles):
+        if abs((want - got + 180) % 360 - 180) > 1:
+            raise SystemExit(f"fox: TAIL_REST is out of date with the rig: {[round(x, 1) for x in angles]}")
+
+    # IK: the shin or forearm reaches for the hock or wrist, the paw points at the toes. Both targets are empties in
+    # the fox's frame (the rig's object sits at the origin).
+    targets = {}
+    for leg, (upper, lower, paw) in LEGS.items():
+        joint, toe = bpy.data.objects.new(f"ik-{leg}", None), bpy.data.objects.new(f"toe-{leg}", None)
+        for e in (joint, toe):
+            scene.collection.objects.link(e)
+        ik = pbs[lower].constraints.new("IK")
+        ik.target, ik.chain_count, ik.use_tail = joint, 2, True
+        tr = pbs[paw].constraints.new("DAMPED_TRACK")
+        tr.target, tr.track_axis = toe, "TRACK_Y"
+        for b in (upper, lower):
+            pbs[b].lock_ik_y = pbs[b].lock_ik_z = True  # bends in the leg's own plane only
+        reach = a.data.bones[upper].length + a.data.bones[lower].length
+        targets[leg] = (joint, toe, ik, tr, rest[paw].translation.copy(), (rest[paw] @ Vector((0, a.data.bones[paw].length, 0))), reach)
+
+    def apply(p):
+        for pb in pbs:
+            pb.rotation_mode = "ZXY"  # sideways first, then the bend, so a sideways turn stays sideways when bent
+            x, y, z = p.get("rot", {}).get(pb.name, (0, 0, 0))
+            pb.rotation_euler = (math.radians(x), math.radians(y), math.radians(z))
+            pb.location = (0, 0, 0)
+        dx, dz = p.get("hips", (0, 0))
+        pbs["hips"].location = rest["hips"].to_3x3().inverted() @ Vector((dx, 0, dz))
+        for leg, (joint, toe, ik, tr, wrist, foot, _) in targets.items():
+            f = p.get("feet", {}).get(leg, (0, 0, 0))
+            ik.influence = tr.influence = 0 if f is None else 1
+            if f is None:
+                continue
+            dx, dz, angle = f
+            t = foot + Vector((dx, 0, dz))
+            # + turns the line from the toes to the joint towards the back: about -Y, up turns to -X
+            joint.location = t + Matrix.Rotation(math.radians(-angle), 3, "Y") @ (wrist - foot)
+            toe.location = t
+        bpy.context.view_layer.update()
+
+    report = []
+    for name, (seconds, loops, fn) in CLIPS.items():
+        if only and name not in only.split(","):
+            continue
+        frames = round(seconds * FPS)
+        samples, worst = [], {}
+        for f in range(frames + 1):
+            apply(fn(0 if loops and f == frames else f / FPS))
+            for leg, (joint, _, ik, _, _, _, reach) in targets.items():
+                if ik.influence:
+                    d = (joint.location - a.matrix_world @ pbs[LEGS[leg][0]].head).length / reach
+                    worst[leg] = max(worst.get(leg, 0), d)
+            samples.append({pb.name: a.convert_space(pose_bone=pb, matrix=pb.matrix, from_space="POSE",
+                                                    to_space="LOCAL") for pb in pbs})
+        for leg, (joint, toe, ik, tr, *_) in targets.items():
+            ik.mute = tr.mute = True
+        act = bpy.data.actions.new(name)
+        act.use_fake_user = True
+        act.use_cyclic = loops
+        a.animation_data.action = act
+        last = {}
+        for f, s in enumerate(samples):
+            for pb in pbs:
+                loc, q, _ = s[pb.name].decompose()
+                if pb.name in last:
+                    q.make_compatible(last[pb.name])
+                last[pb.name] = q
+                pb.rotation_mode = "QUATERNION"
+                pb.rotation_quaternion = q
+                pb.keyframe_insert("rotation_quaternion", frame=f)
+                if pb.name == "hips":
+                    pb.location = loc
+                    pb.keyframe_insert("location", frame=f)
+        for leg, (joint, toe, ik, tr, *_) in targets.items():
+            ik.mute = tr.mute = False
+        a.animation_data.action = None
+        reach = ", ".join(f"{leg} {d:.2f}" for leg, d in sorted(worst.items()))
+        report.append(f"fox: clip {name}: {frames} frames{' looped' if loops else ''}; IK reach at most: {reach or 'none'}")
+    for pb in pbs:
+        for c in list(pb.constraints):
+            pb.constraints.remove(c)
+        pb.lock_ik_y = pb.lock_ik_z = False
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion, pb.location = (1, 0, 0, 0), (0, 0, 0)
+    for leg in LEGS:
+        for e in (f"ik-{leg}", f"toe-{leg}"):
+            bpy.data.objects.remove(bpy.data.objects[e])
+    print("\n".join(report))
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(blend))
+    print(f"fox: {blend}")
+    if out:
+        clip_frames(a, out, only)
+
+
+def clip_frames(a, out, only=None):
+    """Every other frame of each clip, side on and from the front-left above, clay with its edges and the floor."""
+    import bpy
+    scene = bpy.context.scene
+    o = bpy.data.objects["fox"]
+    scene.render.engine = "BLENDER_WORKBENCH"
+    sh = scene.display.shading
+    sh.light, sh.color_type = "STUDIO", "MATERIAL"
+    scene.render.resolution_x, scene.render.resolution_y = 480, 360
+    grey, ink, floor_m = (bpy.data.materials.new(n) for n in ("clay", "ink", "floor"))
+    grey.diffuse_color, ink.diffuse_color, floor_m.diffuse_color = (0.72,) * 3 + (1,), (0.04,) * 3 + (1,), (0.3, 0.33, 0.4, 1)
+    o.data.materials.clear()
+    o.data.materials.append(grey)
+    w = o.copy()
+    w.data = o.data.copy()
+    w.data.materials.clear()
+    w.data.materials.append(ink)
+    scene.collection.objects.link(w)
+    wire = w.modifiers.new("wire", "WIREFRAME")
+    wire.use_even_offset = wire.use_relative_offset = False
+    wire.thickness = 0.0016
+    bpy.ops.mesh.primitive_plane_add(size=4, location=(0, 0, -0.001))
+    bpy.context.object.data.materials.append(floor_m)
+    for name, (seconds, loops, _) in CLIPS.items():
+        if only and name not in only.split(","):
+            continue
+        a.animation_data.action = bpy.data.actions[name]
+        os.makedirs(os.path.join(out, name), exist_ok=True)
+        for view, d, ortho in (("side", (0, -1, 0.1), True), ("above", (0.7, -0.7, 1.0), True)):
+            cam = camera(scene, d, (0, 0, 0.2), 1.35, ortho)
+            for f in range(0, round(seconds * FPS) + 1, 2):
+                scene.frame_set(f)
+                scene.render.filepath = os.path.join(out, name, f"{view}-{f:03d}.png")
+                bpy.ops.render.render(write_still=True)
+            bpy.data.objects.remove(cam)
+
+
+def clip_sheet(out):
+    """Per clip a GIF of each view at 15 fps, and one sheet with six frames of each clip side on. System Python (PIL)."""
+    from PIL import Image, ImageDraw
+    rows = []
+    for name in CLIPS:
+        folder = os.path.join(out, name)
+        if not os.path.isdir(folder):
+            continue
+        for view in ("side", "above"):
+            frames = [Image.open(os.path.join(folder, f)).convert("RGB")
+                      for f in sorted(os.listdir(folder)) if f.startswith(view + "-")]
+            frames[0].save(os.path.join(out, f"{name}-{view}.gif"), save_all=True, append_images=frames[1:],
+                           duration=1000 * 2 // FPS, loop=0)
+            if view == "side":
+                pick = [frames[round(i * (len(frames) - 1) / 5)] for i in range(6)]
+                row = Image.new("RGB", (pick[0].width * 6 // 2, pick[0].height // 2))
+                for i, im in enumerate(pick):
+                    row.paste(im.resize((im.width // 2, im.height // 2)), (i * im.width // 2, 0))
+                ImageDraw.Draw(row).text((8, 6), name, fill=(255, 220, 0))
+                rows.append(row)
+    s = Image.new("RGB", (rows[0].width, sum(r.height for r in rows)))
+    for i, r in enumerate(rows):
+        s.paste(r, (0, i * r.height))
+    s.save(os.path.join(out, "clips.png"))
+    print(f"fox: {os.path.join(out, 'clips.png')} and a GIF per clip and view")
 
 
 # Review renders. Clay with wireframe (Workbench, orthographic) of Tripo's model and the fixed one from four sides, and
@@ -479,4 +879,4 @@ def sheet(out, concept):
 
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
-    {"fix": fix, "rig": rig, "render": render, "sheet": sheet}[args[0]](*args[1:])
+    {"fix": fix, "rig": rig, "render": render, "sheet": sheet, "clips": clips, "clip-sheet": clip_sheet}[args[0]](*args[1:])
