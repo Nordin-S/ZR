@@ -271,6 +271,27 @@ static class Tests
         m.Finished(B.Come);
         Check("there, it follows on as usual", Run(m, s, 0.4f) == B.Follow);
         Check("coming is attention", m.Affection > 0.5f);
+
+        // The headset sends a call once, as the hand has been held out long enough: one think has to do.
+        var p = new ZrPetMind();
+        var t = Near();
+        t.Attending = true;
+        p.Play = 1;
+        Run(p, t, 1);
+        bool playing = p.Current == B.Play;
+        t.Beckoned = true;
+        Run(p, t, Tick);
+        t.Beckoned = false;
+        Check("called once, mid-play, it comes", playing && Run(p, t, 1) == B.Come);
+        var q = new ZrPetMind();
+        q.Energy = 0.05f;
+        var u = Near();
+        Run(q, u, 30);
+        bool asleep = q.Current == B.Sleep;
+        u.Beckoned = true;
+        Run(q, u, Tick);
+        u.Beckoned = false;
+        Check("called once, asleep, it wakes and comes", asleep && Run(q, u, 1) == B.Come);
     }
 
     static void ComeGivesUp()

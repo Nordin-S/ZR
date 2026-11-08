@@ -713,11 +713,15 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         the user leans over it); the right ray on it with a pinch is a poke (+0.25 play). Play gives way to a call and
         a stroke. Four soft generated cues (`art/pets/sounds.py`: chirp, query, content, sigh) from its head, one per
         3 s at most, none while a panel is worked or media plays (`ZrDesktop.MediaPlaying`, shared with the Hub's
-        sound). The Void has the fox too, on a walk area of its own (3.5 m, `ZrWalkArea.user` off). Tests: 58 for the
+        sound). The Void has the fox too, on a walk area of its own (3.5 m, `ZrWalkArea.user` off). Tests: 60 for the
         mind. In the editor's play mode, gestures faked: a call from 2.2 m to Come in one think, trotting to 0.83 m,
         then rest; a stroke to Petted, affection 0.50 to 0.85 in 5 s; a poke into Play; a call mid-play to Come, after
-        a fix (it walked on along play's path, its old spot still near). The gesture thresholds are guesses until
-        tried on the headset. N1 and N2 tooling: `./dev.sh pet-ab` (the pet drawn and hidden by turns: app GPU per
+        a fix (it walked on along play's path, its old spot still near). On the headset, seated (eyes 1.0-1.1 m up),
+        from a log of each hand's measures: poke and stroke worked as first guessed (the stroke allowed 5 cm under
+        the back's line, a finger in the fur measuring 4); the call never did, the arm reaching 0.2-0.35 m out
+        against 0.42, so it's now 0.5 m down and 0.2 out (a resting hand was up to 0.5 down), sent once per hold,
+        and from any distance. Then 9 calls in 90 s, each not cut short by a greeting or a stroke coming over with
+        its query and chirping on arriving. Standing calls still to try. N1 and N2 tooling: `./dev.sh pet-ab` (the pet drawn and hidden by turns: app GPU per
         GPU clock, main thread p95, draws, triangles) and `./dev.sh pet-way` (the pet's episodes over minutes of
         work: in the line, by the feet, inside the ledge). Still to measure on the headset: N1-N4, N6.)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)

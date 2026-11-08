@@ -82,17 +82,21 @@ public class ZrPet : MonoBehaviour
     static readonly float[] BendShares = { 0.25f, 0.25f, 0.5f };
 
     // Gestures at it (companions spec, Perception). A hand held out low toward it: the wrist this far below the eyes
-    // and out from them (an arm reaching down, not a hand in the lap), toward it within BeckonDegrees, slower than
-    // BeckonStill m/s, for BeckonHold s, with it BeckonFrom to BeckonTo m away (nearer, it's there already). Stroking:
-    // a fingertip within StrokeNear of its back's line (hips, chest, neck; the fox is 0.19 m wide), not under it,
-    // moving along it about StrokeTravel within StrokeWithin s; stroked until StrokeHold s after.
-    const float BeckonBelow = 0.45f, BeckonOut = 0.42f, BeckonDegrees = 40, BeckonStill = 0.3f, BeckonHold = 0.8f;
-    const float BeckonFrom = 1.2f, BeckonTo = 4;
-    const float StrokeNear = 0.1f, StrokeTravel = 0.06f, StrokeWithin = 1, StrokeHold = 0.6f;
+    // and out from them, toward it within BeckonDegrees, slower than BeckonStill m/s, for BeckonHold s, with it no more
+    // than BeckonTo m away (near already, it still comes to the hand and sniffs it: the user sees the call landed). The
+    // first headset log, the user seated (eyes 1.0-1.1 m up): calling, the wrist 0.51-0.69 m below and 0.2-0.35 out;
+    // a hand at rest, 0.25-0.5 below and as far out, so it's the reach down that tells them apart. A call goes once,
+    // as the hold is reached; a hand left there doesn't call it again and again. Stroking: a fingertip within
+    // StrokeNear of its back's line (hips, chest, neck; the fox is 0.19 m wide), no more than StrokeUnder below it
+    // (a finger in the fur measured down to 0.04), moving along it about StrokeTravel within StrokeWithin s; stroked
+    // until StrokeHold s after.
+    const float BeckonBelow = 0.5f, BeckonOut = 0.2f, BeckonDegrees = 40, BeckonStill = 0.3f, BeckonHold = 0.8f;
+    const float BeckonTo = 4;
+    const float StrokeNear = 0.1f, StrokeUnder = 0.05f, StrokeTravel = 0.06f, StrokeWithin = 1, StrokeHold = 0.6f;
     // Called over, it comes to this far from the user toward the hand, and sniffs at it this long.
     const float ComeTo = 0.75f, SniffFor = 1.5f;
     readonly float[] beckonFor = new float[2], handSpeed = new float[2], strokeTravel = new float[2];
-    readonly float[] strokeAt = { -1, -1 };
+    readonly float[] strokeAt = { -1, -1 }, handLogAt = new float[2];
     readonly Vector3[] lastWrist = new Vector3[2];
     readonly bool[] hadWrist = new bool[2];
     bool beckoned, poked, wasBeckoned, wasStroked;
@@ -102,7 +106,7 @@ public class ZrPet : MonoBehaviour
     float sniffedFor;
 
     // Sounds: from its head, at most one every SayEvery seconds, quieter than the Hub's ambience (0.5, all round).
-    const float SayEvery = 3, Voice = 0.25f;
+    const float SayEvery = 3, Voice = 0.4f;
     AudioSource voice;
     float sayAt = -SayEvery;
 
@@ -478,7 +482,12 @@ public class ZrPet : MonoBehaviour
     void Say(string name)
     {
         var clip = name == null ? null : kind.SoundOf(name);
-        if (clip == null || Time.time - sayAt < SayEvery || WorkingPanel() != null || (desktop != null && desktop.MediaPlaying))
+        if (clip == null)
+            return;
+        string quiet = Time.time - sayAt < SayEvery ? "spoke just now" : WorkingPanel() != null ? "a panel worked"
+                     : desktop != null && desktop.MediaPlaying ? "media playing" : null;
+        Debug.Log(quiet == null ? $"zr: pet says {name}" : $"zr: pet quiet ({name}): {quiet}");
+        if (quiet != null)
             return;
         sayAt = Time.time;
         voice.pitch = Random.Range(0.95f, 1.05f);
@@ -738,19 +747,29 @@ public class ZrPet : MonoBehaviour
             Vector3 reach = wrist - eye;
             float below = -reach.y;
             reach.y = 0;
-            bool held = below >= BeckonBelow && reach.magnitude >= BeckonOut && toPet.magnitude >= BeckonFrom &&
-                        toPet.magnitude <= BeckonTo && Vector3.Angle(reach, toPet) <= BeckonDegrees && handSpeed[i] < BeckonStill;
+            bool held = below >= BeckonBelow && reach.magnitude >= BeckonOut && toPet.magnitude <= BeckonTo &&
+                        Vector3.Angle(reach, toPet) <= BeckonDegrees && handSpeed[i] < BeckonStill;
             beckonFor[i] = held ? beckonFor[i] + dt : 0;
-            if (beckonFor[i] >= BeckonHold)
+            float along = 0, off = float.PositiveInfinity;
+            Vector3 near = default;
+            if (hips != null && chest != null && neck != null)
+                along = Along(tip, out off, out near);
+            // The thresholds are first guesses: while a hand is anywhere near either gesture, what it measured, once a
+            // second, to tune them from the headset's log.
+            if (Time.time >= handLogAt[i] && ((below >= 0.25f && reach.magnitude >= 0.25f) || off < 0.3f))
+            {
+                handLogAt[i] = Time.time + 1;
+                Debug.Log($"zr: pet hand {(i == 0 ? "L" : "R")}: eye {eye.y:F2} m up, wrist {below:F2} below and {reach.magnitude:F2} out, " +
+                          $"{Vector3.Angle(reach, toPet):F0} deg off the pet {toPet.magnitude:F2} m away, {handSpeed[i]:F2} m/s, held {beckonFor[i]:F1} s; " +
+                          $"tip {off:F2} from the back, {tip.y - near.y:F2} above it, stroked {strokeTravel[i]:F2} m");
+            }
+            if (beckonFor[i] >= BeckonHold && beckonFor[i] - dt < BeckonHold)
             {
                 beckoned = true;
                 beckonHand = wrist;
             }
 
-            if (hips == null || chest == null || neck == null)
-                continue;
-            float along = Along(tip, out float off, out Vector3 near);
-            if (off < StrokeNear && tip.y > near.y - 0.02f)
+            if (off < StrokeNear && tip.y > near.y - StrokeUnder)
             {
                 if (strokeAt[i] >= 0)
                     strokeTravel[i] += Mathf.Abs(along - strokeAt[i]);
@@ -770,6 +789,9 @@ public class ZrPet : MonoBehaviour
             if (!ZrHandMenu.Covers(ray) && Hit(ray, out float d) && !PanelBefore(ray, d))
             {
                 poked = true;
+                // Answered at once, ears and a chirp, whether or not it turns to play.
+                perkUntil = Time.time + PerkFor;
+                Say("chirp");
                 Debug.Log($"zr: pet poked {d:F2} m from the hand");
             }
         }

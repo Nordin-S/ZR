@@ -144,16 +144,18 @@ and the like, by gesture or voice, come later.
 | Investigate | a window opens, a notification arrives, a toast shows | Walks a few steps toward it (the window's panel, else the toast's spot) or turns to it, ears up, looks, then returns; only turning while sitting or lying or while the user works a panel. Asleep, following, greeting or playing, it only pricks its ears |
 | Greet | the user comes back (headset on after a pause, or after 10+ min away from the pet) | Comes over, play bow |
 | Explore | curiosity high, user idle | Wanders the deck, stops at the rail to look out |
-| Play | play high and the user attends to it | Bounces, circles; slice 1 has no toy. A poke on it adds 0.25 play |
+| Play | play high and the user attends to it | Bounces, circles; slice 1 has no toy. A poke on it adds 0.25 play, and it answers at once, ears up and a chirp |
 | Come | a hand held out low toward it | Walks (trots from over 2 m) to 0.75 m from the user toward the hand, wagging, ears up; sniffs at the hand 1.5 s, chirps, then rests there. Gives up after 10 s; play gives way to it |
 | Petted | a fingertip stroking along its back | Stops where it is and sits (lying, stays down), looks up at the user, ears back, wagging, a content purr; affection rises fast (1/8 a second). Lasts 2 s past the last stroke; wakes it; play, coming and investigating give way to it |
 | Sleep | energy low, or the room idle for long | Curls up near the user; wakes on attention |
 | Move aside | it stands in the line from the user's eyes to the panel they're working | Steps out of the line; a reflex, it beats every behaviour |
 
 **Perception** (headset, each a typed event): where the user is and looks; the user looking at the pet for 1 s; a hand
-held out low toward it (the wrist 0.45 m or more below the eyes and 0.42 m or more out from them, within 40 degrees of
-the pet, still, for 0.8 s, the pet 1.2-4 m away); a hand stroking it (a fingertip within 0.1 m of the line along its
-back, hips to neck, moving along it about 6 cm a second); the right ray on it with a pinch, no panel or menu nearer and
+held out low toward it (the wrist 0.5 m or more below the eyes and 0.2 m or more out from them, within 40 degrees of
+the pet, still, for 0.8 s, the pet within 4 m; sent once as the 0.8 s is reached; tuned from the headset seated, where
+a hand at rest is up to 0.5 m below the eyes and as far out as a call; near already, it still comes to the hand and sniffs it, so the user
+sees the call landed); a hand stroking it (a fingertip within 0.1 m of the line along its
+back, hips to neck, no more than 5 cm under it, moving along it about 6 cm a second); the right ray on it with a pinch, no panel or menu nearer and
 no panel in Pointer mode; a panel entering Pointer mode; desktop events from zr-host (window opened/closed,
 notification, media started/stopped, theme or environment changed). Each gesture counts as attention. Desktop events carry only what the policy lets through: app_id always, titles and
 content never unless that window is visible to AI.
@@ -166,8 +168,8 @@ content never unless that window is visible to AI.
 - Quiet during focus: no sounds while a panel is in Pointer mode or media plays; reactions to desktop events are
   body language only then.
 - Sounds: a few soft, generated cues (`art/pets/sounds.py` on `art/hub/audio.py`'s pipeline): a chirp (greeting,
-  arriving when called), a query (called), a content purr (petted), a sigh (lying down to sleep). From its head, at
-  most one every 3 s, at 0.25 against the ambience's 0.5.
+  arriving when called, poked), a query (called), a content purr (petted), a sigh (lying down to sleep). From its head, at
+  most one every 3 s, at 0.4 against the ambience's 0.5.
 
 **Where it lives.** The Hub's deck (its walk area, less the core's ledge) and the Void, whose floor goes on for ever: a
 walk area of its own there, 3.5 m round where the user stands, that keeps the user still as before
