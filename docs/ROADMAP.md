@@ -667,6 +667,18 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         the front (52-53 without planting) and 9-10 at the back (14-15). The Animator now animates the fox unseen
         too: it skipped an unseen fox's bones, so the layers on top piled up and snapped back (or flew apart) when
         it came into view, likely some of the snapping seen before.
+        The user then saw the sitting fox's front paws in the air and its body gliding back as it sat, its head
+        looking back and forth walking away and up and down lying, its gaze 20 degrees to their left, and the outer
+        hind leg snapping in turns. Measured in the clips: sitting, the front toes 5.5 cm up (lying 9 cm), and the
+        sit 5.4 cm back from where sit_down ends (each clip was anchored where the dog's hind paws were at its start,
+        and the dog shuffled them); the head was the dog's looking at its handler (walking, up to 119 degrees round;
+        sitting 34 round and 48 up). Now each settling clip follows the hind paws, planted paws are put on the floor
+        and pulled into reach along it (sitting 1-2 cm, lying 3-6 mm, sit_down ending 3 mm from sit), and the head is
+        held ahead and nearly level, the look-at measured from the head's own gaze (on the user within 0.5 degrees
+        round and 2 up or down). The snap: steps put a nearly straight leg past its reach, then back; legs now reach
+        softly up to 98% (a turning follow's worst leg spike 45,000 deg/s^2, from 130,000; the clip alone 32,000).
+        Paws are held in every posture, so differences between one clip's paws and the next's step instead of
+        sliding (front paws sliding while the body is still: 9-11 cm/s, from 21-36).
         Step 2: COMPANION on the wire, state and the event log in zr-host, desktop events and Investigate
         (N3, N4, N6). Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)

@@ -8,16 +8,23 @@ The dog: 21 joints, 60 frames a second, centimetres, Y up; a medium-sized dog (t
 the names every kind shares (fox.py rig). How a frame becomes the pet's pose:
 
 - Everything is taken relative to the dog's own frame: its heading (hips to mid-back, level) and a point on the floor,
-  either under its hips (moving) or between its hind paws (settling down and getting up, where the hind paws stay put).
-- The torso, neck and head turn as the dog's turn away from how they were in REF, a frame of it standing still: the
-  pet's rest pose is a stand too, so the dog's standing is the pet's rest, whatever the two skeletons' proportions.
+  either under its hips (moving) or between its hind paws (standing, sitting, lying and the moves between), each
+  followed through the clip and smoothed (Take.follow). Followed, not fixed at the clip's start: the dog shuffles its
+  paws as it settles, and a frame fixed where they were left a clip ending centimetres from where the next begins,
+  which the headset showed as the pet gliding.
+- The torso turns as the dog's turns away from how it was in REF, a frame of it standing still: the pet's rest pose is
+  a stand too, so the dog's standing is the pet's rest, whatever the two skeletons' proportions. The head is held
+  facing ahead and nearly level, as an animal steadies its gaze, with a little of the dog's nod (HEAD_NOD), the neck
+  between it and the chest: where the dog looked was at its handler (walking, back over its shoulder, up to 119
+  degrees; sitting 34 to the side and 48 up), and where the pet looks is the headset's (ZrPet's look-at).
 - Each paw is placed from its own shoulder or hip as the dog's is, scaled by the leg (the pet's shoulder- or
   hip-to-toes against the dog's in REF) and offset so that in REF it is where the pet's rest has it: the two stand
   differently under their bodies (the fox's front paws ahead of its shoulders, the dog's behind), so the paws can't
   simply be scaled with the body. The legs reach them by IK; the paw's tilt from wrist or hock to toes is the dog's
   change from REF on the pet's own paw, which differs in length.
-- A paw the dog has planted (low and still) is held still (lock): in place, or for locomotion sliding back at the
-  clip's speed, so that the headset moving the pet at that speed leaves it planted. Legs are kept within reach.
+- A paw the dog has planted (low and still) is held still on the floor (lock): in place, or for locomotion sliding
+  back at the clip's speed, so that the headset moving the pet at that speed leaves it planted. Legs are kept within
+  reach.
 - The hips are placed from the dog's, scaled by the two animals' heights (SCALE, the hips' height in REF).
 - Time runs faster by 1 / sqrt(SCALE): a smaller animal steps quicker (equal Froude number), so the pet moves at
   sqrt(SCALE) of the dog's speed.
@@ -34,6 +41,8 @@ import numpy as np
 REF = ("D1_001_KAN01_001", 20.0)
 # The dog's joints for each of the pet's: torso bones by their rotation, legs by their paws' joints.
 TORSO = {"hips": "Hips", "spine": "Spine", "chest": "Spine1", "neck": "Neck", "head": "Head"}
+# How much of the dog's nod (its gaze up or down) the pet's head keeps.
+HEAD_NOD = 0.25
 PAWS = {"front": ("Arm", "Hand", "Hand_end"), "hind": ("UpLeg", "Foot", "Foot_end")}  # (root, wrist or hock, toes)
 # Each clip: (take, from, to in the take's seconds, kind). Kinds:
 #   stride  locomotion in place, looped over whole strides; its speed is printed for the pet's kind
@@ -151,11 +160,30 @@ class Take:
         up = np.array([0, 1.0, 0])
         return np.array([f, np.cross(up, f), up]), origin
 
+    def follow(self, origin, seconds):
+        """The frame at t (a function of t) following the floor point `origin` (n, 3) and the heading, both averaged
+        over `seconds`, so what's left is the body's motion about it."""
+        k = round(seconds / self.dt)
+        o = smooth(origin, k)
+        yaw = smooth(self.yaw[:, None], k)[:, 0]
+
+        def frame(t):
+            f = min(max(t / self.dt, 0), self.n - 1.001)
+            i, u = int(f), f - int(f)
+            at = o[i] * (1 - u) + o[i + 1] * u
+            at[1] = 0
+            return self.frame(yaw[i] * (1 - u) + yaw[i + 1] * u, at)
+        return frame
+
+    def hind(self):
+        """The point between the hind paws, per frame."""
+        return (self.j["LeftFoot_end"][1] + self.j["RightFoot_end"][1]) / 2
+
     def anchor(self, t, kind):
         """The frame the clip is taken in at t: under the hips, or between the hind paws when settling."""
         f = min(int(round(t / self.dt)), self.n - 1)
         if kind == "hind":
-            o = (self.j["LeftFoot_end"][1][f] + self.j["RightFoot_end"][1][f]) / 2
+            o = self.hind()[f].copy()
         else:
             o = self.j["Hips"][1][f].copy()
         o[1] = 0
@@ -198,6 +226,10 @@ class Pose:
         for bone, joint in TORSO.items():
             r, _ = take.at(joint, t)
             self.turn[bone] = orthonormal(m @ r) @ rig.ref_rot[bone].T
+        gaze = self.turn["head"] @ np.array([1.0, 0, 0])
+        nod = math.asin(max(-1.0, min(1.0, gaze[2])))
+        self.turn["head"] = _axis_angle(np.array([0, 1.0, 0]), -HEAD_NOD * nod)
+        self.turn["neck"] = frac(self.turn["head"] @ self.turn["chest"].T, 0.5) @ self.turn["chest"]
         # The tail is carried by the hips; how it swings is the headset's (ZrPet's springs). The dog's two tail
         # joints are no guide to it: in REF's take they never move, walking they turn 30-100 degrees, and on the
         # pet's big curl that throws it about.
@@ -359,16 +391,23 @@ class Body:
             p.feet[leg] = (toes + tilt @ (rig.rest_joint[leg] - rig.rest_toe[leg]), toes)
 
     def clamp(self, p):
-        """p's legs kept within reach: a wrist or hock too far from its shoulder or hip pulled in, the toes with it."""
+        """p's legs kept within reach: a wrist or hock too far from its shoulder or hip pulled in, the toes with it; a
+        planted paw pulled in along the floor, so it stays on it (pulled straight in, a lying fox's front paws were
+        5 cm up)."""
         pose = self.pose(p)
         for leg in self.legs:
             root = self.root(pose, leg)
             joint, toes = p.feet[leg]
             d = joint - root
             over = np.linalg.norm(d) - self.reach[leg]
-            if over > 0:
+            if over <= 0:
+                continue
+            h = np.array([d[0], d[1], 0.0])
+            if p.planted[leg] and abs(d[2]) < self.reach[leg] and np.linalg.norm(h) > 1e-6:
+                shift = h * (math.sqrt(self.reach[leg] ** 2 - d[2] ** 2) / np.linalg.norm(h) - 1)
+            else:
                 shift = -d / np.linalg.norm(d) * over
-                p.feet[leg] = (joint + shift, toes + shift)
+            p.feet[leg] = (joint + shift, toes + shift)
 
     def fit(self, p):
         """p's legs kept within reach and its tail off the floor: the tail as the hips carry it, blended toward it laid
@@ -432,9 +471,10 @@ def settle(poses, cyclic, sigma=1.0):
     return out
 
 
-def lock(poses, dt, cyclic, moving):
-    """Planted paws held still: over each run of frames a paw is planted, its toes stay where they are on average,
-    or, moving, slide back at the clip's speed, which is returned (metres a second; the median of the planted paws'
+def lock(poses, dt, cyclic, moving, floor):
+    """Planted paws held still on the floor: over each run of frames a paw is planted, its toes stay where they are
+    on average at their height at rest (floor: leg -> it; scaled from the dog's, a sitting fox's front paws were 5 cm
+    up), or, moving, slide back at the clip's speed, which is returned (metres a second; the median of the planted paws'
     own). A few frames either side ease into and out of it. poses: one a frame, with feet placed (Body.place); for a
     loop without its last frame, the first again."""
     n = len(poses)
@@ -467,7 +507,7 @@ def lock(poses, dt, cyclic, moving):
             toes = np.array([poses[i].feet[leg][1] for i in r])
             back = np.array([[speed * k * dt, 0, 0] for k in range(len(r))])
             held = (toes + back).mean(axis=0)
-            held[2] = toes[:, 2].min()
+            held[2] = floor[leg]
             shifts = [held - back[k] - toes[k] for k in range(len(r))]
             for k, i in enumerate(r):
                 _shift(poses[i], leg, shifts[k])

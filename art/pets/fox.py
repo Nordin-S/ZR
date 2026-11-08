@@ -587,23 +587,12 @@ def mocap(blend, folder, out=None, only=None):
             start, length, err = mc.loop_cut(take, t0, t1, period)
             # Its frame moves with it: the hips' and heading's average over a stride, so what's left is the body's
             # sway about where it is going.
-            k = round(period / take.dt)
-            o = mc.smooth(take.j["Hips"][1], k)
-            yaw = mc.smooth(take.yaw[:, None], k)[:, 0]
-
-            def frame(t):
-                f = min(max(t / take.dt, 0), take.n - 1.001)
-                i, u = int(f), f - int(f)
-                origin = o[i] * (1 - u) + o[i + 1] * u
-                origin[1] = 0
-                return take.frame(yaw[i] * (1 - u) + yaw[i + 1] * u, origin)
+            frame = take.follow(take.j["Hips"][1], period)
             r = rig.use("hips")
         else:
             start, length, err = mc.loop_cut(take, t0, t1) if loops else (t0, t1 - t0, 0)
-            fixed = take.anchor(start, "hind")
-
-            def frame(t):
-                return fixed
+            # Between the hind paws as they are, smoothed so a paw shuffling doesn't jolt the body.
+            frame = take.follow(take.hind(), 0.4)
             r = rig.use("hind")
         frames = max(2, round(length / rig.speedup * FPS))
         step = length / frames
@@ -621,7 +610,7 @@ def mocap(blend, folder, out=None, only=None):
             poses = poses[:-1]
         for p in poses:
             body.place(p)
-        speed = mc.lock(poses, 1 / FPS, loops, kind == "stride")
+        speed = mc.lock(poses, 1 / FPS, loops, kind == "stride", {leg: toes[leg][2] for leg in LEGS})
         for p in poses:
             body.fit(p)
         poses = mc.settle(poses, loops)

@@ -112,10 +112,13 @@ dog's motion capture retargeted onto the kind's rig (`art/pets/mocap.py`; change
 which looked rigid; ARCHITECTURE decisions, Pet animation). On the headset: postures change through their clips, clip
 switches are inertialized, the pet steers itself along the NavMesh path at the captured dog's turn rate (easing into
 and out of turns, the head leading), curving and leaning into turns, tail and ears on springs. Look-at turns head and
-neck procedurally toward the target (clamped). Paws on the ground stay where they were put while the body moves and
-turns over them (two-bone IK per leg), and step once the body has gone too far over them, so turning on the spot is
-the paws stepping round (changed 2026-11-08 from no foot IK, after the user saw the fox glide round in turns; the
-clips' own paws are locked when baked, and walk and trot play at the speed they cover).
+neck procedurally toward the target (clamped), measured from where the clip has the head looking; the clips hold the
+head ahead and nearly level (the captured dog kept looking at its handler), so where the pet looks is all look-at's:
+the user in glances at random, walking a little into its turns. Paws on the ground stay where they were put while the
+body moves and turns over them, and through clip switches (two-bone IK per leg, in every posture), and step once the
+body has gone too far over them, so turning on the spot is the paws stepping round (changed 2026-11-08 from no foot
+IK, after the user saw the fox glide round in turns; the clips' own paws are locked on the floor when baked, and walk
+and trot play at the speed they cover).
 
 **Needs** (0–1, saved): energy (falls while active, rises asleep), curiosity (rises over a quiet stretch, falls when
 something new is investigated), affection (rises when the user attends to it, slowly falls), play (rises over time,
