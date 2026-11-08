@@ -155,11 +155,13 @@ public class ZrLook : MonoBehaviour
         Scene scene = SceneManager.GetActiveScene();
         var views = Parse(lines);
         // At the end of a frame, after the eyes were drawn, so hiding the app's own things (hands, controllers,
-        // menus) for the capture never shows in the headset.
+        // menus) for the capture never shows in the headset. Not for `eye` alone: that is the user's own view, the
+        // wrist hub and hands in it (spec W6).
         yield return new WaitForEndOfFrame();
         var hidden = new List<Renderer>();
+        bool own = views.TrueForAll(v => v.Head);
         foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
-            if (r.enabled && r.gameObject.scene != scene)
+            if (!own && r.enabled && r.gameObject.scene != scene)
             {
                 r.enabled = false;
                 hidden.Add(r);

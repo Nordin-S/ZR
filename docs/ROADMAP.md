@@ -276,6 +276,9 @@ Goal: replace Quickshell's role inside VR, under user control.
       switching ties in with "Omarchy theme → VR UI theme sync" below and P8's environments
   - [x] The menu itself (tap left menu button; an overlay layer that takes the ray from panels behind it) with
         Console on/off and the window switcher, verified on the headset 2026-10-28. Theme still to come
+  - Since P6 hands slice 3 (2026-11-06) the wrist hub is this menu, with hands and controllers alike, and the
+    overlay menu is gone. Theme there (Settings) only switches between the desktop's theme and zr's own look.
+    Still open: picking and editing panel themes from `ZrPanelTheme` assets (noted 2026-11-07)
 - [x] `~/.config/zr/policy.toml`: deny rules by app_id/title regex, built-in rules without a file; every other
       window listed, only shown ones streamed (wire v6: WINDOW state closed / listed / shown). Shell-module
       exposure follows with the modules. Denied windows verified 2026-10-28 with a scripted headset against the
@@ -293,7 +296,72 @@ test moved to the final checks at the end of the roadmap (user's call, 2026-10-2
 
 Later, with the VR UI polish: the hand menu's main page as a dashboard the user arranges, a futuristic wrist hub.
 Modules (status, media, windows, tray, notifications) as tiles dragged into place with the ray, layout kept by
-zr-host like panel layouts.
+zr-host like panel layouts. The wrist hub now exists (slice 3 below); the rest of this is in its spec's Future
+work: tiles arranged by dragging, a laptop tile (CPU, memory, temperature; a new `system` status module), media
+artwork, pinning the hub in the world, fingertip typing on the VR keyboard, icons on the Apps page and the tray.
+
+Hands and the wrist hub (the user's call, 2026-11-05): spec in
+`docs/wrist-menu-feature/Hands and Wrist Hub — Implementation Spec.md`, look in `wrist hub concept.png`.
+
+- [x] Slice 1: hands in zr: pinch ray, click, drag, right click, scroll, fist grab and Edit on panels; automatic
+      switching with controllers (spec H1-H5)
+      (2026-11-05/06, on the headset: hand tracking on (Controllers And Hands, frequency LOW, the default), both
+      hands drawn (`zr/Hand`), `ZrInput` as the right side's one source for panels and the hand menu, gestures in
+      `Hands.cs` with 42 checks in `quest/HandsTests/run.sh`, through `InputModes` as a panel drives it. The hand
+      menu opens with the left-palm pinch, takes the pinch ray, and is an underlay so the right hand covers it. H1
+      (`./dev.sh targets <label> [px]`, a panel 1.84 m away, where the spec's 24 px at 1 m, 0.86 deg, is 45 px):
+      hand 36/40 (90%), distance from the centre p50 16.6 px, p95 26 px; 35/40 (88%) at frequency HIGH, no better
+      (back to LOW); one tired run 29/40 (72%); controller 36/40 (90%) at normal speed, 40/40 slow. Revised from
+      95% to 85% (spec, the user's call, 2026-11-06): passes. Every run, controller too, lands ~2-15 px right and
+      ~3-8 px down of the dot: not the mapping (capture matches Hyprland's geometry, the cursor lands within 1 px
+      on zr-0, hairlines drawn where the window gets the pointer sit under the dot, in sync) nor the pinch
+      (pressing at the ray from before it closed changed nothing; tried, dropped), so it is how people aim. H2
+      (`./dev.sh textfield`, a GTK text view): 65 of 65 clicks left no selection; 2 deliberate drags did. H3: 20
+      of 20 drags released, none stuck; 18 lost tracking while held, the release reaching the window 162-173 ms
+      after tracking went (p50 166; the headset lets go at 155-157 ms). A first run lost 4 releases to GTK's
+      drag-and-drop of selected text, which takes the pointer; the tool now clears the selection. H4: 11 pick-ups
+      and 11 put-downs all switched the right side, within 0.5 s as the user saw it, no presses in the window. A
+      hand coming off the controller still curled was a fist and grabbed the panel 0.3 s later; a returning fist
+      now has to open first. H5 (`./dev.sh multi 6`, Hub, USB): app GPU p50/p95 hands off 6.14/10.21 ms, hands on
+      with controllers 6.42/10.72, hands on and used 6.29/9.77; Unity main thread p95 5.51, 5.76, 5.60 ms: within
+      0.5 and 1 ms. Two earlier runs read ~4 ms more GPU, hands or not, cause not found: single `multi` runs can
+      be that far off. Readings in ARCHITECTURE decisions, Hands)
+- [x] Slice 2: watch pose opens the menu above the left wrist, drawn in the scene, poked (W1-W4, H6)
+      (2026-11-06, on the headset, decisions in ARCHITECTURE (Wrist menu): W1 every summon 256 ms after the pose began (about a frame on top), p50 = p95, n = 11.
+      W2 (`logs/w2-*-20261106-*.log`): 6 min 38 s of laptop typing, hands driving, no summons; 6.5 min of panels
+      with the pinch ray (44 grabs, 39 presses), 2 summons, both the user's on purpose: none false. The typing run
+      made 10 pinch clicks wherever the ray pointed, outside W2 but a stray click; to look at. W3 (menu Settings ›
+      Poke test, `logs/w3*-20261106-*.log`): first run 46/50 (92%), all misses one row off; a press then counted the
+      row under the tip 8 mm in, so it now counts the row it touched at the surface; rerun 48/50 (96%), passes. No
+      double presses (fastest press 379 ms after the last, a new row), the menu moved 0.0 mm under the finger on
+      all 104. The rerun's two misses were the only presses that slid between rows, and the touched row was the
+      wrong one in one: the old rule would have scored 49; neither rule shown better. W4: every action reached from
+      the wrist; Theme and Console had been cut off the main page's 10 rows, now under Settings with Link and
+      Environment. The menu stuck to the user while the right hand covered the left: logged in the rerun, the left
+      hand lost twice for ~0.1 s, both while the menu was held for the tip anyway. The wrist device
+      came forward from slice 3: art/wrist-device/device.py after the user's Tripo design, 3.8k triangles, four
+      flat materials, `ZrWristDevice` on the tracked wrist, placed by the user's eye. No pointer dot on the menu
+      with a hand. H6: the user read every row on every page; `logs/look-20261106-131730/` kept, the Hub's core
+      effects and motes drawing over the menu judged no problem by the user.)
+- [x] Slice 3: the hub look: band, icon ring, tiles; replaces the overlay hand menu (W5-W6)
+      (2026-11-06, done at the user's call: "everything looks good". Built and tried on the headset, decisions in ARCHITECTURE (Wrist menu, Hub look):
+      the palm pose for the watch pose, the device turned to the inside of the wrist, the hub placed where the user
+      held a fingertip and set in VR (Settings › Hub), list, icon ring, clock, status and media tiles, toast, the
+      card, funnel and dust shaders, the theme's colours; the orbits, motes and globe dropped. The user on the
+      look: "it looks great now!" W5 (`./dev.sh hub-ab`: `multi 6` while the open hub is drawn and hidden by turns,
+      5 s each, the user holding it still; `logs/multi-20261106-221814/`, all A/B seconds at 525 MHz): app GPU
+      p50/p95 shown 6.05/6.17 ms, hidden 5.37/5.53, so +0.63 ms p95, passes; draws +27 (58-60 against 31-33),
+      passes; triangles +3.9k (about 47-49k against 43-45k), within the spec's 20k, after the dust went from a
+      world lattice of 12,000 specks (24k triangles) to 1,500 living in the funnel. Stale frames: 1.7 a second shown,
+      0.8 hidden (max 4 in a second), so not none, and not none without the hub either: missed, baseline included.
+      No stall on opening: the first opening had frozen 0.6 s (`logs/multi-20261106-220046/`, 56 stale frames), the
+      hub is now drawn once at the start. The first run's open/closed split read +0.93 ms, but across views and
+      GPU clocks (441-525 MHz), so not a measure. Seen in passing: looking straight down into the Hub's core the app
+      runs 77 fps, 10.7 ms GPU, with nothing streamed (`logs/look-20261106-221539/`), for P8. W6: the user's call
+      on the final look in the headset, "everything looks good"; the side by side kept is
+      `logs/look-20261106-205626/`, from before the dust in the funnel and the dropped orbits, motes and globe, as
+      no capture of the final look was taken. The stale frames go on as a known miss, the user's call, to be
+      looked at with the baseline's. Hands tests 69 pass.)
 
 **Exit (deferred to the final checks, below):** a full session works without taking the headset off to use the
 desktop shell. Denied windows never leave the host (verified).
@@ -441,7 +509,12 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       unbaked and the baked meshes' UVs are unchanged).
       Parked 2026-11-04 at the user's call, to go on with the roadmap; taken up before the P8 exit test:
   - [ ] GPU load at render scale 0.8 (the 6.8-7.1 ms MISS above was at 1.0; since then the core's rings draw live
-        probe reflections and the orb's board and flares are new, so it needs measuring again)
+        probe reflections and the orb's board and flares are new, so it needs measuring again). Seen 2026-11-06
+        (P6 W5): looking straight down into the core the app runs 77 fps, 10.7 ms app GPU, with nothing streamed
+        (`logs/look-20261106-221539/`), so the core is the view to cut for
+  - [ ] Stale frames at 90 Hz with 6 panels: 0.8 a second with the wrist hub hidden, 1.7 shown, max 4 in a second
+        (P6 W5, `logs/multi-20261106-221814/`). The exit's "stable 90 Hz" needs their cause found, the baseline's
+        first
   - [ ] The 8K render of the space sky (on the headset at 4K until then)
   - [ ] The 6-panel measurement in the Hub at 90 Hz (the P8 exit criterion), with `./dev.sh multi 6`
   - [ ] The final full bake, last, once the scene is done (the orb is unbaked and the baked meshes' UVs are
@@ -517,8 +590,19 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       reached `zr-mcp` and no other window's did. Pixels will be held to the same flag when AI can see them)
 - [ ] Voice input → agent → actions (input layer + `hyprctl` + AT-SPI)
 - [ ] NPCs: pet and avatar driven by AI intents; local animation and navigation on the headset
+      (The design agreed 2026-11-03 is in ARCHITECTURE, Scene graph & AI: Claude plans the next 5-15 s each turn,
+      the NPC carries it out with its own autonomous logic in between, snapshots from its eyes and interrupts go
+      back to Claude. The orb is Claude's presence until an avatar of its own. Spec, 2026-11-08:
+      `docs/companions-feature/Companions — Implementation Spec.md`, with the router and memory; decisions and the
+      router probe in ARCHITECTURE)
+  - [ ] Slice 1: the pet (a fox, `art/fox-concept.png`; kinds swappable), local only: body, navigation, needs and behaviours, desktop events, state kept (N1-N6)
+  - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
+  - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
+  - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
+  - [ ] Slice 5: the avatar, its own spec
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
+That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).
 A pet/avatar reacts to scene and desktop events.
 
 ## VR keyboard (next, the user's call 2026-11-04)
@@ -565,7 +649,8 @@ host side exists; the work is mostly on the headset plus one wire message carryi
       thread; an unreadable file is kept as `.bad`), Forget words on the panel rebuilds the trie without them (2 more
       tests, 55 pass; on the headset 8 words came back after an app restart). Typing into a browser (Chromium) tried
       on the headset, prose habits on. The settings file waits for a settings UI: nothing would write it. Still
-      to do: audio, letter crossfade, strictHands, the hand-menu entry, frame drops while typing)
+      to do: audio, letter crossfade, strictHands, the hand-menu entry, frame drops while typing. The hand menu is
+      the wrist hub since P6 hands slice 3, so the entry goes there (noted 2026-11-07))
 
 **Exit:** the spec's acceptance criteria, typing into a streamed terminal and browser from VR.
 
@@ -591,7 +676,12 @@ Once the phases are through, go back over every part and refine it. Collected as
   into an RGBA texture on Unity's render thread, synced by the buffers' fences (Unity's shaders can't sample the
   decoder's format). Less sharp than a layer: the window is resampled into the eye buffer at render scale 0.8
 - Hand menu and console look like a first draft (flat rows, legacy font, size and tilt guessed): take the VR UI
-  to a high-end, AAA look once the P6 modules are in, together with theme sync
+  to a high-end, AAA look once the P6 modules are in, together with theme sync. The hand menu got its look as the
+  wrist hub (P6 hands slice 3); the console and the panel-side UI haven't
+- Stray pinch clicks while typing on the laptop with hands tracked: the W2 typing run (P6 hands slice 2) made 10
+  clicks wherever the ray happened to point. Not a false summon, so outside W2, but a click into a window
+- No look capture of the wrist hub's final look: the one kept for W6 (`logs/look-20261106-205626/`) is from before
+  the dust in the funnel and the dropped orbits, motes and globe
 
 ## Final checks (end of the roadmap)
 Exit tests moved here to run once, together, on the finished system:

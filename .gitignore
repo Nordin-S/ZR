@@ -37,3 +37,7 @@ __pycache__/
 # Downloaded asset sources (art/hub/materials.py); BlenderKit files may not be redistributed
 /art/hub/cache/
 /quest/KeyboardTests/bin/
+/quest/HandsTests/bin/
+
+# Tripo models tried for the wrist device, kept locally only: art/wrist-device/device.py builds the one used.
+art/wrist-device/tripo*/

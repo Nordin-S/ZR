@@ -240,7 +240,7 @@ multi() {
     fi
 
     # From now on only: -T 1 starts at the newest line instead of the whole buffer.
-    adb logcat -T 1 -s VrApi:I >"$out/vrapi.log" 2>&1 &
+    adb logcat -T 1 -s VrApi:I Unity:I >"$out/vrapi.log" 2>&1 &
     MULTI_BG+=($!)
     nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.encoder,encoder.stats.sessionCount,encoder.stats.averageFps,encoder.stats.averageLatency \
         --format=csv,noheader,nounits -l 1 >"$out/gpu.csv" 2>&1 &
@@ -324,6 +324,15 @@ multi_summary() {
     { grep -o 'Stale=[0-9]*' "$out/vrapi.log" || true; } | awk -F= '{ s += $2 } END { printf "headset: %d stale frames\n", s }'
     { grep -o 'App=[0-9.]*ms' "$out/vrapi.log" || true; } | tr -d 'Appms=' | sort -n | awk '
         { v[NR] = $1 } END { if (NR) printf "headset: app GPU time p50 %.2f ms, p95 %.2f ms\n", v[int(NR * 0.5) + 1], v[int(NR * 0.95) + 1] }'
+    # Unity's main thread, a line a second from ZrInput, per input source (hands spec H5).
+    { grep -o 'zr: cpu main p50=[0-9.]* p95=[0-9.]* source=[A-Za-z]*' "$out/vrapi.log" || true; } | awk '
+        { split($4, a, "="); split($5, b, "="); split($6, c, "="); n[c[2]]++; p50[c[2]] = p50[c[2]] " " a[2]; p95[c[2]] = p95[c[2]] " " b[2] }
+        function median(list,   a, k, i, j, t) {
+            k = split(list, a, " ")
+            for (i = 2; i <= k; i++) for (j = i; j > 1 && a[j - 1] + 0 > a[j] + 0; j--) { t = a[j]; a[j] = a[j - 1]; a[j - 1] = t }
+            return k ? a[int((k + 1) / 2)] : 0
+        }
+        END { for (s in n) printf "headset: Unity main thread with %s: p50 %.2f ms, p95 %.2f ms (median of %d one-second reports)\n", s, median(p50[s]), median(p95[s]), n[s] }'
     echo "windows (zr-host, 5 s reports; p95s are per report, shown as their median and worst):"
     awk '
         function median(list,   a, k, i, j, t) {
@@ -391,6 +400,51 @@ budget() {
 
 # Per step, skipping its first 5 s while clocks and the compositor settle: headset fps (min), stale frames, app GPU
 # time and GPU% (VrApi), GPU clock level, and Unity's CPU main thread and frame times (p50/p95).
+# P6 W5: what the open wrist hub costs. While the app finds a `hub-ab` file it draws and hides the open hub by turns,
+# 5 s each, so shown and hidden seconds share a view and pose; `multi 6` streams meanwhile. The summary pairs
+# them per GPU clock (MHz, not the level number, which moved while the clock held), since App= time follows it.
+hub_ab() {
+    local secs="${1:-90}"
+    adb shell touch "$files/hub-ab"
+    echo "hub A/B: hold the hub open, palm up and still, looking at it, for most of the ${secs}s"
+    multi 6 "$secs"
+    adb shell rm -f "$files/hub-ab"
+    hub_ab_summary "$(find "$root/logs" -maxdepth 1 -name 'multi-*' | sort | tail -1)"
+}
+
+hub_ab_summary() {
+    local out="$1"
+    echo "== hub A/B in $out"
+    { grep -h "zr: render with the hub" "$out/vrapi.log" || true; } | sed "s/.*zr: //" | sort | uniq -c
+    { grep -h "zr: a frame took" "$out/vrapi.log" || true; } | sed "s/.*zr: /  /"
+    awk '
+        function secs(t,   a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
+        function pct(list, q,   a, k, i, j, t) {
+            k = split(list, a, " ")
+            for (i = 2; i <= k; i++) for (j = i; j > 1 && a[j - 1] + 0 > a[j] + 0; j--) { t = a[j]; a[j] = a[j - 1]; a[j - 1] = t }
+            return k ? a[int((k - 1) * q) + 1] : 0
+        }
+        function val(key,   r) { if (match($0, key "=[0-9.]+")) { r = substr($0, RSTART + length(key) + 1, RLENGTH - length(key) - 1); return r + 0 } return "" }
+        /zr: hub A\/B shown/ { state = "shown"; since = secs($2); next }
+        /zr: hub A\/B hidden/ { state = "hidden"; since = secs($2); next }
+        /zr: palm pose broken|zr: palm pose, menu shown/ { state = ""; next }
+        # A VrApi line reports the second before it: only seconds wholly in one state.
+        /VrApi/ && state != "" && secs($2) - 1.1 >= since {
+            if (!match($0, /,[0-9]+\/[0-9]+MHz/)) next
+            split(substr($0, RSTART + 1, RLENGTH - 4), mhz, "/")
+            key = mhz[2] SUBSEP state
+            app[key] = app[key] " " val("App"); n[key]++; stale[state] += val("Stale"); secs_in[state]++; levels[mhz[2]] = 1
+        }
+        END {
+            printf "%-9s %-7s %4s %16s\n", "GPU MHz", "hub", "s", "app GPU p50/p95"
+            for (l in levels) for (st = 0; st < 2; st++) {
+                s = st ? "hidden" : "shown"; key = l SUBSEP s
+                if (n[key]) printf "%-9s %-7s %4d %7.2f/%5.2f ms\n", l, s, n[key], pct(app[key], 0.5), pct(app[key], 0.95)
+            }
+            printf "stale frames: shown %d in %d s, hidden %d in %d s\n", stale["shown"], secs_in["shown"], stale["hidden"], secs_in["hidden"]
+        }' "$out/vrapi.log"
+}
+
 budget_summary() {
     local out="$1"
     echo "== logs in $out"
@@ -545,9 +599,13 @@ case "${1:-help}" in
     multi-report) multi_summary "${2:?usage: ./dev.sh multi-report logs/multi-<time>}" ;;
     budget) budget "${2:-15}" ;;
     budget-report) budget_summary "${2:?usage: ./dev.sh budget-report logs/budget-<time>}" ;;
+    hub-ab) hub_ab "${2:-90}" ;;
+    hub-ab-report) hub_ab_summary "${2:?usage: ./dev.sh hub-ab-report logs/multi-<time>}" ;;
     look) shift && look "$@" ;;
     hub-bake) shift && hub_bake "$@" ;;
     point) shift && "$root/host/target/release/zr-host" point "$@" ;;
+    targets) exec "$root/quest/HandsTests/targets.py" "${2:-hand}" ${3:+"$3"} ;;
+    textfield) exec "$root/quest/HandsTests/textfield.py" "${2:-hand}" ;;
     logs) adb logcat -s zr Unity ;;
     warp) warp "${2:-status}" ;;
     pair) pair ;;
@@ -577,6 +635,10 @@ usage: ./dev.sh <command>
                   (secs per step, default 15); per-step headset fps, GPU and CPU times (logs/). Run multi 6 alongside
   budget-report <dir>
                   the summary again, from a budget run's logs
+  hub-ab [secs]   P6 W5: multi 6 for secs (default 90) while the open wrist hub is drawn and hidden by turns, 5 s
+                  each; its cost in app GPU time per GPU clock level, draws, triangles, stale frames and stalls
+  hub-ab-report <dir>
+                  the summary again, from that run's logs
   hub-bake [draft] [Object=size]...
                   rebuild, bake and export the Hub platform in Blender, then import it into the editor (draft:
                   quarter-size textures at 64 samples, a minute or two, for tuning; never commit one)
@@ -586,6 +648,12 @@ usage: ./dev.sh <command>
                   reference and measured, in logs/look-<time>/ (eye: the headset's current view)
   point <win> <u> <v> [click]
                   move the cursor to (u, v) in a window (0..1) and print how far off it landed
+  targets [label] [px]
+                  hands H1/H2: a window (app_id dev.zr.targets) of 40 targets of 24 px (or px) to click in turn, then
+                  hit rate, miss distance and drags to logs/hands-<label>-<time>.txt (label: hand, controller)
+  textfield [label]
+                  hands H2-H4: a text field (app_id dev.zr.textfield) logging every press and release, and whether it
+                  left a selection, to logs/textfield-<label>-<time>.tsv
   logs            headset logs (adb logcat -s zr Unity)
   pair            push the pairing key to the Quest (install does this too)
   wifi            make the headset connect to this laptop over Wi-Fi (needs WARP off); then ./dev.sh launch
