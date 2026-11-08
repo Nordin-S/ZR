@@ -679,6 +679,21 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         softly up to 98% (a turning follow's worst leg spike 45,000 deg/s^2, from 130,000; the clip alone 32,000).
         Paws are held in every posture, so differences between one clip's paws and the next's step instead of
         sliding (front paws sliding while the body is still: 9-11 cm/s, from 21-36).
+        The user then saw the fox bend too little in turns (a dog's or cat's spine bends nearly 90 degrees), a front
+        paw twitching while sitting with both front paws in the air and the rump under the floor, and paws less alive
+        than the legs: the rig had no toe bone (nor has the capture), the paw one bone from wrist or hock to the toes'
+        tip. Now 29 bones (the spec's limit raised from 25): a toe bone per paw, the toes lying flat while down and
+        tilting with the dog's paw otherwise; the legs solved in the bake (Blender's IK put a sitting fox's knee in
+        the floor), the knee forward and swinging out where it would go through the floor, eased over each clip, and
+        a tightly folded leg leaning the way a folded leg goes; the body lowered up to 2 cm where a planted paw
+        can't reach and the tail kept off the floor; on the headset the IK swings a leg about its hinge before the
+        rest (from-to alone spun a thigh over the top sitting down from a walk) and keeps the clip's thigh folded
+        tight. Measured: the bend in turns p50 44, p95 71, max 73 degrees (was capped at 25); the clips' lowest
+        point sitting 2.8 mm under the floor (hind toes 45 mm, tail 114 mm before), lying 10, in transitions 12-29;
+        biggest per-frame leg bone turn in the transitions 18-31 degrees (one, sit_to_lie's right hind knee
+        arcing over the hip as the leg opens, 70), walk 26 and trot 23 as before. In an editor run of sits, walks
+        and turns, the sitting toes at standing height (the right hind 6 mm lower) and still to 20-45 mm/s p95;
+        the leg bones' worst acceleration 62,000 deg/s^2 (a sit_down from a walk flipped a thigh: 506,000).
         Step 2: COMPANION on the wire, state and the event log in zr-host, desktop events and Investigate
         (N3, N4, N6). Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)

@@ -69,9 +69,9 @@ public static class ZrPetImport
         kind.trotSpeed = 0.846f;
         kind.radius = 0.15f;
         kind.height = 0.5f;
-        // The paw bones' lengths, from fox.py FRONT and HIND: wrist and hock to the toes' tip.
-        kind.frontPaw = 0.057f;
-        kind.hindPaw = 0.146f;
+        // The toe bones' lengths, from fox.py FRONT and HIND: the ball of the foot to the toes' tip.
+        kind.frontToes = 0.041f;
+        kind.hindToes = 0.048f;
         EditorUtility.SetDirty(kind);
         AssetDatabase.SaveAssets();
 

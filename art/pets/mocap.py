@@ -20,8 +20,12 @@ the names every kind shares (fox.py rig). How a frame becomes the pet's pose:
 - Each paw is placed from its own shoulder or hip as the dog's is, scaled by the leg (the pet's shoulder- or
   hip-to-toes against the dog's in REF) and offset so that in REF it is where the pet's rest has it: the two stand
   differently under their bodies (the fox's front paws ahead of its shoulders, the dog's behind), so the paws can't
-  simply be scaled with the body. The legs reach them by IK; the paw's tilt from wrist or hock to toes is the dog's
-  change from REF on the pet's own paw, which differs in length.
+  simply be scaled with the body. The legs reach them by IK. The dog's paw is one segment from wrist or hock to the
+  toes' tip; its tilt from REF turns the pet's paw from the wrist or hock to the ball of the foot, and its toes lie flat
+  on the floor while they are down (TOES_DOWN), as an animal's do when its heel lifts or it sits back on its hocks,
+  tilting with the paw as they lift.
+- The hips turn as the dog's only as far as keeps the tail's root off the floor, the spine taking the rest: sitting,
+  the dog's pelvis turns 81 degrees, which on the pet's longer rump put the tail's root 3 cm under the floor.
 - A paw the dog has planted (low and still) is held still on the floor (lock): in place, or for locomotion sliding
   back at the clip's speed, so that the headset moving the pet at that speed leaves it planted. Legs are kept within
   reach.
@@ -43,6 +47,9 @@ REF = ("D1_001_KAN01_001", 20.0)
 TORSO = {"hips": "Hips", "spine": "Spine", "chest": "Spine1", "neck": "Neck", "head": "Head"}
 # How much of the dog's nod (its gaze up or down) the pet's head keeps.
 HEAD_NOD = 0.25
+# The toes lie flat while their tip is less than the first this far above where it is at rest (metres), and tilt with
+# the paw once it is more than the second.
+TOES_DOWN = (0.006, 0.03)
 PAWS = {"front": ("Arm", "Hand", "Hand_end"), "hind": ("UpLeg", "Foot", "Foot_end")}  # (root, wrist or hock, toes)
 # Each clip: (take, from, to in the take's seconds, kind). Kinds:
 #   stride  locomotion in place, looped over whole strides; its speed is printed for the pet's kind
@@ -244,7 +251,8 @@ class Pose:
             pr = take.at(root, t)[1]
             self.limb[leg] = (m @ (take.at(joint, t)[1] - pr), m @ (take.at(toe, t)[1] - pr))
             self.planted[leg] = take.planted(toe, t)
-        self.feet = {}  # leg: (wrist or hock, toes), the pet's, set by Body
+        self.feet = {}  # leg: (wrist or hock, ball of the foot, toes), the pet's, set by Body
+        self.tilt = {}  # leg: the dog's paw's turn from REF
 
 
 def _side(leg):
@@ -253,15 +261,16 @@ def _side(leg):
 
 class Rig:
     """The dog in REF against the pet's rest pose, which every Pose is taken from. rest: the pet's rest hips (head of
-    the bone), and per leg its shoulder or hip, wrist or hock, and toes."""
+    the bone), and per leg its shoulder or hip, wrist or hock, the ball of its foot and its toes' tip."""
 
-    def __init__(self, folder, rest_hips, rest_root, rest_joint, rest_toe, tail_bones):
+    def __init__(self, folder, rest_hips, rest_root, rest_joint, rest_ball, rest_toe, tail_bones):
         take = Take(os.path.join(folder, REF[0] + ".bvh"))
         t = REF[1]
         m, o = take.anchor(t, "hips")
         _, oh = take.anchor(t, "hind")
         self.tail_bones = tail_bones
         self.rest_hips, self.rest_root, self.rest_joint, self.rest_toe = rest_hips, rest_root, rest_joint, rest_toe
+        self.rest_ball = rest_ball
         self.legs = list(rest_toe)
         # Each torso joint's rotation in REF, in the pet's frame: a turn from REF is its rotation since times this
         # one's inverse.
@@ -348,12 +357,14 @@ class Body:
 
     REACH = 0.97  # of a leg's length, the most it is asked to reach: straighter snaps
     SINK = 0.12  # metres the carried tail would sink into the floor where it is laid on it fully
+    TOUCH = 0.005  # metres the tail may sink into the floor, laid
+    SINK_MOST = 0.02  # metres the body may be lowered for its paws to reach the floor
 
     def __init__(self, rig, rest, parents, legs, lengths, tail_radius, chain):
         self.rig, self.rest, self.parents, self.legs, self.chain = rig, rest, parents, legs, chain
         self.inv = {b: np.linalg.inv(m) for b, m in rest.items()}
         self.lengths = lengths
-        self.reach = {leg: self.REACH * (lengths[u] + lengths[l]) for leg, (u, l, _) in legs.items()}
+        self.reach = {leg: self.REACH * (lengths[u] + lengths[l]) for leg, (u, l, *_) in legs.items()}
         self.tail_radius = tail_radius
         self.tail = [b for b in chain if b.startswith("tail.")]
         # The roll that lays the curl to the pet's left (+y), about the first bone's length.
@@ -380,64 +391,172 @@ class Body:
         return (pose[par] @ self.inv[par] @ self.rest[upper])[:3, 3]
 
     def place(self, p):
-        """p.feet from p's torso and the dog's legs."""
+        """p.feet from p's torso and the dog's legs: per leg its wrist or hock, the ball of its foot and its toes."""
         rig, pose = self.rig, self.pose(p)
         for leg in self.legs:
             joint, toe = p.limb[leg]
             ref_joint, ref_toe = rig.ref_limb[leg]
             toes = self.root(pose, leg) + rig.limb_scale[leg] * toe + rig.limb_offset[leg]
             toes[2] = max(toes[2], rig.rest_toe[leg][2])
-            tilt = between(ref_joint - ref_toe, joint - toe)
-            p.feet[leg] = (toes + tilt @ (rig.rest_joint[leg] - rig.rest_toe[leg]), toes)
+            p.tilt[leg] = between(ref_joint - ref_toe, joint - toe)
+            p.feet[leg] = (toes, toes, toes)
+        self.paws(p)
+
+    def paws(self, p):
+        """Each paw's wrist or hock and ball from where its toes are, its toes flat while they are down: again once
+        the toes have been planted (lock), as that sets how high they are."""
+        rig = self.rig
+        for leg in self.legs:
+            toes, tilt = p.feet[leg][-1], p.tilt[leg]
+            back = rig.rest_ball[leg] - rig.rest_toe[leg]  # from the toes' tip back to the ball
+            tilted = tilt @ back
+            # Flat: as at rest, turned only by the paw's turn about the vertical (its twist about it).
+            flat = _axis_angle(np.array([0, 0, 1.0]), math.atan2(tilt[1, 0] - tilt[0, 1], tilt[0, 0] + tilt[1, 1])) @ back
+            lo, hi = TOES_DOWN
+            u = min(max((toes[2] - rig.rest_toe[leg][2] - lo) / (hi - lo), 0.0), 1.0)
+            u = u * u * (3 - 2 * u)
+            to_ball = between(flat, tilted)
+            ball = toes + frac(to_ball, u) @ flat
+            p.feet[leg] = (ball + tilt @ (rig.rest_joint[leg] - rig.rest_ball[leg]), ball, toes)
 
     def clamp(self, p):
         """p's legs kept within reach: a wrist or hock too far from its shoulder or hip pulled in, the toes with it; a
-        planted paw pulled in along the floor, so it stays on it (pulled straight in, a lying fox's front paws were
-        5 cm up)."""
+        planted paw first turned at the ball of its foot toward the leg as far as it must (the wrist or hock rising
+        over flat toes: sitting, the front legs stand straight and fell 2 cm short of the floor), then pulled in along
+        the floor, so it stays on it (pulled straight in, a lying fox's front paws were 5 cm up)."""
         pose = self.pose(p)
         for leg in self.legs:
             root = self.root(pose, leg)
-            joint, toes = p.feet[leg]
-            d = joint - root
-            over = np.linalg.norm(d) - self.reach[leg]
-            if over <= 0:
+            joint, ball, toes = p.feet[leg]
+            reach = self.reach[leg]
+            if np.linalg.norm(joint - root) <= reach:
                 continue
+            if p.planted[leg]:
+                turn = between(joint - ball, root - ball)
+
+                def at(f):
+                    return ball + frac(turn, f) @ (joint - ball)
+
+                if np.linalg.norm(at(1) - root) <= reach:
+                    lo, hi = 0.0, 1.0
+                    for _ in range(16):
+                        mid = (lo + hi) / 2
+                        lo, hi = (mid, hi) if np.linalg.norm(at(mid) - root) > reach else (lo, mid)
+                    p.feet[leg] = (at(hi), ball, toes)
+                    continue
+                joint = at(1)
+                p.feet[leg] = (joint, ball, toes)
+            d = joint - root
+            over = np.linalg.norm(d) - reach
             h = np.array([d[0], d[1], 0.0])
             if p.planted[leg] and abs(d[2]) < self.reach[leg] and np.linalg.norm(h) > 1e-6:
                 shift = h * (math.sqrt(self.reach[leg] ** 2 - d[2] ** 2) / np.linalg.norm(h) - 1)
             else:
                 shift = -d / np.linalg.norm(d) * over
-            p.feet[leg] = (joint + shift, toes + shift)
+            _shift(p, leg, shift)
+
+    def sink(self, p):
+        """The body lowered (at most SINK_MOST) as far as a planted paw's leg falls short of the floor even with the
+        paw turned straight toward it: the dog's sit holds one shoulder higher than the pet's straight front leg
+        reaches, which left that paw 1.5 cm up."""
+        pose = self.pose(p)
+        short = 0.0
+        for leg in self.legs:
+            if not p.planted[leg]:
+                continue
+            root = self.root(pose, leg)
+            joint, ball, _ = p.feet[leg]
+            straight = ball + (root - ball) / np.linalg.norm(root - ball) * np.linalg.norm(joint - ball)
+            short = max(short, np.linalg.norm(straight - root) - self.reach[leg])
+        if short > 0:
+            p.hips = p.hips - np.array([0, 0, min(short, self.SINK_MOST)])
 
     def fit(self, p):
-        """p's legs kept within reach and its tail off the floor: the tail as the hips carry it, blended toward it laid
-        on the floor (laid) the deeper the carried tail would sink into it, so it never snaps from frame to frame."""
+        """p's paws (paws), legs kept within reach and its tail off the floor: the hips turned less where they would put
+        the tail's root under it (straighten), and the tail as the hips carry it, blended toward it laid on the floor
+        (laid) the deeper the carried tail would sink into it, so it never snaps from frame to frame."""
+        self.paws(p)
+        self.sink(p)
         self.clamp(p)
         pose = self.pose(p)
-        depth = max(self.tail_radius[b] - self._end(pose, b)[2] for b in self.tail)
+        if pose[self.tail[0]][2, 3] < self.tail_radius[self.tail[0]]:
+            self.straighten(p)
+            self.clamp(p)
+            pose = self.pose(p)
+        depth = self.depth(p, pose)
         g = min(max(depth / self.SINK, 0.0), 1.0)
         g = g * g * (3 - 2 * g)
         if g <= 0:
             return
         laid = self.laid(pose[self.tail[0]][:3, 3])
-        for b in self.tail:
-            carried = p.turn[b] @ self.rest[b][:3, :3]
-            p.turn[b] = frac(laid[b] @ carried.T, g) @ p.turn[b]
+        carried = dict(p.turn)
+
+        def blend(g):
+            for b in self.tail:
+                p.turn[b] = frac(laid[b] @ (carried[b] @ self.rest[b][:3, :3]).T, g) @ carried[b]
+            return self.depth(p, self.pose(p))
+
+        # Part way between carried and laid, the curl can swing through the floor (sitting down, 9 cm): laid further
+        # until it is out of it.
+        if blend(g) > self.TOUCH:
+            lo, hi = g, 1.0
+            for _ in range(16):
+                mid = (lo + hi) / 2
+                lo, hi = (mid, hi) if blend(mid) > self.TOUCH else (lo, mid)
+            blend(hi)
+
+    def depth(self, p, pose):
+        """How far the tail sinks into the floor (metres): the most any of its joints is lower than its thickness."""
+        return max(self.tail_radius[b] - min(self._end(pose, b)[2], pose[b][2, 3]) for b in self.tail)
+
+    def straighten(self, p):
+        """The hips turned back toward the spine's turn, about the spine's head (so the body ahead of it stays where it
+        is), as far as keeps the tail's root its thickness above the floor."""
+        first = self.tail[0]
+        need = self.tail_radius[first]
+        hips, spine = p.turn["hips"], p.turn["spine"]
+        at = self.pose(p)["spine"][:3, 3]
+
+        def turned(f):
+            q = Pose.__new__(Pose)
+            q.__dict__.update(p.__dict__)
+            q.turn = dict(p.turn)
+            t = frac(hips @ spine.T, f) @ spine
+            for b in ["hips"] + self.tail:
+                q.turn[b] = t
+            q.hips = p.hips + at - self.pose(q)["spine"][:3, 3]
+            return q, self.pose(q)[first][2, 3]
+
+        lo, hi = 0.0, 1.0  # the share of the dog's hips turn kept: at lo the root is high enough, at hi it isn't
+        q, h = turned(lo)
+        if h >= need:
+            for _ in range(20):
+                mid = (lo + hi) / 2
+                if turned(mid)[1] >= need:
+                    lo = mid
+                else:
+                    hi = mid
+            q, _ = turned(lo)
+        p.turn, p.hips = q.turn, q.hips
 
     def laid(self, root):
-        """The tail laid on the floor from root, each bone's rotation: its first bone running straight back down to
-        the floor's height of the thickest part, the curl beyond as at rest but rolled flat onto its side, round the
-        pet's left, as a fox's wraps its feet."""
+        """The tail laid on the floor from root, each bone's rotation: its first bone running straight back down (or
+        up) to the floor's height of the thickest part, the curl beyond as at rest but rolled flat onto its side, round
+        the pet's left, as a fox's wraps its feet, level on the floor (rolled about a sloping first bone, it dipped
+        18 cm under the floor as the pet stood up)."""
         first = self.tail[0]
         length = self.lengths[first]
-        drop = min(max(root[2] - max(self.tail_radius.values()), 0.0), length * 0.95)
-        y = np.array([-math.sqrt(length ** 2 - drop ** 2), 0, -drop]) / length
-        x = np.array([0, 1.0, 0])  # crosswise, level: the curl's plane once rolled
-        x = x - y * (x @ y)
-        x /= np.linalg.norm(x)
-        base = np.column_stack([x, y, np.cross(x, y)])
-        rest1 = self.rest[first][:3, :3]
-        return {b: base @ self.roll @ rest1.T @ self.rest[b][:3, :3] for b in self.tail}
+        drop = min(max(root[2] - max(self.tail_radius.values()), -length * 0.95), length * 0.95)
+        across = np.array([0, 1.0, 0])
+
+        def base(y):
+            x = across - y * (across @ y)
+            x /= np.linalg.norm(x)
+            return np.column_stack([x, y, np.cross(x, y)]) @ self.roll @ self.rest[first][:3, :3].T
+
+        sloped = base(np.array([-math.sqrt(length ** 2 - drop ** 2), 0, -drop]) / length)
+        level = base(np.array([-1.0, 0, 0]))
+        return {b: (sloped if b == first else level) @ self.rest[b][:3, :3] for b in self.tail}
 
     def _end(self, pose, b):
         return (pose[b] @ np.array([0, self.lengths[b], 0, 1]))[:3]
@@ -466,7 +585,8 @@ def settle(poses, cyclic, sigma=1.0):
         q.__dict__.update(poses[i].__dict__)
         q.turn = {b: orthonormal(sum(wk * x.turn[b] for x, wk in ws)) for b in poses[i].turn}
         q.hips = sum(wk * x.hips for x, wk in ws) / total
-        q.feet = {leg: tuple(sum(wk * x.feet[leg][k] for x, wk in ws) / total for k in (0, 1)) for leg in poses[i].feet}
+        q.feet = {leg: tuple(sum(wk * x.feet[leg][k] for x, wk in ws) / total for k in range(len(poses[i].feet[leg])))
+                  for leg in poses[i].feet}
         out.append(q)
     return out
 
@@ -499,12 +619,12 @@ def lock(poses, dt, cyclic, moving, floor):
                 rs.append(run)
         runs[leg] = [r for r in rs if len(r) >= 3]
     if moving:
-        v = [-(poses[r[-1]].feet[leg][1][0] - poses[r[0]].feet[leg][1][0]) / ((len(r) - 1) * dt)
+        v = [-(poses[r[-1]].feet[leg][-1][0] - poses[r[0]].feet[leg][-1][0]) / ((len(r) - 1) * dt)
              for leg, rs in runs.items() for r in rs]
         speed = float(np.median(v)) if v else 0.0
     for leg, rs in runs.items():
         for r in rs:
-            toes = np.array([poses[i].feet[leg][1] for i in r])
+            toes = np.array([poses[i].feet[leg][-1] for i in r])
             back = np.array([[speed * k * dt, 0, 0] for k in range(len(r))])
             held = (toes + back).mean(axis=0)
             held[2] = floor[leg]
@@ -524,8 +644,7 @@ def lock(poses, dt, cyclic, moving, floor):
 
 
 def _shift(p, leg, d):
-    joint, toes = p.feet[leg]
-    p.feet[leg] = (joint + d, toes + d)
+    p.feet[leg] = tuple(x + d for x in p.feet[leg])
 
 
 def _axis_angle(axis, angle):

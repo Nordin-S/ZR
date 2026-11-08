@@ -69,9 +69,12 @@ public class ZrPet : MonoBehaviour
     // GlanceEvery, at random within each.
     const float LookYaw = 70, LookPitch = 30, LookPitchLying = 15, LeadShare = 0.5f;
     static readonly Vector2 GlanceFor = new Vector2(2, 5), GlanceEvery = new Vector2(4, 12);
-    // Turning, its back curves this many degrees per degree a second, and it leans this many per (degree a second
-    // times metre a second).
-    const float Curve = 0.15f, Lean = 0.1f;
+    // Turning, its body bends into the turn as a dog's or a cat's does, up to BendMost degrees from the loins to the
+    // head (BendShares of it to the spine, chest and neck). Walking, along the arc it walks: its length from loins to
+    // shoulders (Arc, metres) over the arc's radius, at least ArcPace m/s; on the spot, head and shoulders lead by
+    // SpotLead of the turn still to make. It leans this many degrees per (degree a second times metre a second).
+    const float BendMost = 75, Arc = 0.25f, ArcPace = 0.15f, SpotLead = 0.5f, BendRate = 6, Lean = 0.1f;
+    static readonly float[] BendShares = { 0.25f, 0.25f, 0.5f };
 
     enum Posture { Stand, Sit, Lie, Sleep }
 
@@ -112,6 +115,7 @@ public class ZrPet : MonoBehaviour
     Posture changingTo;
     float pace, yawRate, lastYaw;  // pace: metres a second it walks now
     float turnSpeed, steerAngle;  // degrees a second it turns now; how far off its path's next corner it faces
+    float turnLeft, bend;  // degrees of the turn still to make; degrees its body is bent into it
     bool turned;  // turned this frame
     Vector3 userSmooth;
     bool haveUser;
@@ -133,8 +137,8 @@ public class ZrPet : MonoBehaviour
     // Paws: each leg's bones, and its paw held on the floor or stepping (Plant).
     class Leg
     {
-        public Transform upper, lower, paw;
-        public float pawLength, reach;
+        public Transform upper, lower, paw, toes;  // paw: from the wrist or hock to the ball of the foot
+        public float toeLength, reach;
         public Leg[] near;  // the legs beside it and in line with it: it steps on its own only while they stand
         public bool planted, stepping, seen;
         public Vector3 at, from, to, last;  // planted: its toe; stepping: from and to as offsets from the clip's toe
@@ -291,14 +295,16 @@ public class ZrPet : MonoBehaviour
     void AddLegs()
     {
         var all = animator.GetComponentsInChildren<Transform>();
-        foreach (var (upper, lower, paw, length) in new[] { ("upperarm", "forearm", "frontpaw", kind.frontPaw),
-                                                            ("thigh", "shin", "hindpaw", kind.hindPaw) })
+        foreach (var (upper, lower, paw, toes, length) in new[] {
+                     ("upperarm", "forearm", "frontpaw", "fronttoes", kind.frontToes),
+                     ("thigh", "shin", "hindpaw", "hindtoes", kind.hindToes) })
             foreach (var side in new[] { ".L", ".R" })
             {
                 var leg = new Leg { upper = System.Array.Find(all, t => t.name == upper + side),
                                     lower = System.Array.Find(all, t => t.name == lower + side),
-                                    paw = System.Array.Find(all, t => t.name == paw + side), pawLength = length };
-                if (leg.upper == null || leg.lower == null || leg.paw == null)
+                                    paw = System.Array.Find(all, t => t.name == paw + side),
+                                    toes = System.Array.Find(all, t => t.name == toes + side), toeLength = length };
+                if (leg.upper == null || leg.lower == null || leg.paw == null || leg.toes == null)
                 {
                     legs.Clear();
                     return;
@@ -409,7 +415,7 @@ public class ZrPet : MonoBehaviour
             Behave(user, eye);
         Move();
         if (!turned)
-            turnSpeed = 0;
+            turnSpeed = turnLeft = 0;
         Fade();
     }
 
@@ -749,6 +755,7 @@ public class ZrPet : MonoBehaviour
         if (Mathf.Abs(by) > Mathf.Abs(angle) && Mathf.Sign(by) == Mathf.Sign(angle))
             by = angle;
         transform.Rotate(0, by, 0);
+        turnLeft = angle - by;
         turned = true;
     }
 
@@ -903,7 +910,7 @@ public class ZrPet : MonoBehaviour
         return float.IsFinite(axis.x) && degrees > 1e-4f ? axis * (degrees * Mathf.Deg2Rad) : Vector3.zero;
     }
 
-    // Turning: the back curved into the turn, from the loins to the neck, and the body leaning into it at speed.
+    // Turning: the body bent into the turn, from the loins to the neck, and leaning into it at speed.
     void Bend()
     {
         float dt = Mathf.Max(Time.deltaTime, 1e-4f);
@@ -911,12 +918,16 @@ public class ZrPet : MonoBehaviour
         float rate = Mathf.DeltaAngle(lastYaw, yaw) / dt;
         lastYaw = yaw;
         yawRate = Mathf.Lerp(yawRate, rate, 1 - Mathf.Exp(-dt * 8));
-        if (posture != Posture.Stand || changing != null)
+        bool standing = posture == Posture.Stand && changing == null;
+        float walking = Mathf.Clamp01(pace / ArcPace);
+        float want = Mathf.Lerp(turnLeft * SpotLead, Arc * yawRate / Mathf.Max(pace, ArcPace), walking);
+        bend = Mathf.Lerp(bend, standing ? Mathf.Clamp(want, -BendMost, BendMost) : 0, 1 - Mathf.Exp(-dt * BendRate));
+        if (!standing)
             return;
-        float curve = Mathf.Clamp(yawRate * Curve, -25, 25);
-        foreach (var (bone, share) in new[] { (spine, 0.3f), (chest, 0.3f), (neck, 0.4f) })
-            if (bone != null)
-                bone.rotation = Quaternion.AngleAxis(curve * share, Vector3.up) * bone.rotation;
+        var bones = new[] { spine, chest, neck };
+        for (int i = 0; i < bones.Length; i++)
+            if (bones[i] != null)
+                bones[i].rotation = Quaternion.AngleAxis(bend * BendShares[i], Vector3.up) * bones[i].rotation;
         float lean = Mathf.Clamp(-yawRate * pace * Lean, -8, 8);
         hips.rotation = Quaternion.AngleAxis(lean, transform.forward) * hips.rotation;
     }
@@ -937,7 +948,8 @@ public class ZrPet : MonoBehaviour
         foreach (var leg in legs)
         {
             Quaternion clipRot = leg.paw.rotation;
-            Vector3 toe = leg.paw.position + clipRot * Vector3.up * leg.pawLength;
+            Vector3 toe = leg.toes.position + leg.toes.rotation * Vector3.up * leg.toeLength;
+            Vector3 foot = toe - leg.paw.position;  // the wrist or hock to the toes' tip, as the clip has them
             Vector3 local = transform.InverseTransformPoint(toe);
             float forward = leg.seen ? (local.z - leg.last.z) / dt : 0;
             leg.last = local;
@@ -959,7 +971,7 @@ public class ZrPet : MonoBehaviour
                 rot = Quaternion.AngleAxis(twist, Vector3.up) * clipRot;
                 // Out of reach, the paw slides along the floor toward the leg rather than the leg snapping straight
                 // or stepping in mid-stride: the outer hind leg in a turn.
-                Vector3 within = Within(leg, at, rot, leg.reach * Reach);
+                Vector3 within = Within(leg, at, rot * Quaternion.Inverse(clipRot) * foot, leg.reach * Reach);
                 if (within != at)
                 {
                     at = within;
@@ -1008,17 +1020,18 @@ public class ZrPet : MonoBehaviour
             }
             target = Vector3.Lerp(toe, target, plantWeight);
             rot = Quaternion.Slerp(clipRot, rot, plantWeight);
-            target = SoftWithin(leg, target, rot);
-            Reach2(leg, target - rot * Vector3.up * leg.pawLength);
+            foot = rot * Quaternion.Inverse(clipRot) * foot;
+            target = SoftWithin(leg, target, foot);
+            Reach2(leg, target - foot);
             leg.paw.rotation = rot;
         }
     }
 
     // The toes at `toe` moved toward the leg along the floor (or straight at it, if it is too high above them) until
-    // the wrist or hock is at most `most` from the shoulder or hip.
-    static Vector3 Within(Leg leg, Vector3 toe, Quaternion rot, float most)
+    // the wrist or hock, `foot` back from them, is at most `most` from the shoulder or hip.
+    static Vector3 Within(Leg leg, Vector3 toe, Vector3 foot, float most)
     {
-        Vector3 d = toe - rot * Vector3.up * leg.pawLength - leg.upper.position;
+        Vector3 d = toe - foot - leg.upper.position;
         if (d.magnitude <= most)
             return toe;
         Vector3 flat = new Vector3(d.x, 0, d.z);
@@ -1028,19 +1041,21 @@ public class ZrPet : MonoBehaviour
     }
 
     // The same, eased: reaches beyond SoftReach of the leg are drawn in smoothly toward Reach, never past it.
-    static Vector3 SoftWithin(Leg leg, Vector3 toe, Quaternion rot)
+    static Vector3 SoftWithin(Leg leg, Vector3 toe, Vector3 foot)
     {
-        float r = (toe - rot * Vector3.up * leg.pawLength - leg.upper.position).magnitude;
+        float r = (toe - foot - leg.upper.position).magnitude;
         float soft = leg.reach * SoftReach, hard = leg.reach * Reach;
         if (r <= soft)
             return toe;
         float eased = soft + (hard - soft) * (float)System.Math.Tanh((r - soft) / (hard - soft));
-        return Within(leg, toe, rot, eased);
+        return Within(leg, toe, foot, eased);
     }
 
     // Two-bone IK: the upper and lower bones turned so the lower one's end (the wrist or hock) is at `target`. The knee
     // or elbow bends about its own hinge (fox.py turns the leg bones about their x only) and keeps the way it bends: a
     // hinge from the bones' cross product flips as the leg straightens, which snapped the knee.
+    const float FoldNear = 0.03f;  // m, hip to paw (as fox.py FOLD_NEAR)
+
     static void Reach2(Leg leg, Vector3 target)
     {
         Transform upper = leg.upper, lower = leg.lower, end = leg.paw;
@@ -1056,7 +1071,17 @@ public class ZrPet : MonoBehaviour
         float d = Mathf.Clamp(at.magnitude, Mathf.Abs(l1 - l2) + 1e-4f, (l1 + l2) * 0.999f);
         float want = leg.bendSign * (180 - Inner(d, l1, l2) * Mathf.Rad2Deg);
         lower.rotation = Quaternion.AngleAxis(want - bend, hinge) * lower.rotation;
-        upper.rotation = Quaternion.FromToRotation(end.position - a, at) * upper.rotation;
+        // Folded tight the paw is a centimetre or two from the hip, where the line to it (and so the aim) swings round
+        // with each millimetre: there the thigh keeps the clip's direction (fox.py leans it the way a folded leg goes).
+        // The leg swings about its hinge (forward and back) first, then the rest the shortest way: from-to alone has no
+        // axis to keep where the clip's paw and the planted one are on opposite sides of the hip (sitting down from a
+        // walk, the paw left behind and the clip's folded forward), and spun the thigh over the top in a frame.
+        Vector3 now = end.position - a;
+        float sure = Mathf.Clamp01((Mathf.Min(now.magnitude, at.magnitude) - FoldNear / 2) / (FoldNear / 2));
+        Quaternion swing = Quaternion.AngleAxis(Vector3.SignedAngle(Vector3.ProjectOnPlane(now, hinge),
+                                                                    Vector3.ProjectOnPlane(at, hinge), hinge), hinge);
+        Quaternion aim = Quaternion.FromToRotation(swing * now, at) * swing;
+        upper.rotation = Quaternion.Slerp(Quaternion.identity, aim, sure) * upper.rotation;
     }
 
     // The angle (radians) between sides s1 and s2 of a triangle whose third side is `opposite`.

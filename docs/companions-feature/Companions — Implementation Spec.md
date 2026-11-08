@@ -97,7 +97,8 @@ What exists, and what changes.
 **Kind: a fox** (the user's call, 2026-11-08), a light construct after `art/fox-concept.png`: a low-poly body of
 translucent facets with glowing triangulated edges, warm orange running to magenta, a long flowing tail that trails
 light, glowing eyes. Digital, like the TRON-like Hub (`hub-look-goal`). Its body is a Blender model in the P8
-pipeline (`art/pets/`; `fox.py` fixes the user's Tripo model): ≤ 8k triangles, ≤ 25 bones, unlit and additive
+pipeline (`art/pets/`; `fox.py` fixes the user's Tripo model): ≤ 8k triangles, ≤ 29 bones (25 until 2026-11-08: the
+toes got bones of their own, so they lie flat on the floor as the paw above them tilts), unlit and additive
 materials, the glow in the textures, no bloom; the tail's trail a few slow sprites, not a particle system per frame.
 
 **Kinds are swappable.** The fox is the first pet, not the only one: other kinds can replace it or join it later.
@@ -111,7 +112,10 @@ stretch, and the moves between postures (sit down, stand up, lie down, get up, s
 dog's motion capture retargeted onto the kind's rig (`art/pets/mocap.py`; changed 2026-11-08 from clips made by hand,
 which looked rigid; ARCHITECTURE decisions, Pet animation). On the headset: postures change through their clips, clip
 switches are inertialized, the pet steers itself along the NavMesh path at the captured dog's turn rate (easing into
-and out of turns, the head leading), curving and leaning into turns, tail and ears on springs. Look-at turns head and
+and out of turns, the head leading), its body bending into turns as a dog's or a cat's does (up to 75 degrees from the
+loins to the head: along the arc it walks, or on the spot head and shoulders leading) and leaning, tail and ears on
+springs. Its toes lie flat on the floor while they are down; sitting, its thighs go forward beside the belly (the knees
+out where they would go through the floor), its legs bend without flipping, and its tail lies on the floor. Look-at turns head and
 neck procedurally toward the target (clamped), measured from where the clip has the head looking; the clips hold the
 head ahead and nearly level (the captured dog kept looking at its handler), so where the pet looks is all look-at's:
 the user in glances at random, walking a little into its turns. Paws on the ground stay where they were put while the

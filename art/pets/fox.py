@@ -3,7 +3,7 @@
     blender -b --factory-startup --python art/pets/fox.py -- fix art/pets/foxy.zip art/pets/fox.blend
 
 Tripo's frame is kept: +X forward (the nose), +Z up, the feet on z = 0, metres, 1.0 m from nose to the tail's back.
-Its auto-rig is dropped: 40 bones (the spec allows 25), many unnamed, the leg chains ending 4-6 cm under the feet,
+Its auto-rig is dropped: 40 bones (the spec allows 29), many unnamed, the leg chains ending 4-6 cm under the feet,
 and 4,066 of the 4,594 vertices weighted to the tail; the fox is re-rigged after these fixes. The fixes, the user's
 list of 2026-11-08:
 
@@ -27,9 +27,11 @@ The rig, after the user's OK on the fixed model (2026-11-08), into the same file
 
     blender -b --factory-startup --python art/pets/fox.py -- rig art/pets/fox.blend [<dir> for test poses]
 
-25 bones, the spec's limit: hips, spine, chest, neck, head and an ear each, three per leg (thigh, shin and hind paw
-from the hock; upper arm, forearm and front paw from the wrist) and six down the tail, named the same for every kind
-of pet so clips map by name (spec, Kinds are swappable). The joints are read off the fixed model's side view on a
+29 bones, the spec's limit: hips, spine, chest, neck, head and an ear each, four per leg (thigh, shin, the hind paw from
+the hock to the ball of the foot and its toes; upper arm, forearm, the front paw from the wrist to the ball and its
+toes) and six down the tail, named the same for every kind of pet so clips map by name (spec, Kinds are swappable).
+The toes are their own bone so they lie flat on the floor while the paw above them tilts: as one bone from wrist or
+hock to the toes' tip, a sitting fox's hind toes pointed 4.5 cm into the floor. The joints are read off the fixed model's side view on a
 5 cm grid; the tail's follow its own centre line, Tripo's tail chain recentred in each cross-section, which rode high
 in the lower curl. Weights are Blender's automatic (bone heat). Test poses render the rig bending each part.
 
@@ -47,6 +49,7 @@ baked), and clip-sheet makes a GIF per clip and view and one sheet. Each clip pr
 feet (1.00 straight).
 """
 
+import math
 import os
 import sys
 import tempfile
@@ -183,10 +186,12 @@ def fix(zip_path, out):
 SPINE = [("hips", (0.05, 0.25), (0.15, 0.24)), ("spine", (0.15, 0.24), (0.24, 0.245)),
          ("chest", (0.24, 0.245), (0.31, 0.26)), ("neck", (0.31, 0.26), (0.37, 0.34)),
          ("head", (0.37, 0.34), (0.50, 0.31))]
-FRONT = dict(y=0.068, joints=[(0.31, 0.22), (0.265, 0.135), (0.34, 0.035), (0.39, 0.008)],
-             names=("upperarm", "forearm", "frontpaw"), parent="chest")
-HIND = dict(y=0.065, joints=[(0.05, 0.21), (0.035, 0.13), (-0.03, 0.155), (-0.01, 0.01)],
-            names=("thigh", "shin", "hindpaw"), parent="hips")
+# Per leg: the shoulder or hip, elbow or knee, wrist or hock, the ball of the foot (where the toes bend, read off the
+# paws' side view) and the toes' tip.
+FRONT = dict(y=0.068, joints=[(0.31, 0.22), (0.265, 0.135), (0.33, 0.06), (0.35, 0.016), (0.39, 0.008)],
+             names=("upperarm", "forearm", "frontpaw", "fronttoes"), parent="chest")
+HIND = dict(y=0.065, joints=[(0.05, 0.21), (0.035, 0.13), (-0.03, 0.155), (-0.045, 0.035), (-0.005, 0.009)],
+            names=("thigh", "shin", "hindpaw", "hindtoes"), parent="hips")
 EAR_BASE = (0.36, 0.045, 0.40)
 # Tripo's tail chain (x, z), root to tip, which the tail's joints are recentred from.
 TAIL_CHAIN = [(-0.01, 0.300), (-0.050, 0.309), (-0.160, 0.273), (-0.278, 0.257), (-0.384, 0.277), (-0.435, 0.352),
@@ -269,7 +274,7 @@ def rig(blend, poses=None):
     for k in range(TAIL_BONES):
         bone(f"tail.{k + 1}", js[k], js[k + 1], f"tail.{k}" if k else "hips", k > 0)
     bpy.ops.object.mode_set(mode="OBJECT")
-    print(f"fox: rig {len(arm.bones)} bones (budget 25)")
+    print(f"fox: rig {len(arm.bones)} bones (budget 29)")
     bpy.ops.object.select_all(action="DESELECT")
     o.select_set(True)
     a.select_set(True)
@@ -330,7 +335,14 @@ def test_poses(a, o, out):
 # turned about the toes, + towards the back: a front paw lies flat at about +25, a hind one at +80). Feet are solved by IK, so they stay planted where a clip puts them while
 # the body moves, then baked to plain bone keys; a foot given as None is posed by its bones' rotations instead.
 FPS = 30
-LEGS = {f"{leg}.{side}": (f"{d['names'][0]}.{side}", f"{d['names'][1]}.{side}", f"{d['names'][2]}.{side}")
+# The lowest a knee and an elbow may be (metres, their joint's centre): the leg's own thickness round it.
+KNEE_ABOVE = {"hind": 0.05, "front": 0.025}
+EASE = 5
+FOLD_NEAR = 0.03  # m: hip to hock (or shoulder to wrist) under which its direction leans to the fold's
+FOLDED = (0.3, 0.6)  # hip to hock (or shoulder to wrist) over the leg's length: folded below, open above
+KNEE_OUT, KNEE_SHORT = math.pi / 2, 0.03  # it swings out fully (to the side) once it would be this far under
+# leg: (upper, lower, paw, toes)
+LEGS = {f"{leg}.{side}": tuple(f"{n}.{side}" for n in d["names"])
         for leg, d in (("front", FRONT), ("hind", HIND)) for side in "LR"}
 # The tail's bones' directions at rest in the side view, degrees from forward towards up, unwrapped down the chain
 # (it curls back over itself); clips() checks them against the rig.
@@ -414,7 +426,7 @@ SLEEP = {"hips": (0, -0.15), "feet": {leg: None for leg in LEGS},
          "rot": {"spine": (0, 0, 25), "chest": (0, 0, 25), "neck": (-35, 0, 55), "head": (-20, 0, 30),
                  "ear.L": (-30, 0, 0), "ear.R": (-30, 0, 0),
                  **{f"{b}.{side}": r for b, r in TUCK.items() for side in "LR"},
-                 **tail_line(-130, -175, -180, -180, -180, -180, side=(0, 30, 45, 50, 50, 45))}}
+                 **tail_line(-160, -180, -180, -180, -180, -180, side=(0, 30, 45, 50, 50, 45))}}
 BOW = {"hips": (-0.01, -0.02), "feet": {"front.L": (0.07, 0, 25), "front.R": (0.07, 0, 25)},
        "rot": {"hips": (-16, 0, 0), "spine": (-4, 0, 0), "chest": (-6, 0, 0), "neck": (22, 0, 0), "head": (5, 0, 0),
                "ear.L": (10, 0, 0), "ear.R": (10, 0, 0), "tail.1": (-15, 0, 0)}}
@@ -499,16 +511,20 @@ def clips(blend, out=None, only=None):
             pb.location = (0, 0, 0)
         dx, dz = p.get("hips", (0, 0))
         pbs["hips"].location = rest["hips"].to_3x3().inverted() @ Vector((dx, 0, dz))
-        for leg, (joint, toe, ik, tr, wrist, foot, _) in targets.items():
+        for leg, g in targets.items():
             f = p.get("feet", {}).get(leg, (0, 0, 0))
-            ik.influence = tr.influence = 0 if f is None else 1
+            for c in g.cons:
+                c.influence = 0 if f is None else 1
             if f is None:
                 continue
             dx, dz, angle = f
-            t = foot + Vector((dx, 0, dz))
-            # + turns the line from the toes to the joint towards the back: about -Y, up turns to -X
-            joint.location = t + Matrix.Rotation(math.radians(-angle), 3, "Y") @ (wrist - foot)
-            toe.location = t
+            t = g.rest_toe + Vector((dx, 0, dz))
+            # + turns the line from the toes to the joint towards the back: about -Y, up turns to -X. The paw turns
+            # as one, its toes as at rest.
+            turn = Matrix.Rotation(math.radians(-angle), 3, "Y")
+            g.joint.location = t + turn @ (g.rest_joint - g.rest_toe)
+            g.ball.location = t + turn @ (g.rest_ball - g.rest_toe)
+            g.toe.location = t
         bpy.context.view_layer.update()
 
     report = []
@@ -534,6 +550,8 @@ def clips(blend, out=None, only=None):
 def mocap(blend, folder, out=None, only=None):
     """Bakes the clips cut from the dog motion capture (art/pets/mocap.py CLIPS) into fox.blend, one action each, from
     the folder of its BVH takes; with out, renders their frames as clips() does."""
+    import math
+
     import bpy
     import numpy as np
     from mathutils import Matrix, Vector
@@ -545,10 +563,11 @@ def mocap(blend, folder, out=None, only=None):
     pbs, bones = a.pose.bones, a.data.bones
     rest = {b.name: b.matrix_local.copy() for b in bones}
     rest_rot = {b: np.array(rest[b].to_3x3()) for b in rest}
-    roots = {leg: np.array(bones[upper].head_local) for leg, (upper, _, _) in LEGS.items()}
-    joints = {leg: np.array(bones[paw].head_local) for leg, (_, _, paw) in LEGS.items()}
-    toes = {leg: np.array(bones[paw].tail_local) for leg, (_, _, paw) in LEGS.items()}
-    rig = mc.Rig(folder, np.array(rest["hips"].translation), roots, joints, toes, TAIL_BONES)
+    roots = {leg: np.array(bones[b[0]].head_local) for leg, b in LEGS.items()}
+    joints = {leg: np.array(bones[b[2]].head_local) for leg, b in LEGS.items()}
+    balls = {leg: np.array(bones[b[3]].head_local) for leg, b in LEGS.items()}
+    toes = {leg: np.array(bones[b[3]].tail_local) for leg, b in LEGS.items()}
+    rig = mc.Rig(folder, np.array(rest["hips"].translation), roots, joints, balls, toes, TAIL_BONES)
     print(f"fox: mocap scale {rig.scale:.3f}, time x{rig.speedup:.3f}, legs "
           + ", ".join(f"{leg} {s:.3f}" for leg, s in rig.limb_scale.items()))
     chain = list(mc.TORSO) + [f"tail.{k}" for k in range(1, TAIL_BONES + 1)]
@@ -557,9 +576,62 @@ def mocap(blend, folder, out=None, only=None):
                    {b.name: b.length for b in bones}, tail_radius(a, bpy.data.objects["fox"]), chain)
     targets = leg_ik(a)
 
-    def put(p):
-        body.clamp(p)
+    def solve(p, leans=None):
+        """The pose without the legs, each leg's reach, and the knee's swing and the fold's lean (by `leans`, or as
+        this frame alone needs) it needs."""
         pose = {b: Matrix(m.tolist()) for b, m in body.pose(p).items()}
+        geo, swing, need = {}, {}, {}
+        # Each leg bent to reach its wrist or hock (two-bone IK, solved here: Blender's put a sitting fox's knee on
+        # the floor). The knee or elbow bends the way the leg's does at rest, in the leg's plane; where that would take
+        # it under the floor (KNEE_ABOVE), it swings out to the side, as a sitting animal's knees do: this fox's hock
+        # is above its hip when it sits. The hinge goes with it, so the headset's IK bends there too.
+        for leg, (upper, lower, *_) in LEGS.items():
+            par = bones[upper].parent.name
+            hip = (pose[par] @ rest[par].inverted() @ rest[upper]).translation
+            l1, l2 = bones[upper].length, bones[lower].length
+            d = Vector(p.feet[leg][0].tolist()) - hip
+            hind = leg.startswith("hind")
+            # Folded tight the hock (or wrist) is within a centimetre of the hip, where the line to it swings round
+            # with each millimetre and the knee with it (folded, the knee is on that line): there it leans to where a
+            # folded leg's knee goes, the thigh forward and a little up as a sitting fox's, the elbow back and down.
+            # Eased over the clip: where the hock is behind the hip the opening leg's knee must go back to it.
+            fold = Vector((1, 0, 0.3) if hind else (-0.6, 0, -1)).normalized()
+            need[leg] = max(FOLD_NEAR - d.length, 0)
+            # Turned along the arc between: adding the two went through nothing where they were opposed.
+            w = (need[leg] if leans is None else leans[leg]) / FOLD_NEAR
+            u = d.normalized().slerp(fold, w * w * (3 - 2 * w)) if d.length > 1e-6 else fold
+            # The knee goes forward, the elbow back, square to the line from the hip to the hock, as at rest: across
+            # the leg's side to side axis while the leg is open. Folded, that line is 1 cm long and, sitting, points
+            # up, which turned that knee backward and flipped it about; there it goes forward of the body (and down,
+            # as when the hock is behind the hip at its height), the elbow back (and down, as when it lies with its
+            # paws out ahead).
+            side = u.cross(Vector((0, 1, 0))).normalized() * (1 if hind else -1)
+            pref = Vector((1, 0, -0.5)) if hind else Vector((-1, 0, -0.5))
+            folded = min(max((d.length / (l1 + l2) - FOLDED[0]) / (FOLDED[1] - FOLDED[0]), 0), 1)
+            ahead = side.lerp((pref - u * pref.dot(u)).normalized(), 1 - folded * folded * (3 - 2 * folded))
+            ahead = (ahead - u * ahead.dot(u)).normalized()
+            out = Vector((0, 1 if leg.endswith(".L") else -1, 0))
+            out = (out - u * out.dot(u)).normalized()
+            dist = min(max(d.length, abs(l1 - l2) + 1e-4), (l1 + l2) * 0.999)
+            a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist)
+            centre, h = hip + u * a, math.sqrt(max(l1 * l1 - a * a, 0))
+            # The hock on that line, so the leg stays whole as it leans; it is off the mocap's by the lean, folded.
+            geo[leg] = (hip, hip + u * dist, centre, ahead * h, out * h)
+            short = min(max((KNEE_ABOVE["hind" if hind else "front"] - (centre + ahead * h).z) / KNEE_SHORT, 0), 1)
+            swing[leg] = KNEE_OUT * short * short * (3 - 2 * short)
+        return pose, geo, swing, need
+
+    def put(p, pose, geo, swing):
+        for leg, (upper, lower, *_) in LEGS.items():
+            hip, foot, centre, ahead, out = geo[leg]
+            knee = centre + ahead * math.cos(swing[leg]) + out * math.sin(swing[leg])
+            bend = (knee - hip).cross(foot - knee)
+            for b, at, to in ((upper, hip, knee), (lower, knee, foot)):
+                rest_bend = (rest[upper].to_3x3() @ Vector((0, 1, 0))).cross(rest[lower].to_3x3() @ Vector((0, 1, 0)))
+                was = axes(rest[b].to_3x3() @ Vector((0, 1, 0)), rest_bend)
+                m = (axes(to - at, bend if bend.length > 1e-9 else rest_bend) @ was.transposed()).to_4x4() @ rest[b]
+                m.translation = at
+                pose[b] = m
         for pb in pbs:
             pb.rotation_mode = "QUATERNION"
             if pb.name in pose:
@@ -571,9 +643,11 @@ def mocap(blend, folder, out=None, only=None):
                 pb.rotation_quaternion, pb.location = q, loc if parent is None else (0, 0, 0)
             else:
                 pb.rotation_quaternion, pb.location = (1, 0, 0, 0), (0, 0, 0)
-        for leg, (joint, toe, ik, tr, *_) in targets.items():
-            ik.influence = tr.influence = 1
-            joint.location, toe.location = p.feet[leg][0].tolist(), p.feet[leg][1].tolist()
+        for leg, g in targets.items():
+            for c in g.cons:
+                c.influence = 0 if c is g.ik else 1
+            for e, at in zip((g.joint, g.ball, g.toe), p.feet[leg]):
+                e.location = at.tolist()
         bpy.context.view_layer.update()
 
     takes, report = {}, []
@@ -617,8 +691,13 @@ def mocap(blend, folder, out=None, only=None):
         if loops:
             poses.append(poses[0])
         samples, worst = [], {}
-        for p in poses:
-            put(p)
+        for p in poses[:-1] if loops else poses:
+            body.clamp(p)
+        leans = ease([solve(p)[3] for p in poses], loops)
+        solved = [solve(p, lean) for p, lean in zip(poses, leans)]
+        swings = ease([s[2] for s in solved], loops)
+        for p, (pose, geo, *_), swing in zip(poses, solved, swings):
+            put(p, pose, geo, swing)
             reach(a, targets, worst)
             samples.append(sample(a))
         bake(a, targets, name, samples, loops)
@@ -633,9 +712,36 @@ def mocap(blend, folder, out=None, only=None):
         clip_frames(a, out, only)
 
 
+def ease(swings, loops):
+    """Each leg's knee swing (or fold lean) over a clip, never less than a frame needs but eased in and out over EASE
+    frames each side: the swing grows over a frame or two as the hips drop, which jumped the knee 4 cm sideways
+    between frames, and the lean goes as the leg opens."""
+    n = len(swings) - 1 if loops else len(swings)  # a loop's last frame is its first again
+    k = EASE
+
+    def at(series, i):
+        return series[i % n] if loops else series[min(max(i, 0), n - 1)]
+
+    out = []
+    for leg in swings[0]:
+        raw = [s[leg] for s in swings[:n]]
+        most = [max(at(raw, j) for j in range(i - k, i + k + 1)) for i in range(n)]
+        out.append([sum(at(most, j) for j in range(i - k, i + k + 1)) / (2 * k + 1) for i in range(n)])
+    eased = [{leg: out[x][i] for x, leg in enumerate(swings[0])} for i in range(n)]
+    return eased + eased[:1] if loops else eased
+
+
+def axes(along, hinge):
+    """An orthonormal frame (columns) with its Y along `along` and its X along `hinge`, as far as it is across it."""
+    from mathutils import Matrix
+    y = along.normalized()
+    x = (hinge - y * hinge.dot(y)).normalized()
+    return Matrix((x, y, x.cross(y))).transposed()
+
+
 def tail_radius(a, o):
-    """Per tail bone, the tail's thickness round it: the 80th percentile of the distances from the bone to the
-    vertices weighted most to it."""
+    """Per tail bone, the tail's thickness round it: the furthest of the vertices weighted most to it from the bone
+    (the 80th percentile left the brush 5 cm in the floor where it lay on it)."""
     import numpy as np
     out = {}
     names = {g.index: g.name for g in o.vertex_groups}
@@ -645,31 +751,37 @@ def tail_radius(a, o):
                 if v.groups and names[max(v.groups, key=lambda g: g.weight).group] == b.name]
         h, t = b.head_local, b.tail_local
         d = [(c - h.lerp(t, min(max((c - h).dot(t - h) / (t - h).length_squared, 0), 1))).length for c in near]
-        out[b.name] = float(np.percentile(d, 80)) if d else 0.03
+        out[b.name] = float(max(d)) if d else 0.03
     return out
 
 
 def leg_ik(a):
-    """IK on each leg: the shin or forearm reaches for the hock or wrist, the paw points at the toes. Both targets are
-    empties in the fox's frame (the rig's object sits at the origin). Per leg: (joint, toe, ik, track, rest wrist or
-    hock, rest toes, the leg's reach)."""
+    """IK on each leg: the shin or forearm reaches for the hock or wrist, the paw points at the ball of the foot and
+    the toes at their tip. The targets are empties in the fox's frame (the rig's object sits at the origin). Per leg:
+    joint, ball, toe (the empties), cons (the constraints), ik, rest_joint, rest_ball, rest_toe and length (the leg's
+    reach)."""
+    from types import SimpleNamespace
+
     import bpy
-    from mathutils import Vector
-    scene, pbs = bpy.context.scene, a.pose.bones
+    scene, pbs, bones = bpy.context.scene, a.pose.bones, a.data.bones
     targets = {}
-    for leg, (upper, lower, paw) in LEGS.items():
-        joint, toe = bpy.data.objects.new(f"ik-{leg}", None), bpy.data.objects.new(f"toe-{leg}", None)
-        for e in (joint, toe):
+    for leg, (upper, lower, paw, toes) in LEGS.items():
+        joint, ball, toe = (bpy.data.objects.new(f"{n}-{leg}", None) for n in ("ik", "ball", "toe"))
+        for e in (joint, ball, toe):
             scene.collection.objects.link(e)
         ik = pbs[lower].constraints.new("IK")
         ik.target, ik.chain_count, ik.use_tail = joint, 2, True
-        tr = pbs[paw].constraints.new("DAMPED_TRACK")
-        tr.target, tr.track_axis = toe, "TRACK_Y"
+        cons = [ik]
+        for b, at in ((paw, ball), (toes, toe)):
+            tr = pbs[b].constraints.new("DAMPED_TRACK")
+            tr.target, tr.track_axis = at, "TRACK_Y"
+            cons.append(tr)
         for b in (upper, lower):
             pbs[b].lock_ik_y = pbs[b].lock_ik_z = True  # bends in the leg's own plane only
-        bones = a.data.bones
-        targets[leg] = (joint, toe, ik, tr, bones[paw].head_local.copy(), bones[paw].tail_local.copy(),
-                        bones[upper].length + bones[lower].length)
+        targets[leg] = SimpleNamespace(joint=joint, ball=ball, toe=toe, cons=cons, ik=ik,
+                                       rest_joint=bones[paw].head_local.copy(), rest_ball=bones[toes].head_local.copy(),
+                                       rest_toe=bones[toes].tail_local.copy(),
+                                       length=bones[upper].length + bones[lower].length)
     return targets
 
 
@@ -682,15 +794,15 @@ def leg_ik_done(a):
         pb.rotation_mode = "QUATERNION"
         pb.rotation_quaternion, pb.location = (1, 0, 0, 0), (0, 0, 0)
     for leg in LEGS:
-        for e in (f"ik-{leg}", f"toe-{leg}"):
+        for e in (f"ik-{leg}", f"ball-{leg}", f"toe-{leg}"):
             bpy.data.objects.remove(bpy.data.objects[e])
 
 
 def reach(a, targets, worst):
     """How far each leg reaches for its joint, 1.00 straight; the most so far kept in worst."""
-    for leg, (joint, _, ik, _, _, _, length) in targets.items():
-        if ik.influence:
-            d = (joint.location - a.matrix_world @ a.pose.bones[LEGS[leg][0]].head).length / length
+    for leg, g in targets.items():
+        if any(c.influence for c in g.cons):
+            d = (g.joint.location - a.matrix_world @ a.pose.bones[LEGS[leg][0]].head).length / g.length
             worst[leg] = max(worst.get(leg, 0), d)
 
 
@@ -708,8 +820,9 @@ def bake(a, targets, name, samples, loops):
     """The samples as an action, one key a frame: rotations, and the hips' location."""
     import bpy
     pbs = a.pose.bones
-    for joint, toe, ik, tr, *_ in targets.values():
-        ik.mute = tr.mute = True
+    for g in targets.values():
+        for c in g.cons:
+            c.mute = True
     old = bpy.data.actions.get(name)
     if old:
         bpy.data.actions.remove(old)
@@ -731,8 +844,9 @@ def bake(a, targets, name, samples, loops):
             if pb.name == "hips":
                 pb.location = loc
                 pb.keyframe_insert("location", frame=f)
-    for joint, toe, ik, tr, *_ in targets.values():
-        ik.mute = tr.mute = False
+    for g in targets.values():
+        for c in g.cons:
+            c.mute = False
     a.animation_data.action = None
 
 
@@ -850,7 +964,8 @@ def along(o, a):
         for leg, root in ((FRONT, "chest"), (HIND, "hips")):
             start = sum(span[root]) / 2 if root == "chest" else span["hips"][0]
             for k, name in enumerate(leg["names"]):
-                span[f"{name}.{side}"] = (start + 0.05 * k, start + 0.05 * (k + 1))
+                n = len(leg["names"])
+                span[f"{name}.{side}"] = (start + 0.15 * k / n, start + 0.15 * (k + 1) / n)
     groups = {g.index: g.name for g in o.vertex_groups}
     out = []
     for v in o.data.vertices:
