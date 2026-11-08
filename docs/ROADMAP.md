@@ -629,7 +629,13 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         (`fox.py clips`), the spec's twelve, as functions of time baked into fox.blend: idle, walk, trot, sit,
         lie, sleep, look_around, ears_perk, ears_flat, tail_wag, play_bow, stretch. Feet placed by IK and baked
         to plain keys, so they stay planted; locomotion in place, the walk 0.30 m/s and the trot 0.75 m/s at
-        speed 1 for ZrPetKind. Bone rolls set so +X bends every bone in the side view, the same for each)
+        speed 1 for ZrPetKind. Bone rolls set so +X bends every bone in the side view, the same for each.
+        On the headset the same day: `fox.py export` (uv0 the triangles' barycentrics, uv1 the place along the fox
+        and which edges are creases over 20° and which triangles are eyes) and ZrPetImport (zr -> Import Pet
+        Fox): zr/Fox draws it unlit and additive in two passes (an aura grown along the smooth normals, then the
+        body: facets, crease lines and nodes, rim, eyes), no textures, no bloom. In the Hub on the deck by the
+        `deck` viewpoint (Look.txt `fox`), showing its clips in turn (ZrPet, a playable graph with crossfades;
+        ZrPetKind holds the clips by name). The look against the concept: the user's call on the headset)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)

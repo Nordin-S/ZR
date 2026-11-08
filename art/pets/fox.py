@@ -706,6 +706,122 @@ def clip_sheet(out):
     print(f"fox: {os.path.join(out, 'clips.png')} and a GIF per clip and view")
 
 
+# The export to the headset (zr/Fox, quest/Assets/Pets/Fox/): the mesh, the rig and every clip as a take, the fox
+# facing Unity's +Z. Two UV sets carry what the shader draws from, as it has no textures:
+#   uv0  the corner's barycentric coordinates (1,0), (0,1) or (0,0), so the shader knows how far a pixel is from each
+#        edge of its triangle;
+#   uv1  x: where on the fox the vertex is, 0 at the nose to 1 at the tail's tip along the spine and tail (legs from
+#        where they join, a little further on towards the paws), for the colour running orange to violet; y: which of
+#        the triangle's edges glow, bits 1, 2, 4 for the edges opposite corners 0, 1, 2, and 8 if it is an eye. An edge
+#        glows if it is a crease of more than EDGE_ANGLE degrees: flatter ones run across near-flat parts, and the
+#        concept's lines are the body's folds.
+# Normals are smooth, so the glow round the body (the shader's aura) grows out along them without cracks; the facets'
+# flat normals the shader works out per pixel.
+EDGE_ANGLE = 20
+EYE = (0.45, 0.369)  # x, z: the recess above the snout on either side of the head; the eye is the surface there
+EYE_RADIUS = 0.018
+UNITY_DIR = "quest/Assets/Pets/Fox"
+
+
+def along(o, a):
+    """uv1.x per vertex: from its bone weights, each bone's span of the nose-to-tail line, projected."""
+    from mathutils import Vector
+    bones = a.data.bones
+    path = [bones["head"].tail_local, bones["head"].head_local, bones["neck"].head_local, bones["chest"].head_local,
+            bones["spine"].head_local, bones["hips"].head_local] + \
+           [bones[f"tail.{k}"].head_local for k in range(1, TAIL_BONES + 1)] + [bones[f"tail.{TAIL_BONES}"].tail_local]
+    lengths = [0.0]
+    for p, q in zip(path, path[1:]):
+        lengths.append(lengths[-1] + (q - p).length)
+    at = {tuple(round(c, 5) for c in p): s / lengths[-1] for p, s in zip(path, lengths)}
+
+    def t_of(p):
+        return at[tuple(round(c, 5) for c in p)]
+
+    span = {}
+    for b in bones:
+        if b.name in ("hips",) or b.name.split(".")[0] in ("head", "neck", "chest", "spine", "tail"):
+            span[b.name] = (t_of(b.head_local), t_of(b.tail_local))
+    for side in "LR":
+        span[f"ear.{side}"] = (span["head"][0] * 0.8, span["head"][0] * 0.8)
+        for leg, root in ((FRONT, "chest"), (HIND, "hips")):
+            start = sum(span[root]) / 2 if root == "chest" else span["hips"][0]
+            for k, name in enumerate(leg["names"]):
+                span[f"{name}.{side}"] = (start + 0.05 * k, start + 0.05 * (k + 1))
+    groups = {g.index: g.name for g in o.vertex_groups}
+    out = []
+    for v in o.data.vertices:
+        total, t = 0.0, 0.0
+        for g in v.groups:
+            name = groups[g.group]
+            if name not in span or g.weight <= 0:
+                continue
+            b = bones[name]
+            d = b.tail_local - b.head_local
+            f = max(0.0, min(1.0, (v.co - b.head_local).dot(d) / d.length_squared))
+            t0, t1 = span[name]
+            t += g.weight * (t0 + (t1 - t0) * f)
+            total += g.weight
+        out.append(t / total if total else 0.0)
+    return out
+
+
+def export(blend, out=UNITY_DIR):
+    import math
+
+    import bmesh
+    import bpy
+    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(blend))
+    o, a = bpy.data.objects["fox"], bpy.data.objects["fox-rig"]
+    t = along(o, a)
+    me = o.data
+    for uv in list(me.uv_layers):
+        me.uv_layers.remove(uv)
+    bary, glow = me.uv_layers.new(name="bary"), me.uv_layers.new(name="glow")
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.edges.ensure_lookup_table()
+    glowing = {e.index for e in bm.edges
+               if len(e.link_faces) != 2 or math.degrees(e.calc_face_angle()) > EDGE_ANGLE}
+    bm.free()
+    edge_of = {tuple(sorted(e.vertices)): e.index for e in me.edges}
+    eyes = []
+    for sy in (1, -1):
+        near = [v for v in me.vertices if abs(v.co.x - EYE[0]) < 0.012 and abs(v.co.z - EYE[1]) < 0.012 and sy * v.co.y > 0]
+        eyes.append(max(near, key=lambda v: sy * v.co.y).co.copy())
+    eye_faces = 0
+    for p in me.polygons:
+        vs, ls = list(p.vertices), list(p.loop_indices)
+        mask = 0
+        for i in range(3):  # the edge opposite corner i joins the other two
+            if edge_of[tuple(sorted((vs[(i + 1) % 3], vs[(i + 2) % 3])))] in glowing:
+                mask |= 1 << i
+        if any((p.center - e).length < EYE_RADIUS for e in eyes):
+            mask |= 8
+            eye_faces += 1
+        p.use_smooth = True
+        for i, li in enumerate(ls):
+            bary.data[li].uv = ((1, 0), (0, 1), (0, 0))[i]
+            glow.data[li].uv = (t[vs[i]], mask)
+    print(f"fox: {len(glowing)} of {len(me.edges)} edges glow (creases over {EDGE_ANGLE} degrees); "
+          f"eyes {eye_faces} triangles at {[tuple(round(c, 3) for c in e) for e in eyes]}")
+    # Facing Unity's +Z: Blender's FBX export turns its -Y into Unity's +Z, and the fox faces +X.
+    a.rotation_euler = (0, 0, -math.pi / 2)
+    bpy.ops.object.select_all(action="DESELECT")
+    o.select_set(True)
+    a.select_set(True)
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, "Fox.fbx")
+    bpy.ops.export_scene.fbx(filepath=os.path.abspath(path), use_selection=True, object_types={"ARMATURE", "MESH"},
+                             apply_scale_options="FBX_SCALE_UNITS", axis_forward="-Z", axis_up="Y",
+                             mesh_smooth_type="OFF", add_leaf_bones=False, primary_bone_axis="Y",
+                             secondary_bone_axis="X", armature_nodetype="NULL", bake_anim=True,
+                             bake_anim_use_all_actions=True, bake_anim_use_nla_strips=False,
+                             bake_anim_force_startend_keying=True, bake_anim_simplify_factor=0,
+                             path_mode="STRIP", embed_textures=False)
+    print(f"fox: {path}, clips {', '.join(x.name for x in bpy.data.actions)}")
+
+
 # Review renders. Clay with wireframe (Workbench, orthographic) of Tripo's model and the fixed one from four sides, and
 # a preview of the look framed like the concept: Eevee, the facets an emissive orange to magenta, the edges brighter.
 # The preview is for the silhouette and proportions; the look itself is made for the headset after rigging.
@@ -879,4 +995,5 @@ def sheet(out, concept):
 
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
-    {"fix": fix, "rig": rig, "render": render, "sheet": sheet, "clips": clips, "clip-sheet": clip_sheet}[args[0]](*args[1:])
+    {"fix": fix, "rig": rig, "render": render, "sheet": sheet, "clips": clips, "clip-sheet": clip_sheet,
+     "export": export}[args[0]](*args[1:])

@@ -17,3 +17,6 @@ rings 0 1.6 -3.5 0 30 50
 wormhole 0 1.6 -0.8 0 -84 80
 # Across the deck to a side's force field, a pillar at its end.
 field 1.5 1.6 1 40 -8 70
+# The pet fox side on, its nose to the right as in its concept (art/fox-concept.png), at rest (the editor doesn't
+# animate it).
+fox -0.6 0.75 -6.0 0 20 40
