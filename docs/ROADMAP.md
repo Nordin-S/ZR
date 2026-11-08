@@ -523,8 +523,13 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         none); the rest of the view: the deck 1.64, the field 1.25, the underside 0.52, the orb 0.26, the sky
         0.25, the inlays 0.16, the motes 0.13, the holograms 0.06; ~2.2 ms left with everything off. The rings'
         tile as constants was NOT measured: the material had it switched off by a look test of mine, so "no plain
-        tile" compared like with like (0.00). Fixed foveated rendering is off (VrApi Fov=0), and the view is
-        pixel-bound, so it is measured next (`./dev.sh core-ab 120 foveation`) with the tile again
+        tile" compared like with like (0.00). Third run, with it on (`logs/core-ab-20261108-033727/`): all on p50
+        9.29 ms, 90 fps; the plain tile saves 1.17 ms; the rings now 2.09 (grooves 0.60), the deck 1.33, the field
+        1.01, the ring lights 0.66, the underside 0.29, the orb 0.28, the rest ~0.2 together. Fixed foveated
+        rendering was off (VrApi Fov=0); turned up (`logs/core-ab-20261108-033451/`, all on 9.38 ms) it saves,
+        by Meta's `OVRManager.foveatedRenderingLevel`: low 1.16, medium 1.80, high 2.23 ms (Fov=1/2/3, so it
+        reaches this app). Unity's XR display reaches the same levels (1/3 → Fov=2, 2/3 and 1 → 3). Its savings
+        overlap the parts' (both are pixels), so they don't add. Even at high the view is 7.15 ms, over 6.5
   - [ ] Stale frames at 90 Hz with 6 panels: 0.8 a second with the wrist hub hidden, 1.7 shown, max 4 in a second
         (P6 W5, `logs/multi-20261106-221814/`). The exit's "stable 90 Hz" needs their cause found, the baseline's
         first

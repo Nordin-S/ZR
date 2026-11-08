@@ -178,7 +178,8 @@ Shader "zr/BakedGloss"
                 float3 face = normalize(i.normalWS);
                 half4 c, s;
                 // The core's rings' tile (Black Opaque Glass) is one colour all over with a flat normal: its two array
-                // fetches and the tangent frame below arrive at constants. Their cost: the next core-ab run.
+                // fetches and the tangent frame below arrive at constants, for 1.17 ms more looking down into the core
+                // (core-ab, 2026-11-08).
                 [branch] if (_Plain > 0)
                 {
                     c = _PlainColor;
