@@ -720,6 +720,7 @@ def clip_sheet(out):
 EDGE_ANGLE = 20
 EYE = (0.45, 0.369)  # x, z: the recess above the snout on either side of the head; the eye is the surface there
 EYE_RADIUS = 0.018
+WIDTH = 0.81  # the fox narrowed across, mesh and rig: the user's call in the Hub (2026-11-08), it looked too wide
 UNITY_DIR = "quest/Assets/Pets/Fox"
 
 
@@ -805,6 +806,17 @@ def export(blend, out=UNITY_DIR):
             glow.data[li].uv = (t[vs[i]], mask)
     print(f"fox: {len(glowing)} of {len(me.edges)} edges glow (creases over {EDGE_ANGLE} degrees); "
           f"eyes {eye_faces} triangles at {[tuple(round(c, 3) for c in e) for e in eyes]}")
+    # Narrowed in the rest pose itself, not by a scale on the exported fox: under an uneven scale a bone turned
+    # sideways (the head, asleep) would be squashed along its length.
+    bpy.ops.object.select_all(action="DESELECT")
+    a.scale = (1, WIDTH, 1)
+    a.select_set(True)
+    bpy.context.view_layer.objects.active = a
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    o.select_set(True)
+    a.select_set(False)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     # Facing Unity's +Z: Blender's FBX export turns its -Y into Unity's +Z, and the fox faces +X.
     a.rotation_euler = (0, 0, -math.pi / 2)
     bpy.ops.object.select_all(action="DESELECT")

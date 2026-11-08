@@ -25,16 +25,16 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _Aura: 0.025
-    - _AuraGlow: 0.35
-    - _Back: 0.15
-    - _Fill: 0.24
-    - _Halo: 4
-    - _HaloGlow: 0.3
-    - _Line: 1.2
-    - _Node: 0.5
+    - _Aura: 0.0089
+    - _AuraGlow: 0.331
+    - _Back: 0.344
+    - _Fill: 0.497
+    - _Halo: 2.5
+    - _HaloGlow: 0.49
+    - _Line: 0.65
+    - _Node: 1.33
     - _Rim: 1
-    - _White: 0.45
+    - _White: 0.469
     m_Colors:
     - _Body: {r: 1, g: 0.3, b: 0.4, a: 1}
     - _Eye: {r: 1, g: 0.95, b: 0.85, a: 1}

@@ -4,7 +4,8 @@
 // is behind it; the glow is drawn here, as the Hub has no bloom. No textures: art/pets/fox.py export puts the
 // triangle's barycentric corner in uv0 and, in uv1, where along the fox the vertex is (x) and which of the triangle's
 // edges are creases and whether it is an eye (y, bits 1/2/4 for the edges opposite corners 0/1/2, 8 an eye).
-// Normals are smooth, for the aura; the facets' flat ones are worked out per pixel.
+// Normals are smooth, for the aura; the facets' flat ones are worked out per pixel. The defaults are the user's tuning
+// in the Hub (2026-11-08).
 Shader "zr/Fox"
 {
     Properties
@@ -13,18 +14,18 @@ Shader "zr/Fox"
         _Body ("Colour at the hips", Color) = (1, 0.3, 0.4, 1)
         _TailMid ("Colour along the tail", Color) = (0.95, 0.25, 0.78, 1)
         _Tip ("Colour at the tail's tip", Color) = (0.62, 0.3, 1, 1)
-        _Fill ("Facets: glow", Range(0, 1)) = 0.24
+        _Fill ("Facets: glow", Range(0, 1)) = 0.497
         _Rim ("Silhouette: glow", Range(0, 2)) = 1
-        _Line ("Edges: line width (pixels)", Range(0.5, 4)) = 1.2
-        _Halo ("Edges: halo width (pixels)", Range(0.5, 12)) = 4
-        _HaloGlow ("Edges: halo glow", Range(0, 1)) = 0.3
+        _Line ("Edges: line width (pixels)", Range(0.5, 4)) = 0.65
+        _Halo ("Edges: halo width (pixels)", Range(0.5, 12)) = 2.5
+        _HaloGlow ("Edges: halo glow", Range(0, 1)) = 0.49
         _Hot ("Edges: their hot colour", Color) = (1, 0.86, 0.55, 1)
-        _White ("Edges: share of the hot colour", Range(0, 1)) = 0.45
-        _Node ("Nodes: glow", Range(0, 2)) = 0.5
-        _Back ("Far side: share of the glow", Range(0, 1)) = 0.15
+        _White ("Edges: share of the hot colour", Range(0, 1)) = 0.469
+        _Node ("Nodes: glow", Range(0, 2)) = 1.33
+        _Back ("Far side: share of the glow", Range(0, 1)) = 0.344
         _Eye ("Eyes: colour", Color) = (1, 0.95, 0.85, 1)
-        _Aura ("Aura: reach (m)", Range(0, 0.1)) = 0.025
-        _AuraGlow ("Aura: glow", Range(0, 1)) = 0.35
+        _Aura ("Aura: reach (m)", Range(0, 0.1)) = 0.009
+        _AuraGlow ("Aura: glow", Range(0, 1)) = 0.331
     }
     SubShader
     {
