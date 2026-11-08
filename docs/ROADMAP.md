@@ -535,6 +535,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         first
   - [ ] The 8K render of the space sky (on the headset at 4K until then)
   - [ ] The 6-panel measurement in the Hub at 90 Hz (the P8 exit criterion), with `./dev.sh multi 6`
+  - [ ] The fixed foveated rendering level, decided at the end of production (the user, 2026-11-08): off in the
+        app until then. It saves 1.16/1.80/2.23 ms in the core view at Meta's low/medium/high (above), but softens
+        window text towards the lens edges, so it is judged with windows streamed (`./dev.sh core-ab 120
+        foveation` steps through the levels). Until then the GPU work is measured without it
   - [ ] The final full bake, last, once the scene is done (the orb is unbaked and the baked meshes' UVs are
         unchanged since the last bake, so nothing waits on it)
 - [x] Look capture, 2026-11-03 (`./dev.sh look`): fixed viewpoints per environment (`Look.txt`) rendered in the editor
