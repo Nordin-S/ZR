@@ -517,7 +517,14 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         rings 3.63 ms, of which their tiled-surface path 3.07 (the grooves 1.03, the glint 0.21, parallax none;
         the rest, ~1.8, is the surface array's two fetches, the derivative tangent frame and the BRDF fit); the
         ring lights 0.67; the orb 0.28; the flares 0.08. With the rings off the view is still 7.15 ms, over the
-        6.5 ms budget before any panel
+        6.5 ms budget before any panel. Second run (`logs/core-ab-20261108-031406/`, 525 MHz): all on p50 11.06 ms,
+        81 fps. The grooves' profile as a texture saves 0.32 ms (kept, the per-pixel maths removed); the grooves
+        still cost 0.84; the ring lights 0.74, all of it their pixels (collapsed to nothing, their triangles cost
+        none); the rest of the view: the deck 1.64, the field 1.25, the underside 0.52, the orb 0.26, the sky
+        0.25, the inlays 0.16, the motes 0.13, the holograms 0.06; ~2.2 ms left with everything off. The rings'
+        tile as constants was NOT measured: the material had it switched off by a look test of mine, so "no plain
+        tile" compared like with like (0.00). Fixed foveated rendering is off (VrApi Fov=0), and the view is
+        pixel-bound, so it is measured next (`./dev.sh core-ab 120 foveation`) with the tile again
   - [ ] Stale frames at 90 Hz with 6 panels: 0.8 a second with the wrist hub hidden, 1.7 shown, max 4 in a second
         (P6 W5, `logs/multi-20261106-221814/`). The exit's "stable 90 Hz" needs their cause found, the baseline's
         first

@@ -473,10 +473,9 @@ public static class ZrHubPlatformImport
     const float GroovePeriod = 0.03f, GrooveRange = 3f;
     const int GrooveTexels = 4096;
 
-    /// Looking straight down into the core the rings cost 3.6 ms of app GPU, most of it working out what doesn't change
-    /// (core-ab, 2026-11-08): their grooves' profile per pixel, and their tile, which is one colour all over. The
-    /// profile becomes a texture by radius (zr/BakedGloss: _GrooveTex), the tile constants (_Plain), so they look the
-    /// same for less.
+    /// Looking straight down into the core the rings cost 3.6 ms of app GPU, some of it working out what doesn't change
+    /// (core-ab, 2026-11-08): their grooves' profile per pixel (a texture by radius saves 0.32 ms, zr/BakedGloss:
+    /// _GrooveTex), and their tile, which is one colour all over (constants, _Plain; its saving to be measured).
     [MenuItem("zr/Hub Ring Shortcuts")]
     static void RingShortcuts() => RingShortcuts(AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformRings.mat"));
 

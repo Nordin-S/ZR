@@ -46,7 +46,7 @@ Shader "zr/BakedGloss"
         _RoughMin ("Tiles: roughness at least", Range(0, 1)) = 0
         _Grooves ("Tiles: turned grooves: period (m), bend (0 off), centre (world x, z)", Vector) = (0, 0, 0, 0)
         _GrooveTex ("Tiles: the grooves' profile by radius (made by ZrHubPlatformImport for _Grooves' period)", 2D) = "grey" {}
-        _GrooveRange ("Tiles: the radius _GrooveTex spans (m; 0: worked out per pixel)", Float) = 0
+        _GrooveRange ("Tiles: the radius _GrooveTex spans (m)", Float) = 1
         _Plain ("Tiles: a tile that is one colour all over, as constants (1) instead of sampled (0)", Float) = 0
         _PlainColor ("Tiles: that colour (linear) and roughness (A)", Color) = (0, 0, 0, 0)
         _PlainMetal ("Tiles: its metallic", Float) = 0
@@ -178,8 +178,7 @@ Shader "zr/BakedGloss"
                 float3 face = normalize(i.normalWS);
                 half4 c, s;
                 // The core's rings' tile (Black Opaque Glass) is one colour all over with a flat normal: its two array
-                // fetches and the tangent frame below cost ~1.8 ms looking down into the core (core-ab, 2026-11-08),
-                // to arrive at constants.
+                // fetches and the tangent frame below arrive at constants. Their cost: the next core-ab run.
                 [branch] if (_Plain > 0)
                 {
                     c = _PlainColor;
@@ -205,22 +204,14 @@ Shader "zr/BakedGloss"
                 // Fine grooves turned into the tops round the core's centre, two sizes, their depth changing from one
                 // to the next, so a ring reads as several narrower ones (2026-11-04, the user's call). Each fades out
                 // before it is too fine for the screen, where it would only shimmer. The profile by radius is a
-                // texture, its mips doing the fading: worked out per pixel it cost ~1 ms looking down into the core
-                // (core-ab, 2026-11-08).
+                // texture, its mips doing the fading: worked out per pixel it cost 0.32 ms more looking down into the
+                // core (core-ab, 2026-11-08).
                 [branch] if (_Grooves.y > 0)
                 {
                     float2 d = i.positionWS.xz - _Grooves.zw;
                     float r = length(d);
                     half2 outward = d / max(r, 1e-3);
-                    half g;
-                    [branch] if (_GrooveRange > 0)
-                        g = (SAMPLE_TEXTURE2D(_GrooveTex, sampler_GrooveTex, float2(r / _GrooveRange, 0.5)).r * 2 - 1) * 1.6;
-                    else
-                    {
-                        float p1 = r / _Grooves.x, p2 = p1 * 2.71;
-                        g = sin(p1 * 6.2832) * (0.55 + 0.45 * sin(r * 17.3)) * saturate(1.5 - 2 * fwidth(p1))
-                          + 0.6 * sin(p2 * 6.2832 + 1.3) * (0.5 + 0.5 * sin(r * 7.1 + 2)) * saturate(1.5 - 2 * fwidth(p2));
-                    }
+                    half g = (SAMPLE_TEXTURE2D(_GrooveTex, sampler_GrooveTex, float2(r / _GrooveRange, 0.5)).r * 2 - 1) * 1.6;
                     half top = saturate(face.y * 2 - 1);
                     n = normalize(n + half3(outward.x, 0, outward.y) * g * _Grooves.y * top);
                 }

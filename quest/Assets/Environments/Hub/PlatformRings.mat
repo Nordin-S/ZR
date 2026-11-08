@@ -59,7 +59,7 @@ Material:
     - _Fresnel: 4
     - _Gloss: 0.25
     - _GrooveRange: 3
-    - _Plain: 0
+    - _Plain: 1
     - _PlainMetal: 0.7058824
     - _ProbeCeiling: 7.4
     - _ProbeFloor: 0

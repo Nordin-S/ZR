@@ -1,15 +1,18 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.XR;
 
 /// P8's open GPU item: looking straight down into the Hub's core the app ran 77 fps, 10.7 ms app GPU, with nothing
 /// streamed (2026-11-06). What in that view costs it, measured rather than guessed (`dev.sh core-ab`): while a
 /// `core-ab` file is on the headset, one part at a time is switched off for AbSeconds, with everything on for
 /// AbSeconds between, so each part's cost shows against the same view and pose. Looked for once a second; with the
 /// file gone everything is put back. Parts by the names art/hub/platform.py and ZrHubPlatformImport give them.
-/// The first run (2026-11-08) found the rings' tile and grooves; this one checks their cheaper paths (switched back,
-/// "no groove texture" and "no plain tile" cost more), whether the ring lights' cost is their pixels or their
-/// triangles (collapsed to nothing, they still draw every triangle), and what else is in the view.
+/// Two sets of steps, named in the file: "parts" (the default) switches off the view's parts one at a time, and the
+/// rings' cheaper paths back to the old ones ("no plain tile" costs more if the plain tile saves); "foveation" turns
+/// fixed foveated rendering up by Meta's API and by Unity's XR display, to see which reaches this app's rendering and
+/// what each level saves (VrApi's Fov= says the level the system applies). The rings' switches are logged at the
+/// start, so a run says what it measured.
 public class ZrCoreAb : MonoBehaviour
 {
     const string AbFile = "core-ab";
@@ -17,8 +20,8 @@ public class ZrCoreAb : MonoBehaviour
 
     class Step
     {
-        public string name;
-        public Action<bool> off;
+        public string label;  // as logged: "no deck", "meta foveation high"
+        public Action<bool> on;
     }
 
     readonly List<Step> steps = new List<Step>();
@@ -44,9 +47,10 @@ public class ZrCoreAb : MonoBehaviour
         if (Time.time >= check)
         {
             check = Time.time + 1;
-            bool want = System.IO.File.Exists(System.IO.Path.Combine(Application.persistentDataPath, AbFile));
+            string path = System.IO.Path.Combine(Application.persistentDataPath, AbFile);
+            bool want = System.IO.File.Exists(path);
             if (want && !on)
-                on = Find();
+                on = Find(System.IO.File.ReadAllText(path).Trim());
             else if (!want && on)
                 Stop();
         }
@@ -55,17 +59,17 @@ public class ZrCoreAb : MonoBehaviour
         next = Time.time + AbSeconds;
         if (step >= 0)
         {
-            steps[step].off(false);
+            steps[step].on(false);
             step = -1;
             Debug.Log("zr: core A/B all");
             return;
         }
         step = last = (last + 1) % steps.Count;
-        steps[step].off(true);
-        Debug.Log($"zr: core A/B no {steps[step].name}");
+        steps[step].on(true);
+        Debug.Log($"zr: core A/B step {steps[step].label}");
     }
 
-    bool Find()
+    bool Find(string set)
     {
         steps.Clear();
         restore.Clear();
@@ -99,7 +103,23 @@ public class ZrCoreAb : MonoBehaviour
             return false;
         }
         var m = rings[0].sharedMaterial;
-        Material(m, "groove texture", "_GrooveRange", v => Vector4.zero);
+        Debug.Log($"zr: core A/B rings: _Plain {m.GetFloat("_Plain")}, _GrooveRange {m.GetFloat("_GrooveRange")}, " +
+            $"_Grooves {m.GetVector("_Grooves")}, keywords {string.Join(" ", m.shaderKeywords)}");
+        if (set == "foveation")
+            Foveation();
+        else
+            Parts(m, groups, lightSets);
+        Debug.Log($"zr: core A/B on ({(set == "foveation" ? set : "parts")}): {rings.Count} rings, {lightSets.Count} light sets; " +
+            $"steps of {AbSeconds:F0} s: {string.Join(", ", steps.ConvertAll(s => s.label))}");
+        step = -1;
+        last = steps.Count - 1;
+        next = Time.time + AbSeconds;
+        Debug.Log("zr: core A/B all");
+        return true;
+    }
+
+    void Parts(Material m, Dictionary<string, List<Renderer>> groups, List<Transform> lightSets)
+    {
         Material(m, "plain tile", "_Plain", v => Vector4.zero);
         Material(m, "grooves", "_Grooves", v => new Vector4(v.x, 0, v.z, v.w));
         // Every triangle still drawn, none covering a pixel.
@@ -110,7 +130,7 @@ public class ZrCoreAb : MonoBehaviour
                 if (lightSets[i] != null)
                     lightSets[i].localScale = o ? scales[i] * 1e-4f : scales[i];
         }
-        steps.Add(new Step { name = "ring light pixels", off = Collapse });
+        steps.Add(new Step { label = "no ring light pixels", on = Collapse });
         restore.Add(() => Collapse(false));
         foreach (var g in new[] { "ring lights", "orb", "rings", "pool", "holograms", "inlays", "deck", "underside", "field",
                                   "planet", "motes" })
@@ -119,16 +139,41 @@ public class ZrCoreAb : MonoBehaviour
         var sky = RenderSettings.skybox;
         if (sky != null)
         {
-            steps.Add(new Step { name = "sky", off = o => RenderSettings.skybox = o ? null : sky });
+            steps.Add(new Step { label = "no sky", on = o => RenderSettings.skybox = o ? null : sky });
             restore.Add(() => RenderSettings.skybox = sky);
         }
-        Debug.Log($"zr: core A/B on: {rings.Count} rings, {lightSets.Count} light sets; " +
-            $"steps of {AbSeconds:F0} s: {string.Join(", ", steps.ConvertAll(s => s.name))}");
-        step = -1;
-        last = steps.Count - 1;
-        next = Time.time + AbSeconds;
-        Debug.Log("zr: core A/B all");
-        return true;
+    }
+
+    // Meta's API (OVRManager, through its OpenXR foveation feature) and Unity's XR display (URP's own foveation) each
+    // at three levels; off between, as everything else.
+    void Foveation()
+    {
+        var displays = new List<XRDisplaySubsystem>();
+        SubsystemManager.GetSubsystems(displays);
+        Debug.Log($"zr: core A/B foveation: Meta's supported {OVRManager.fixedFoveatedRenderingSupported}, " +
+            $"{displays.Count} XR displays");
+        void Meta(OVRManager.FoveatedRenderingLevel level)
+        {
+            OVRManager.foveatedRenderingLevel = level;
+            Debug.Log($"zr: core A/B Meta's level now {OVRManager.foveatedRenderingLevel}");
+        }
+        void Unity(float level)
+        {
+            foreach (var d in displays)
+            {
+                d.foveatedRenderingFlags = XRDisplaySubsystem.FoveatedRenderingFlags.None;
+                d.foveatedRenderingLevel = level;
+            }
+            if (displays.Count > 0)
+                Debug.Log($"zr: core A/B Unity's level now {displays[0].foveatedRenderingLevel}");
+        }
+        foreach (var (name, level) in new[] { ("low", OVRManager.FoveatedRenderingLevel.Low),
+                                              ("medium", OVRManager.FoveatedRenderingLevel.Medium),
+                                              ("high", OVRManager.FoveatedRenderingLevel.High) })
+            steps.Add(new Step { label = $"meta foveation {name}", on = o => Meta(o ? level : OVRManager.FoveatedRenderingLevel.Off) });
+        foreach (var (name, level) in new[] { ("low", 1 / 3f), ("medium", 2 / 3f), ("high", 1f) })
+            steps.Add(new Step { label = $"unity foveation {name}", on = o => Unity(o ? level : 0) });
+        restore.Add(() => { Meta(OVRManager.FoveatedRenderingLevel.Off); Unity(0); });
     }
 
     void Material(Material m, string name, string property, Func<Vector4, Vector4> off)
@@ -142,7 +187,7 @@ public class ZrCoreAb : MonoBehaviour
             else
                 m.SetFloat(property, v.x);
         }
-        steps.Add(new Step { name = name, off = o => Set(o ? off(was) : was) });
+        steps.Add(new Step { label = "no " + name, on = o => Set(o ? off(was) : was) });
         restore.Add(() => Set(was));
     }
 
@@ -150,7 +195,7 @@ public class ZrCoreAb : MonoBehaviour
     {
         if (rs.Count == 0)
             return;
-        steps.Add(new Step { name = name, off = o => { foreach (var r in rs) if (r != null) r.enabled = !o; } });
+        steps.Add(new Step { label = "no " + name, on = o => { foreach (var r in rs) if (r != null) r.enabled = !o; } });
         restore.Add(() => { foreach (var r in rs) if (r != null) r.enabled = true; });
     }
 

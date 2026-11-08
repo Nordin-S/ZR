@@ -450,13 +450,13 @@ hub_ab_summary() {
 # logs which. Nothing is streamed, as when it was seen. The summary pairs each part's seconds with the all-on ones at
 # the same GPU clock (MHz; App= time follows it).
 core_ab() {
-    local secs="${1:-300}" out
+    local secs="${1:-300}" set="${2:-parts}" out
     out="$root/logs/core-ab-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$out"
     adb logcat -T 1 -s VrApi:I Unity:I >"$out/vrapi.log" 2>&1 &
     local logcat=$!
-    adb shell touch "$files/core-ab"
-    echo "core A/B: stand at the ledge looking straight down into the core, still, for ${secs}s"
+    adb shell "echo $set > $files/core-ab"
+    echo "core A/B ($set): stand at the ledge looking straight down into the core, still, for ${secs}s"
     sleep "$secs"
     adb shell rm -f "$files/core-ab"
     sleep 2
@@ -467,7 +467,7 @@ core_ab() {
 core_ab_summary() {
     local out="$1"
     echo "== core A/B in $out"
-    { grep -h "zr: core A/B on\|zr: core A/B: no core" "$out/vrapi.log" || true; } | sed "s/.*zr: /  /"
+    { grep -h "zr: core A/B on\|zr: core A/B: no core\|zr: core A/B rings\|zr: core A/B foveation" "$out/vrapi.log" || true; } | sed "s/.*zr: /  /"
     awk '
         function secs(t,   a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
         function pct(list, q,   a, k, i, j, t) {
@@ -476,8 +476,11 @@ core_ab_summary() {
             return k ? a[int((k - 1) * q) + 1] : 0
         }
         function val(key,   r) { if (match($0, key "=[0-9.]+")) { r = substr($0, RSTART + length(key) + 1, RLENGTH - length(key) - 1); return r + 0 } return "" }
+        # The Fov= levels seen, each once: "0", "03".
+        function levelsof(s,   out, i, c) { out = ""; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (index(out, c) == 0) out = out c }; return out }
         /zr: core A\/B all/ { state = "all"; since = secs($2); next }
-        /zr: core A\/B no / { state = $0; sub(/.*zr: core A\/B /, "", state); since = secs($2); if (!(state in seen)) { seen[state] = 1; order[++ns] = state }; next }
+        # "step <label>" from the third run (2026-11-08) on, "no <part>" before it.
+        /zr: core A\/B (no|step) / { state = $0; sub(/.*zr: core A\/B (step )?/, "", state); since = secs($2); if (!(state in seen)) { seen[state] = 1; order[++ns] = state }; next }
         /zr: core A\/B off/ { state = ""; next }
         # A VrApi line reports the second before it: only seconds wholly in one state.
         /VrApi/ && state != "" && secs($2) - 1.1 >= since {
@@ -486,18 +489,19 @@ core_ab_summary() {
             key = mhz[2] SUBSEP state
             app[key] = app[key] " " val("App"); n[key]++; levels[mhz[2]] = 1
             if (match($0, /FPS=[0-9]+/)) fps[key] += substr($0, RSTART + 4, RLENGTH - 4)
+            if (match($0, /Fov=[0-9]+/)) fov[key] = fov[key] substr($0, RSTART + 4, RLENGTH - 4)
         }
         END {
-            printf "%-9s %-16s %4s %16s %6s %13s\n", "GPU MHz", "core", "s", "app GPU p50/p95", "fps", "saved p50"
+            printf "%-9s %-24s %4s %16s %6s %13s  %s\n", "GPU MHz", "core", "s", "app GPU p50/p95", "fps", "saved p50", "Fov="
             for (l in levels) {
                 base = l SUBSEP "all"
-                if (n[base]) printf "%-9s %-16s %4d %7.2f/%5.2f ms %6.1f\n", l, "all", n[base], pct(app[base], 0.5), pct(app[base], 0.95), fps[base] / n[base]
+                if (n[base]) printf "%-9s %-24s %4d %7.2f/%5.2f ms %6.1f %13s  %s\n", l, "all", n[base], pct(app[base], 0.5), pct(app[base], 0.95), fps[base] / n[base], "", levelsof(fov[base])
                 for (i = 1; i <= ns; i++) {
                     key = l SUBSEP order[i]
                     if (!n[key]) continue
-                    printf "%-9s %-16s %4d %7.2f/%5.2f ms %6.1f", l, order[i], n[key], pct(app[key], 0.5), pct(app[key], 0.95), fps[key] / n[key]
-                    if (n[base]) printf " %10.2f ms", pct(app[base], 0.5) - pct(app[key], 0.5)
-                    printf "\n"
+                    printf "%-9s %-24s %4d %7.2f/%5.2f ms %6.1f", l, order[i], n[key], pct(app[key], 0.5), pct(app[key], 0.95), fps[key] / n[key]
+                    if (n[base]) printf " %10.2f ms", pct(app[base], 0.5) - pct(app[key], 0.5); else printf " %13s", ""
+                    printf "  %s\n", levelsof(fov[key])
                 }
             }
         }' "$out/vrapi.log"
@@ -659,7 +663,7 @@ case "${1:-help}" in
     budget-report) budget_summary "${2:?usage: ./dev.sh budget-report logs/budget-<time>}" ;;
     hub-ab) hub_ab "${2:-90}" ;;
     hub-ab-report) hub_ab_summary "${2:?usage: ./dev.sh hub-ab-report logs/multi-<time>}" ;;
-    core-ab) core_ab "${2:-300}" ;;
+    core-ab) core_ab "${2:-300}" "${3:-parts}" ;;
     core-ab-report) core_ab_summary "${2:?usage: ./dev.sh core-ab-report logs/core-ab-<time>}" ;;
     look) shift && look "$@" ;;
     hub-bake) shift && hub_bake "$@" ;;
@@ -699,9 +703,10 @@ usage: ./dev.sh <command>
                   each; its cost in app GPU time per GPU clock level, draws, triangles, stale frames and stalls
   hub-ab-report <dir>
                   the summary again, from that run's logs
-  core-ab [secs]  P8: nothing streamed, for secs (default 300) while the view into the Hub's core loses one part at
-                  a time (ZrCoreAb's list), 5 s each with all on between; each part's app GPU time per GPU clock.
-                  Look straight down into the core, still
+  core-ab [secs] [parts|foveation]
+                  P8: nothing streamed, for secs (default 300) while the view into the Hub's core loses one part at
+                  a time, or (foveation) foveated rendering steps up by Meta's and Unity's APIs; 5 s each with all
+                  on between; each step's app GPU time per GPU clock. Look straight down into the core, still
   core-ab-report <dir>
                   the summary again, from that run's logs
   hub-bake [draft] [Object=size]...
