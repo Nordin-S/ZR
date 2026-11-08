@@ -22,6 +22,16 @@ pet): <= 8k triangles, printed. Review renders, the fixed model by the concept:
 
     blender -b --factory-startup --python art/pets/fox.py -- render art/pets/foxy.zip art/pets/fox.blend <dir>
     python3 art/pets/fox.py sheet <dir> art/fox-concept.png
+
+The rig, after the user's OK on the fixed model (2026-11-08), into the same file (a rig already there is replaced):
+
+    blender -b --factory-startup --python art/pets/fox.py -- rig art/pets/fox.blend [<dir> for test poses]
+
+25 bones, the spec's limit: hips, spine, chest, neck, head and an ear each, three per leg (thigh, shin and hind paw
+from the hock; upper arm, forearm and front paw from the wrist) and six down the tail, named the same for every kind
+of pet so clips map by name (spec, Kinds are swappable). The joints are read off the fixed model's side view on a
+5 cm grid; the tail's follow its own centre line, Tripo's tail chain recentred in each cross-section, which rode high
+in the lower curl. Weights are Blender's automatic (bone heat). Test poses render the rig bending each part.
 """
 
 import os
@@ -154,6 +164,146 @@ def fix(zip_path, out):
     s.system, s.length_unit = "METRIC", "CENTIMETERS"
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(out))
     print(f"fox: {out}")
+
+
+# The fox's joints in its frame (x forward, z up, metres), read off the side view; legs at +-y, left is +y.
+SPINE = [("hips", (0.05, 0.25), (0.15, 0.24)), ("spine", (0.15, 0.24), (0.24, 0.245)),
+         ("chest", (0.24, 0.245), (0.31, 0.26)), ("neck", (0.31, 0.26), (0.37, 0.34)),
+         ("head", (0.37, 0.34), (0.50, 0.31))]
+FRONT = dict(y=0.068, joints=[(0.31, 0.22), (0.265, 0.135), (0.34, 0.035), (0.39, 0.008)],
+             names=("upperarm", "forearm", "frontpaw"), parent="chest")
+HIND = dict(y=0.065, joints=[(0.05, 0.21), (0.035, 0.13), (-0.03, 0.155), (-0.01, 0.01)],
+            names=("thigh", "shin", "hindpaw"), parent="hips")
+EAR_BASE = (0.36, 0.045, 0.40)
+# Tripo's tail chain (x, z), root to tip, which the tail's joints are recentred from.
+TAIL_CHAIN = [(-0.01, 0.300), (-0.050, 0.309), (-0.160, 0.273), (-0.278, 0.257), (-0.384, 0.277), (-0.435, 0.352),
+              (-0.412, 0.422), (-0.353, 0.470), (-0.270, 0.497), (-0.196, 0.501), (-0.125, 0.485), (-0.062, 0.442),
+              (-0.012, 0.405)]
+TAIL_BONES = 6
+
+
+def tail_joints(mesh):
+    """TAIL_BONES + 1 joints along the tail, evenly spaced, each the middle of the tail's cross-section there."""
+    from mathutils import Vector
+    chain = [Vector((x, 0, z)) for x, z in TAIL_CHAIN]
+    tail = [v.co for v in mesh.vertices if v.co.x < TAIL_X or v.co.z > 0.33 and v.co.x < 0.05]
+
+    def centred(p, t):
+        near = [v for v in tail if abs((v - p).dot(t)) < 0.012 and (v - p).length < 0.11]
+        if len(near) < 4:
+            return p
+        side = t.cross(Vector((0, 1, 0))).normalized()  # across the tail, in its plane
+        d = [(v - p).dot(side) for v in near]
+        return p + side * (min(d) + max(d)) / 2
+
+    pts = []
+    for i, p in enumerate(chain):
+        t = (chain[min(i + 1, len(chain) - 1)] - chain[max(i - 1, 0)]).normalized()
+        pts.append(centred(p, t) if 0 < i < len(chain) - 1 else p)
+    lengths = [0]
+    for a, b in zip(pts, pts[1:]):
+        lengths.append(lengths[-1] + (b - a).length)
+    out = []
+    for k in range(TAIL_BONES + 1):
+        s = lengths[-1] * k / TAIL_BONES
+        j = max(i for i in range(len(lengths)) if lengths[i] <= s + 1e-9)
+        j = min(j, len(pts) - 2)
+        f = (s - lengths[j]) / max(lengths[j + 1] - lengths[j], 1e-9)
+        out.append(pts[j].lerp(pts[j + 1], f))
+    return out
+
+
+def rig(blend, poses=None):
+    import bpy
+    from mathutils import Vector
+    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(blend))
+    o = bpy.data.objects["fox"]
+    for x in [x for x in bpy.data.objects if x.type == "ARMATURE"]:
+        bpy.data.objects.remove(x)
+    o.parent = None
+    o.modifiers.clear()
+    o.vertex_groups.clear()
+    arm = bpy.data.armatures.new("fox-rig")
+    a = bpy.data.objects.new("fox-rig", arm)
+    bpy.context.scene.collection.objects.link(a)
+    bpy.context.view_layer.objects.active = a
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = arm.edit_bones
+
+    def bone(name, head, tail, parent=None, connect=False):
+        b = eb.new(name)
+        b.head, b.tail = Vector(head), Vector(tail)
+        b.roll = 0
+        if parent:
+            b.parent = eb[parent]
+            b.use_connect = connect
+        return b
+
+    for i, (name, h, t) in enumerate(SPINE):
+        bone(name, (h[0], 0, h[1]), (t[0], 0, t[1]), SPINE[i - 1][0] if i else None, connect=i > 1)
+    for side, sy in (("L", 1), ("R", -1)):
+        for leg in (FRONT, HIND):
+            js = [(x, sy * leg["y"], z) for x, z in leg["joints"]]
+            for k, name in enumerate(leg["names"]):
+                bone(f"{name}.{side}", js[k], js[k + 1], f"{leg['names'][k - 1]}.{side}" if k else leg["parent"], k > 0)
+        ears = [v.co for v in o.data.vertices if v.co.z > 0.42 and v.co.x > 0.25 and sy * v.co.y > 0]
+        tip = max(ears, key=lambda v: v.z)
+        bone(f"ear.{side}", (EAR_BASE[0], sy * EAR_BASE[1], EAR_BASE[2]), tip, "head")
+    js = tail_joints(o.data)
+    for k in range(TAIL_BONES):
+        bone(f"tail.{k + 1}", js[k], js[k + 1], f"tail.{k}" if k else "hips", k > 0)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    print(f"fox: rig {len(arm.bones)} bones (budget 25)")
+    bpy.ops.object.select_all(action="DESELECT")
+    o.select_set(True)
+    a.select_set(True)
+    bpy.context.view_layer.objects.active = a
+    bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    unweighted = sum(1 for v in o.data.vertices if not any(g.weight > 0.01 for g in v.groups))
+    print(f"fox: automatic weights, {unweighted} of {len(o.data.vertices)} vertices left unweighted")
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(blend))
+    print(f"fox: {blend}")
+    if poses:
+        test_poses(a, o, poses)
+
+
+# Each test pose bends one part, so a bad weight shows as a tear or a part dragged along. (bone, x, y, z degrees in the
+# bone's own axes: x bends it up or down, z sideways, y twists it along its length.)
+POSES = {
+    "rest": [],
+    "crouch": [("thigh.L", 35, 0, 0), ("thigh.R", 35, 0, 0), ("shin.L", -50, 0, 0), ("shin.R", -50, 0, 0),
+               ("hindpaw.L", 30, 0, 0), ("hindpaw.R", 30, 0, 0), ("upperarm.L", -30, 0, 0),
+               ("upperarm.R", -30, 0, 0), ("forearm.L", 45, 0, 0), ("forearm.R", 45, 0, 0)],
+    "look": [("neck", 0, 0, 30), ("head", -20, 0, 25), ("ear.L", 30, 0, 0), ("ear.R", 0, 0, -30)],
+    "tail": [("tail.1", 15, 0, 25), ("tail.2", 10, 0, 20), ("tail.3", 10, 0, 20), ("tail.4", 0, 0, 20),
+             ("tail.5", 0, 0, 15), ("tail.6", 0, 0, 15)],
+    "stride": [("upperarm.L", -35, 0, 0), ("forearm.L", 50, 0, 0), ("frontpaw.L", -40, 0, 0), ("upperarm.R", 25, 0, 0),
+               ("thigh.L", 30, 0, 0), ("thigh.R", -25, 0, 0), ("shin.R", 30, 0, 0)],
+}
+
+
+def test_poses(a, o, out):
+    import math
+
+    import bpy
+    os.makedirs(out, exist_ok=True)
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    sh = scene.display.shading
+    sh.light, sh.color_type = "STUDIO", "SINGLE"
+    scene.render.resolution_x, scene.render.resolution_y = 900, 640
+    a.show_in_front = True
+    for name, rot in POSES.items():
+        for pb in a.pose.bones:
+            pb.rotation_mode = "XYZ"
+            pb.rotation_euler = (0, 0, 0)
+        for b, x, y, z in rot:
+            a.pose.bones[b].rotation_euler = tuple(math.radians(v) for v in (x, y, z))
+        for view, d in (("side", (0.15, -1, 0.2)), ("front", (1, -0.6, 0.35))):
+            cam = camera(scene, d, (0.0, 0, 0.26), 1.25)
+            scene.render.filepath = os.path.join(out, f"pose-{name}-{view}.png")
+            bpy.ops.render.render(write_still=True)
+            bpy.data.objects.remove(cam)
 
 
 # Review renders. Clay with wireframe (Workbench, orthographic) of Tripo's model and the fixed one from four sides, and
@@ -329,4 +479,4 @@ def sheet(out, concept):
 
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
-    {"fix": fix, "render": render, "sheet": sheet}[args[0]](*args[1:])
+    {"fix": fix, "rig": rig, "render": render, "sheet": sheet}[args[0]](*args[1:])
