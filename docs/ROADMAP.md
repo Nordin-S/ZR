@@ -694,6 +694,7 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         arcing over the hip as the leg opens, 70), walk 26 and trot 23 as before. In an editor run of sits, walks
         and turns, the sitting toes at standing height (the right hind 6 mm lower) and still to 20-45 mm/s p95;
         the leg bones' worst acceleration 62,000 deg/s^2 (a sit_down from a walk flipped a thigh: 506,000).
+        The user is not happy with the fox, model or animation, but parked it there (2026-11-08) to move on.
         Step 2: COMPANION on the wire, state and the event log in zr-host, desktop events and Investigate
         (N3, N4, N6). Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
