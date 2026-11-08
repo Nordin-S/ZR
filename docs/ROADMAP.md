@@ -590,8 +590,19 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       reached `zr-mcp` and no other window's did. Pixels will be held to the same flag when AI can see them)
 - [ ] Voice input → agent → actions (input layer + `hyprctl` + AT-SPI)
 - [ ] NPCs: pet and avatar driven by AI intents; local animation and navigation on the headset
+      (The design agreed 2026-11-03 is in ARCHITECTURE, Scene graph & AI: Claude plans the next 5-15 s each turn,
+      the NPC carries it out with its own autonomous logic in between, snapshots from its eyes and interrupts go
+      back to Claude. The orb is Claude's presence until an avatar of its own. Spec, 2026-11-08:
+      `docs/companions-feature/Companions — Implementation Spec.md`, with the router and memory; decisions and the
+      router probe in ARCHITECTURE)
+  - [ ] Slice 1: the pet (a fox, `art/fox-concept.png`; kinds swappable), local only: body, navigation, needs and behaviours, desktop events, state kept (N1-N6)
+  - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
+  - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
+  - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
+  - [ ] Slice 5: the avatar, its own spec
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
+That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).
 A pet/avatar reacts to scene and desktop events.
 
 ## VR keyboard (next, the user's call 2026-11-04)

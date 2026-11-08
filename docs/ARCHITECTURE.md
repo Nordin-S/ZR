@@ -451,6 +451,50 @@ Window pixels/titles reach AI **only** when that window's `ai_visible` is on —
 not the headset. NPCs: AI decides high-level intents (go to, look at, say, emote); animation and
 navigation run locally on the headset.
 
+NPCs, as agreed with the user on 2026-11-03 (recorded 2026-11-07): Claude's avatar and the user's pet(s) are
+driven by Claude, but Claude isn't running between turns and a turn takes seconds. So the split is a slow planner
+and a fast controller, as in robotics:
+- **Claude (planner):** each turn gets the world state plus the snapshots taken since the last turn, and returns a
+  plan for the next 5-15 s ("walk to the left panel, look at it, point at line 12, then wait"). Plans must hold up
+  when the world changes before they finish.
+- **The NPC (controller):** runs the plan at 90 Hz with its own logic in between: navigation round obstacles,
+  idle motion, looking at the user when they speak. Anything that needs a reaction faster than a turn is its own.
+  The user wants this logic cutting edge and fully autonomous while no instruction is pending (2026-11-07).
+- **Snapshots:** the NPC renders the world from its own eyes while it runs a plan (`ZrLook` already renders a
+  given pose on the headset and sends the picture back), returned to Claude with the world state at each one,
+  under the same `ai_visible` rule for any window in view.
+- **Interrupts** wake Claude early: the user starts talking, a window opens.
+- **Claude's presence in the Hub:** the core's orb (P8 builds only its asleep state). Asleep while no conversation
+  runs; awake, its lids open, when called; looking, a soft god-ray cone (faked, not volumetric) along its gaze;
+  working; pointing with the same ray the user points with. A humanlike avatar of Claude's own design, rigged,
+  with cameras for eyes, is the user's longer goal (2026-11-03).
+
+Decided 2026-11-08 (the user's calls): Claude plans only while a Claude Code session is open; digests and
+interrupts reach it through that session, probably run in herdr (`herdr agent prompt <name> …` while the agent is
+idle), no API loop. The pet comes first. Memories are kept when a window's `ai_visible` is turned off; memory
+covers what we discuss and tell each other too, as a fetchable graph of evidence-backed claims, including the
+relationship (the user's notes on evidence-backed memory, outside the repo, as a starting point). The pet is a fox
+after `art/fox-concept.png`, its kind swappable for others later. Between Claude's turns a local router sends each
+event to the NPC's own behaviour, a small local LLM, or Claude.
+
+Router probe, 2026-11-08 (GTX 1660 Ti, no streams; 10 events written by Claude, routes ignore / local / small /
+claude; a toy test, its examples and cases by the same author, so a direction only; scripts not kept):
+
+| Router | Right | p50 / p95 | GPU memory |
+|---|---|---|---|
+| qwen3.5 0.8b / 2b / 4b, prompted, no examples | 6 / 4 / 7 | 160 / 417 / 758 ms (p95 189 / 479 / 885) | ~1 / ~2.5 / 3.1 GB |
+| Laya encoders zero-shot: english / typed-decisions / multilingual | 2 / 4 / 6 | 324 / 327 / 97 ms (english on CPU 513) | 2.3 / 2.3 / 1.5 GB |
+| Laya `vegaml` (Qwen3.5-0.8B reader) zero-shot | 2 | 423 / 450 ms | 1.6 GB |
+| Laya `vegaml`, head fitted on 40 labelled examples (30 s) | 10 | 412 / 438 ms | 1.6 GB |
+| nomic-embed-text, nearest of 5 labelled examples per route | 10 | 30 / 34 ms | ~0.4 GB |
+
+Without labelled examples nothing routes well. Laya's zero-shot `vegaml` marked every answer "review" rather than
+acting on it, which is the escalation signal wanted; fitted, it routed every case "auto" with probability 1.00, which
+its README warns can also happen on wrong answers. `vegaml` runs only in Python (`laya-serve`); the Rust crate
+`laya-onnx` has the encoders only. Its Qwen3.5 reader ran on reference kernels here (`causal_conv1d` and
+`flash-linear-attention` not installed). TypeSafe's hosted Jev was not tried: US-hosted, early access, and a local
+router covers it.
+
 ## Engine choice
 
 Unity over Unreal, for this machine and headset:
