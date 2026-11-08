@@ -41,3 +41,6 @@ __pycache__/
 
 # Tripo models tried for the wrist device, kept locally only: art/wrist-device/device.py builds the one used.
 art/wrist-device/tripo*/
+
+# The fox's Tripo download unpacked by hand; fox.py reads the zip itself
+/art/pets/foxy/

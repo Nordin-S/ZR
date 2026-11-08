@@ -97,8 +97,8 @@ What exists, and what changes.
 **Kind: a fox** (the user's call, 2026-11-08), a light construct after `art/fox-concept.png`: a low-poly body of
 translucent facets with glowing triangulated edges, warm orange running to magenta, a long flowing tail that trails
 light, glowing eyes. Digital, like the TRON-like Hub (`hub-look-goal`). Its body is a Blender model in the P8
-pipeline (`art/companions/fox/`): ≤ 8k triangles, ≤ 25 bones, unlit and additive materials, the glow in the
-textures, no bloom; the tail's trail a few slow sprites, not a particle system per frame.
+pipeline (`art/pets/`; `fox.py` fixes the user's Tripo model): ≤ 8k triangles, ≤ 25 bones, unlit and additive
+materials, the glow in the textures, no bloom; the tail's trail a few slow sprites, not a particle system per frame.
 
 **Kinds are swappable.** The fox is the first pet, not the only one: other kinds can replace it or join it later.
 So a kind is data, not code: its model, its clip set mapped to the shared clip names, its look-at bones, its body

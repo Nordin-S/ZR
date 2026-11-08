@@ -596,6 +596,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       `docs/companions-feature/Companions — Implementation Spec.md`, with the router and memory; decisions and the
       router probe in ARCHITECTURE)
   - [ ] Slice 1: the pet (a fox, `art/fox-concept.png`; kinds swappable), local only: body, navigation, needs and behaviours, desktop events, state kept (N1-N6)
+        (The body, 2026-11-08: the user's Tripo model (`art/pets/foxy.zip`) fixed by `art/pets/fox.py`, rerunnable:
+        back legs straightened (splayed ~33° outward), the tail's chamfer strips welded into clean facets (8,116
+        of its 9,236 triangles were strips), the small extra tail under the big one cut. 1,732 triangles. Tripo's
+        auto-rig dropped: 40 bones, unnamed, legs ending under the feet. Renders by the concept: the user's OK)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
