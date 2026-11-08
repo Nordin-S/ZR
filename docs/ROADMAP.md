@@ -511,7 +511,13 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
   - [ ] GPU load at render scale 0.8 (the 6.8-7.1 ms MISS above was at 1.0; since then the core's rings draw live
         probe reflections and the orb's board and flares are new, so it needs measuring again). Seen 2026-11-06
         (P6 W5): looking straight down into the core the app runs 77 fps, 10.7 ms app GPU, with nothing streamed
-        (`logs/look-20261106-221539/`), so the core is the view to cut for
+        (`logs/look-20261106-221539/`), so the core is the view to cut for. Measured part by part 2026-11-08
+        (`./dev.sh core-ab`, `logs/core-ab-20261108-025558/`, the user looking straight down into the core, nothing
+        streamed, all at 525 MHz): all on p50 10.78 / p95 11.16 ms, 82.7 fps. Saved p50 with one part off: the
+        rings 3.63 ms, of which their tiled-surface path 3.07 (the grooves 1.03, the glint 0.21, parallax none;
+        the rest, ~1.8, is the surface array's two fetches, the derivative tangent frame and the BRDF fit); the
+        ring lights 0.67; the orb 0.28; the flares 0.08. With the rings off the view is still 7.15 ms, over the
+        6.5 ms budget before any panel
   - [ ] Stale frames at 90 Hz with 6 panels: 0.8 a second with the wrist hub hidden, 1.7 shown, max 4 in a second
         (P6 W5, `logs/multi-20261106-221814/`). The exit's "stable 90 Hz" needs their cause found, the baseline's
         first
