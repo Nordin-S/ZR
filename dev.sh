@@ -632,6 +632,49 @@ look_blender() {
     grep "zr look:" "$out/blender.log"
 }
 
+# Companions N3: the pet's reaction to desktop events. With `./dev.sh stream` running and the headset awake, opens a
+# test window and sends a test notification by turns (n in all, 8 s apart), then reads companions.db: per event the
+# reaction (investigate, or an ear while busy or asleep) and its latency from when zr-host sent it, host clock.
+pet_react() {
+    local n="${1:-20}" since i pid
+    command -v kitty >/dev/null || { echo "pet-react: needs kitty for the test windows" >&2; return 1; }
+    since=$(date +%s%3N)
+    for i in $(seq 1 "$n"); do
+        if (( i % 2 )); then
+            kitty --class zr-pet-test -e sleep 5 >/dev/null 2>&1 &
+            pid=$!
+            echo "event $i/$n: window (pid $pid)"
+        else
+            notify-send -a zr-pet-test -t 3000 "zr pet test" "N3 event $i of $n"
+            echo "event $i/$n: notification"
+        fi
+        sleep 8
+        [[ -n "${pid:-}" ]] && { kill "$pid" 2>/dev/null; pid=; }
+    done
+    sleep 2
+    pet_report "$since"
+}
+
+pet_report() {
+    python3 -I - "${XDG_STATE_HOME:-$HOME/.local/state}/zr/companions.db" "${1:-0}" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+rows = db.execute("SELECT id, kind, body, outcome FROM events WHERE source = 'desktop' AND at >= ? AND "
+                  "kind IN ('window_opened', 'notification') ORDER BY id", (int(sys.argv[2]),)).fetchall()
+rows = [(i, k, json.loads(b), json.loads(o) if o else None) for i, k, b, o in rows]
+rows = [r for r in rows if r[2].get("app_id") == "zr-pet-test"]
+if not rows:
+    sys.exit("no test events logged (zr-host stream running?)")
+done = [r for r in rows if r[3]]
+for i, k, _, o in rows:
+    print(f"  {i:5d} {k:14s} " + (f"{o['behaviour']:12s} {o['latency_ms']:7.1f} ms ({o['clock']} clock)" if o else "no reaction"))
+ms = sorted(o["latency_ms"] for *_, o in done)
+pct = lambda p: ms[min(len(ms) - 1, int(p / 100 * len(ms)))] if ms else float("nan")
+print(f"N3: {len(done)} of {len(rows)} events answered; latency p50 {pct(50):.0f} ms, p95 {pct(95):.0f} ms "
+      f"(criterion p95 <= 500 ms)")
+PY
+}
+
 # Cloudflare WARP (the user's own) routes and firewalls the home network into its tunnel, so the laptop can't reach
 # the Quest over Wi-Fi while it's connected. Off for Wi-Fi sessions, on again after.
 warp() {
@@ -672,6 +715,8 @@ case "${1:-help}" in
     textfield) exec "$root/quest/HandsTests/textfield.py" "${2:-hand}" ;;
     logs) adb logcat -s zr Unity ;;
     warp) warp "${2:-status}" ;;
+    pet-react) pet_react "${2:-20}" ;;
+    pet-report) pet_report "${2:-0}" ;;
     pair) pair ;;
     wifi) wifi ;;
     wifilock) wifilock "${2:-}" ;;
@@ -697,6 +742,10 @@ usage: ./dev.sh <command>
                   the summary again, from a multi run's logs
   budget [secs]   P8 performance budget: the app steps through draw call, triangle and shading loads at 90 Hz
                   (secs per step, default 15); per-step headset fps, GPU and CPU times (logs/). Run multi 6 alongside
+  pet-react [n]   companions N3: n desktop events (test windows and notifications by turns, default 20) with
+                  ./dev.sh stream running and the headset awake; the pet's reactions and their latency p50/p95
+  pet-report [since-ms]
+                  the same report from companions.db, for test events logged since that unix time in ms
   budget-report <dir>
                   the summary again, from a budget run's logs
   hub-ab [secs]   P6 W5: multi 6 for secs (default 90) while the open wrist hub is drawn and hidden by turns, 5 s

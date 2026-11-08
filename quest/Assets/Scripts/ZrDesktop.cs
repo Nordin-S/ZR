@@ -42,6 +42,21 @@ public class ZrDesktop : MonoBehaviour
     /// The panels shown, for what the pet keeps out of the way of (ZrPet).
     public IEnumerable<ZrStream> Panels => panels.Values;
 
+    /// A window's panel, if it is shown.
+    public ZrStream PanelOf(int id) => panels.TryGetValue(id, out var p) ? p : null;
+
+    /// COMPANION from the host (proto/wire.md): the pet's saved state on each connection, then desktop events, as JSON.
+    public event System.Action<string> Companion;
+
+    /// The pet's state as the host last sent it, for a pet whose environment loads after the connection began.
+    public string CompanionState { get; private set; }
+
+    /// COMPANION_EVENT to the host: false while there's no connection (the pet keeps its state on the headset then).
+    public bool SendCompanion(string json) => windows != null && windows.Call<bool>("companion", json);
+
+    /// Now in host time (proto/wire.md, Clock sync, on the window-list connection), 0 until synced or off the headset.
+    public long HostNow() => windows != null ? windows.Call<long>("hostNow") : 0;
+
     /// Whether any panel is pointed at, held or being edited (ZrStream.InUse).
     public bool PanelInUse
     {
@@ -222,6 +237,14 @@ public class ZrDesktop : MonoBehaviour
                 Windows.Remove(int.Parse(f[1]));
                 Close(int.Parse(f[1]));
                 break;
+            case "companion":
+            {
+                string json = e.Substring(f[0].Length + 1);
+                if (json.Contains("\"type\":\"state\""))
+                    CompanionState = json;
+                Companion?.Invoke(json);
+                break;
+            }
         }
     }
 

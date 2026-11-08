@@ -23,6 +23,11 @@ static class Tests
         AttentionWakes();
         NoFlicker();
         NeedsStayInRange();
+        TiredSleepsInsteadOfFollowing();
+        FollowEndsAtTheFarthestSpot();
+        InvestigatesDesktopEvents();
+        InvestigatesOnlyWhenFree();
+        Restores();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -54,7 +59,7 @@ static class Tests
         Check("stays within FollowFrom", Run(m, s, 2) == B.Rest);
         s.UserDistance = 2.5f;
         Check("follows past FollowFrom", Run(m, s, 0.4f) == B.Follow);
-        s.UserDistance = 1.6f;
+        s.UserDistance = 1.8f;
         Check("keeps following until FollowTo", Run(m, s, 1) == B.Follow);
         s.UserDistance = 1.0f;
         Check("stops at FollowTo", Run(m, s, 0.4f) == B.Rest);
@@ -176,6 +181,77 @@ static class Tests
         bool ok = m.Energy is >= 0 and <= 1 && m.Curiosity is >= 0 and <= 1 && m.Affection is >= 0 and <= 1 &&
                   m.Play is >= 0 and <= 1;
         Check("needs stay within 0-1", ok, $"{m.Energy:F2} {m.Curiosity:F2} {m.Affection:F2} {m.Play:F2}");
+    }
+
+    static void TiredSleepsInsteadOfFollowing()
+    {
+        // The log's case: a tired pet that kept following never lay down.
+        var m = new ZrPetMind { Energy = 0.5f };
+        var s = Near();
+        s.UserDistance = 2.5f;
+        Check("follows while rested", Run(m, s, 0.4f) == B.Follow);
+        m.Energy = ZrPetMind.Tired - 0.05f;
+        Check("tired, sleeps rather than follow", Run(m, s, 0.4f) == B.Sleep);
+    }
+
+    static void FollowEndsAtTheFarthestSpot()
+    {
+        var m = new ZrPetMind();
+        var s = Near();
+        s.UserDistance = 2.5f;
+        Run(m, s, 0.4f);
+        s.UserDistance = 1.4f;  // ZrPet SpotFar: settled at its spot by the user
+        Check("settled at the farthest spot, done following", Run(m, s, 0.4f) == B.Rest);
+    }
+
+    static void InvestigatesDesktopEvents()
+    {
+        var m = new ZrPetMind();
+        Run(m, Near(), 1);
+        m.Notice();
+        Check("investigates a desktop event at once", m.Think(Tick, Near()) == B.Investigate);
+        float c = m.Curiosity;
+        m.Finished(B.Investigate);
+        Check("rests once it has looked", m.Think(Tick, Near()) == B.Rest);
+        Check("less curious after", m.Curiosity < c, $"{m.Curiosity:F2} from {c:F2}");
+        m.Notice();
+        Check("an investigation that never ends gives up",
+              Run(m, Near(), ZrPetMind.InvestigateGiveUp + 1) == B.Rest);
+        m.Notice();
+        Run(m, Near(), 0.2f);
+        var w = Near();
+        w.Working = true;
+        m.Finished(B.Investigate);
+        Check("back to watching the user work", Run(m, w, 0.4f) == B.Watch);
+        m.Notice();
+        Check("investigates while the user works too (turning only, ZrPet)", m.Think(Tick, w) == B.Investigate);
+    }
+
+    static void InvestigatesOnlyWhenFree()
+    {
+        var m = new ZrPetMind { Energy = 0.15f };
+        Run(m, Near(), 1);
+        m.Notice();
+        Check("asleep, it doesn't get up", Run(m, Near(), 1) == B.Sleep);
+
+        m = new ZrPetMind();
+        var s = Near();
+        s.UserDistance = 2.5f;
+        Run(m, s, 0.4f);
+        m.Notice();
+        Check("following, it keeps following", Run(m, s, ZrPetMind.NoticeFor + 1) == B.Follow);
+        s.UserDistance = 1;
+        Check("an old event isn't looked into later", Run(m, s, 0.4f) == B.Rest);
+    }
+
+    static void Restores()
+    {
+        var m = new ZrPetMind();
+        m.Restore(0.42f, 0.13f, 0.77f, 0.31f, B.Sleep);
+        Check("needs come back", m.Energy == 0.42f && m.Curiosity == 0.13f && m.Affection == 0.77f && m.Play == 0.31f);
+        Check("asleep, it sleeps on", m.Current == B.Sleep && m.Think(Tick, Near()) == B.Sleep);
+        m.Restore(0.8f, 0.3f, 0.5f, 0.3f, B.Investigate);
+        Check("what ends by itself comes back as rest", m.Current == B.Rest);
     }
 
     static void Check(string what, bool ok, string detail = "")

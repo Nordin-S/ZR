@@ -4,10 +4,10 @@ using System;
 /// the pet does, a utility score per behaviour from the needs and what it senses, the highest winning, and the one
 /// running kept unless another beats it by Margin, so it doesn't flicker. Plain C# with no Unity, so it's tested on
 /// its own (quest/CompanionTests); ZrPet senses, carries out the behaviour, and calls Think about five times a second.
-/// Investigate comes with desktop events from zr-host (slice 1's next step); moving aside is a reflex in ZrPet.
+/// Investigate follows a desktop event from zr-host (Notice); moving aside is a reflex in ZrPet.
 public class ZrPetMind
 {
-    public enum Behaviour { Rest, Follow, Watch, Greet, Explore, Play, Sleep }
+    public enum Behaviour { Rest, Follow, Watch, Greet, Explore, Play, Sleep, Investigate }
 
     // Rates per second, tuned on the headset (spec: constants in one file).
     public const float EnergyActive = 1f / 600, EnergyStill = 1f / 2400, EnergyAsleep = 1f / 240;
@@ -15,8 +15,9 @@ public class ZrPetMind
     public const float AffectionAttended = 1f / 20, AffectionAlone = 1f / 3600;
     public const float PlayRise = 1f / 600, PlayPlaying = 1f / 25;
 
-    // Follow starts once the user is this far (metres, from the pet) and stops once back within the second.
-    public const float FollowFrom = 2f, FollowTo = 1.3f;
+    // Follow starts once the user is this far (metres, from the pet) and stops once back within the second: past the
+    // farthest spot it settles at by them (ZrPet SpotFar, 1.4), or it could settle there still following, for good.
+    public const float FollowFrom = 2f, FollowTo = 1.6f;
     // Asleep below this energy, awake again above the second.
     public const float Tired = 0.2f, Rested = 0.95f;
     // Asleep after the room has been quiet this long (seconds): no attention, no panel worked, nothing new.
@@ -26,8 +27,13 @@ public class ZrPetMind
     public const float GreetGiveUp = 15;
     // Attention keeps play going this long after the user looks away.
     public const float PlayAttention = 3;
+    // A desktop event is worth looking into for this long after it came (seconds), unless something else is going on;
+    // investigating gives up after the second, and each one leaves it this much less curious.
+    public const float NoticeFor = 5, InvestigateGiveUp = 12, InvestigateCuriosity = 0.1f;
     // A challenger must beat the running behaviour by this much.
     public const float Margin = 0.1f;
+    // Tired, sleep beats following (0.8) by the margin: a tired pet lies down rather than trail the user forever.
+    public const float SleepTired = 0.92f;
 
     public float Energy = 0.8f, Curiosity = 0.3f, Affection = 0.5f, Play = 0.3f;
     public Behaviour Current { get; private set; } = Behaviour.Rest;
@@ -46,6 +52,23 @@ public class ZrPetMind
 
     bool greeting;
     float sinceAttended = float.MaxValue;
+    float noticed;  // seconds a desktop event stays worth investigating
+
+    /// A desktop event (a window opened, a notification): investigated if nothing more pressing is on, else only an
+    /// ear for it. Asleep it doesn't wake.
+    public void Notice() => noticed = NoticeFor;
+
+    /// The needs and behaviour as they were saved (zr-host, or the headset's own copy). What ends by itself (a
+    /// greeting, an investigation) comes back as rest.
+    public void Restore(float energy, float curiosity, float affection, float play, Behaviour b)
+    {
+        Energy = Clamp(energy);
+        Curiosity = Clamp(curiosity);
+        Affection = Clamp(affection);
+        Play = Clamp(play);
+        Current = b == Behaviour.Greet || b == Behaviour.Investigate ? Behaviour.Rest : b;
+        Since = 0;
+    }
 
     /// Advances the needs by dt and picks the behaviour.
     public Behaviour Think(float dt, Senses s)
@@ -57,6 +80,7 @@ public class ZrPetMind
         Since += dt;
         if (Current == Behaviour.Greet && Since > GreetGiveUp)
             greeting = false;
+        noticed = Current == Behaviour.Investigate ? (Since > InvestigateGiveUp ? 0 : noticed) : noticed - dt;
 
         var best = Current;
         float current = Score(Current, s), top = current;
@@ -82,6 +106,11 @@ public class ZrPetMind
     {
         if (b == Behaviour.Greet)
             greeting = false;
+        if (b == Behaviour.Investigate && Current == Behaviour.Investigate)
+        {
+            noticed = 0;
+            Curiosity = Clamp(Curiosity - InvestigateCuriosity);
+        }
     }
 
     void Drift(float dt, Senses s)
@@ -123,7 +152,10 @@ public class ZrPetMind
                     return 0;
                 if (Current == Behaviour.Sleep)
                     return Energy < Rested ? 0.9f : 0;
-                return Energy < Tired ? 0.9f : s.Quiet > QuietSleep && !s.Working ? 0.85f : 0;
+                return Energy < Tired ? SleepTired : s.Quiet > QuietSleep && !s.Working ? 0.85f : 0;
+            case Behaviour.Investigate:
+                // Beats resting, watching and exploring; not following, greeting or playing, and asleep it stays down.
+                return noticed > 0 && Current != Behaviour.Sleep ? 0.88f : 0;
         }
         return 0;
     }

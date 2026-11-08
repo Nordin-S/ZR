@@ -43,7 +43,9 @@ private const val AI = 20
 private const val VIEW = 21
 private const val TEXT = 22
 private const val KEY = 23
-private const val VERSION = 13
+private const val COMPANION = 24
+private const val COMPANION_EVENT = 25
+private const val VERSION = 14
 /** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
 private const val MIN_CODED = 128
 /**
@@ -593,14 +595,17 @@ private class Clock {
  * `list\t<id>\t<ai>\t<app_id>\t<title>` for one only listed (no panel, nothing streamed), where `<ai>` is 1 while
  * the user lets AI see the window, `close\t<id>`, and
  * `place\t<id>\t<px>\t<py>\t<pz>\t<qx>\t<qy>\t<qz>\t<qw>` for where a new window's panel was left last time,
- * for the launcher `apps` (a new app list starts) followed by `app\t<id>\t<name>` per app, and
- * `status\t<module>\t<state>` for a status module (the state keeps its own tabs and newlines).
+ * for the launcher `apps` (a new app list starts) followed by `app\t<id>\t<name>` per app,
+ * `status\t<module>\t<state>` for a status module (the state keeps its own tabs and newlines), and
+ * `companion\t<json>` for the pet: its saved state, and the desktop events it reacts to.
  */
 class Windows(private val host: String, private val port: Int, private val key: String) {
     private val events = java.util.concurrent.ConcurrentLinkedQueue<String>()
     @Volatile private var running = true
     @Volatile private var socket: Socket? = null
     @Volatile private var out: OutputStream? = null
+    // Host time for the pet's reactions to desktop events (N3), from PINGs on this connection: no window need stream.
+    private val clock = Clock()
 
     // Each send says whether it went out: false while there's no connection (the host is down or restarting) or
     // when the write failed, so Unity can tell the user an action was lost instead of dropping it silently.
@@ -681,6 +686,23 @@ class Windows(private val host: String, private val port: Int, private val key: 
             false
         }
     }
+
+    /** The pet's state, a behaviour change or something it perceived, as JSON (proto/wire.md, COMPANION_EVENT). */
+    fun companion(json: String): Boolean {
+        val o = out ?: return false
+        val text = json.toByteArray(Charsets.UTF_8)
+        val b = ByteBuffer.allocate(5 + 2 + text.size).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(1 + 2 + text.size).put(COMPANION_EVENT.toByte()).putShort(text.size.toShort()).put(text)
+        return try {
+            synchronized(o) { o.write(b.array()) }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Now in host time (Clock sync), or 0 before the clock is synced. */
+    fun hostNow(): Long = clock.offset?.let { System.nanoTime() + it } ?: 0L
 
     /** The user acted on a status module: a toggle, the volume, a media key (proto/wire.md, ACTION). */
     fun action(module: String, action: String, arg: String): Boolean {
@@ -766,6 +788,8 @@ class Windows(private val host: String, private val port: Int, private val key: 
             synchronized(o) { o.write(hello.array()) }
             out = o
             events.add("reset")
+            val alive = booleanArrayOf(true)
+            thread(name = "zr-windows-ping") { ping(o, alive) }
             try {
                 while (running) {
                     val len = Integer.reverseBytes(input.readInt())
@@ -804,11 +828,28 @@ class Windows(private val host: String, private val port: Int, private val key: 
                             val pose = (0 until 7).joinToString("\t") { b.float.toString() }
                             events.add("place\t$id\t$pose")
                         }
+                        COMPANION -> events.add("companion\t${string(b)}")
+                        PONG -> clock.update(b.long, b.long, b.long, System.nanoTime())
                     }
                 }
             } finally {
+                alive[0] = false
                 out = null
             }
+        }
+    }
+
+    private fun ping(o: OutputStream, alive: BooleanArray) {
+        try {
+            var sent = 0
+            while (alive[0] && running) {
+                val b = ByteBuffer.allocate(5 + 8).order(ByteOrder.LITTLE_ENDIAN)
+                b.putInt(1 + 8).put(PING.toByte()).putLong(System.nanoTime())
+                synchronized(o) { o.write(b.array()) }
+                // A quick burst gets a good offset before the first reactions.
+                Thread.sleep(if (++sent < 8) 50 else 1000)
+            }
+        } catch (_: Exception) {
         }
     }
 

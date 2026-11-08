@@ -695,8 +695,19 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         and turns, the sitting toes at standing height (the right hind 6 mm lower) and still to 20-45 mm/s p95;
         the leg bones' worst acceleration 62,000 deg/s^2 (a sit_down from a walk flipped a thigh: 506,000).
         The user is not happy with the fox, model or animation, but parked it there (2026-11-08) to move on.
-        Step 2: COMPANION on the wire, state and the event log in zr-host, desktop events and Investigate
-        (N3, N4, N6). Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
+        Step 2 (2026-11-08): wire v14, COMPANION and COMPANION_EVENT on the window list, with PING there for host
+        time; zr-host keeps the pet's state and the event log in `companions.db` (SQLite), turns window, notification,
+        media, theme and environment changes into desktop events (app_id only, never a title or body), and logs each
+        reaction with its latency; the headset keeps its own copy (`pet.json`), the newer winning, and saves every 5 s
+        and on each behaviour change once it has heard the host's (or after 10 s without one). Investigate: toward a
+        new window's panel or the toast's spot, a few steps or only turning; an ear when it can't. The sleep fix: a
+        tired pet kept following (sleep 0.9 never beat follow 0.8 by the margin) and could settle at its spot still
+        following (follow ended within 1.3 m, the spot up to 1.4); now tired sleep scores 0.92 and follow ends at
+        1.6 m. Tests: 41 for the mind, 3 for the host's store and events. In the editor (no host): a notification to
+        investigating in one think, 0.6 m toward the toast's spot, then back; after a restart needs and behaviour back
+        as saved. `./dev.sh pet-react` measures N3 on the headset. Still to measure there: N3, N4 (app and host
+        restart), N6 (host stopped 10 minutes).
+        Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)

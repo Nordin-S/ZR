@@ -14,6 +14,7 @@ use anyhow::{Context, bail};
 
 use crate::apps::{self, App};
 use crate::capture::{Capture, Captured};
+use crate::companion;
 use crate::hyprland::{self, Rect};
 use crate::input::{self, Pointer, Run, Runs, SharedRuns};
 use crate::keymap::Keymap;
@@ -80,6 +81,8 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     println!("policy: {}", policy.source);
     let status = status::watch(&policy);
     let windows = windows::watch(policy, targets)?;
+    let companions: companion::Shared = Arc::new(Mutex::new(companion::Companions::open()));
+    companion::watch(companions.clone(), &windows, &status);
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),
@@ -99,7 +102,15 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     println!(
         "listening on port {port} (USB: adb reverse tcp:{port} tcp:{port}; Wi-Fi: this host's address)"
     );
-    let result = accept(listener, key, windows, status, headless.clone(), layout);
+    let result = accept(
+        listener,
+        key,
+        windows,
+        status,
+        companions,
+        headless.clone(),
+        layout,
+    );
     if let Some(h) = headless {
         h.release();
     }
@@ -111,6 +122,7 @@ fn accept(
     key: secure::Key,
     windows: windows::Shared,
     status: status::Shared,
+    companions: companion::Shared,
     headless: Option<Arc<Headless>>,
     layout: layout::Shared,
 ) -> anyhow::Result<()> {
@@ -118,6 +130,7 @@ fn accept(
         let (sock, peer) = listener.accept()?;
         let windows = windows.clone();
         let status = status.clone();
+        let companions = companions.clone();
         let headless = headless.clone();
         let layout = layout.clone();
         // A failed session (headset gone, window closed) never stops the server or the other windows.
@@ -129,7 +142,7 @@ fn accept(
             };
             let name = what.to_string();
             println!("{name}: started");
-            match what.serve(&windows, &status, headless, &layout) {
+            match what.serve(&windows, &status, &companions, headless, &layout) {
                 Ok(()) => println!("{name}: ended"),
                 Err(e) => println!("{name}: ended: {e:#}"),
             }
@@ -253,11 +266,12 @@ impl Session {
         self,
         windows: &windows::Shared,
         status: &status::Shared,
+        companions: &companion::Shared,
         headless: Option<Arc<Headless>>,
         layout: &layout::Shared,
     ) -> anyhow::Result<()> {
         match self {
-            Session::List(sock) => list(windows, status, layout, sock),
+            Session::List(sock) => list(windows, status, companions, layout, sock),
             Session::Window(id, identifier, sock) => {
                 serve(windows, id, &identifier, sock, headless)
             }
@@ -292,10 +306,12 @@ fn open(windows: &windows::Shared, mut sock: Stream) -> anyhow::Result<Session> 
 /// window's WINDOW is followed by PLACE when a pose was saved for it; the headset answers each finished move or
 /// resize with PLACED, sends SHOW and LAUNCH when the user picks a window or an app, and AI when the user lets AI
 /// see a window or stops it. The status modules follow
-/// as STATUS, and ACTION acts on them.
+/// as STATUS, and ACTION acts on them. The pet's saved state follows as COMPANION, then the desktop events it reacts to;
+/// the headset sends its state and behaviour as COMPANION_EVENT, and PING for the host clock it stamps them with.
 fn list(
     windows: &windows::Shared,
     status: &status::Shared,
+    companions: &companion::Shared,
     layout: &layout::Shared,
     mut sock: Stream,
 ) -> anyhow::Result<()> {
@@ -334,23 +350,40 @@ fn list(
     for (module, state) in modules {
         status_message(&module, &state).send(&mut sock)?;
     }
-    // One queue for both, so neither waits on the other.
+    let (pet, companion_events) = companions.lock().unwrap().subscribe();
+    companion_message(&pet).send(&mut sock)?;
+    // One queue for all, so none waits on another.
     let (tx, out) = mpsc::channel();
     forward(changes, tx.clone(), Out::Window);
-    forward(module_changes, tx, |(m, s)| Out::Status(m, s));
+    forward(module_changes, tx.clone(), |(m, s)| Out::Status(m, s));
+    forward(companion_events, tx, Out::Companion);
 
     let gone = Arc::new(AtomicBool::new(false));
     let mut reader = sock.try_clone()?;
-    let (flag, windows, status, layout) = (
+    let mut pong = sock.try_clone()?;
+    let (flag, windows, status, companions, layout) = (
         gone.clone(),
         windows.clone(),
         status.clone(),
+        companions.clone(),
         layout.clone(),
     );
     std::thread::spawn(move || {
         // Ends with the connection: a read error is the headset going away.
         while let Ok((kind, payload)) = wire::read(&mut reader) {
+            let received = monotonic_ns();
             let result = match kind {
+                wire::PING => Fields::new(&payload).u64().and_then(|t0| {
+                    Message::new(wire::PONG)
+                        .u64(t0)
+                        .u64(received)
+                        .u64(monotonic_ns())
+                        .send(&mut pong)?;
+                    Ok(pong.flush()?)
+                }),
+                wire::COMPANION_EVENT => Fields::new(&payload)
+                    .str()
+                    .and_then(|json| companions.lock().unwrap().headset(&json)),
                 wire::PLACED => save_placed(&windows, &layout, &payload),
                 wire::SHOW => show(&windows, &payload),
                 wire::AI => ai(&windows, &payload),
@@ -371,6 +404,7 @@ fn list(
         match out.recv_timeout(Duration::from_secs(1)) {
             Ok(Out::Window(change)) => send(&mut sock, change)?,
             Ok(Out::Status(module, state)) => status_message(&module, &state).send(&mut sock)?,
+            Ok(Out::Companion(json)) => companion_message(&json).send(&mut sock)?,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => bail!("window registry and status gone"),
         }
@@ -382,6 +416,7 @@ fn list(
 enum Out {
     Window(Change),
     Status(String, String),
+    Companion(String),
 }
 
 /// Ends when either side does: the source dropping its subscribers, or the connection its queue.
@@ -401,6 +436,10 @@ fn forward<T: Send + 'static>(
 
 fn status_message(module: &str, state: &str) -> Message {
     Message::new(wire::STATUS).str(module).text(state)
+}
+
+fn companion_message(json: &str) -> Message {
+    Message::new(wire::COMPANION).text(json)
 }
 
 /// ACTION: the user did something to a status module on the headset (a toggle, the volume, a media key).
@@ -1149,6 +1188,7 @@ mod tests {
             let _ = open(&shared, host(&listener)).unwrap().serve(
                 &shared,
                 &status::none(),
+                &companion::none(),
                 None,
                 &Arc::new(Mutex::new(Layout::empty(None))),
             );
@@ -1181,6 +1221,11 @@ mod tests {
             wire::APPS,
             "the launcher's apps follow the initial list"
         );
+        assert_eq!(
+            read_message(&mut to_host)[0],
+            wire::COMPANION,
+            "then the pet's saved state"
+        );
         // Changes after the initial list follow on the same connection; an unnamed window is only listed.
         registry
             .lock()
@@ -1212,6 +1257,7 @@ mod tests {
             let _ = open(&shared, host(&listener)).unwrap().serve(
                 &shared,
                 &status::none(),
+                &companion::none(),
                 None,
                 &Arc::new(Mutex::new(Layout::empty(None))),
             );
@@ -1226,6 +1272,7 @@ mod tests {
             [wire::WINDOW, 1, 0, 0, 0, wire::SHOWN, 0]
         );
         assert_eq!(read_message(&mut headset)[0], wire::APPS);
+        assert_eq!(read_message(&mut headset)[0], wire::COMPANION);
 
         // The user lets AI see it: confirmed with the flag set.
         Message::new(wire::AI)
@@ -1313,6 +1360,7 @@ mod tests {
             let _ = open(&shared, host(&listener)).unwrap().serve(
                 &shared,
                 &status::none(),
+                &companion::none(),
                 None,
                 &kept,
             );
@@ -1332,6 +1380,7 @@ mod tests {
             "the saved pose follows the window"
         );
         assert_eq!(read_message(&mut headset)[0], wire::APPS);
+        assert_eq!(read_message(&mut headset)[0], wire::COMPANION);
         // A new title is announced, but the panel stays where the user has it now.
         registry.lock().unwrap().sync([("1f", "kitty", "b")]);
         assert_eq!(read_message(&mut headset)[0], wire::WINDOW);

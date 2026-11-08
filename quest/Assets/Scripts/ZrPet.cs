@@ -110,6 +110,25 @@ public class ZrPet : MonoBehaviour
     float glanceUntil, glanceNext;
     float wayStart = -1, feetStart = -1;
 
+    // Persistence (companions spec; proto/wire.md, COMPANION): its state goes to the host and into the headset's own
+    // copy every SaveSeconds and on each behaviour change, once the host's copy has been heard (or after HostWait
+    // without a host), so a fresh headset doesn't overwrite what the host kept. The newer wins.
+    const float SaveSeconds = 5, HostWait = 10;
+    string petName;
+    long updated;
+    bool reconciled;
+    float savedAt, startedAt;
+    // A desktop event (a window opened, a notification) it looks into: the host's id for it, the window's panel (0:
+    // none, then the toast's spot in front of the user), and the id still to answer at the next think.
+    long answering;
+    int interestWindow;
+    Vector3 interestAt;
+    bool investigating;
+    float lookedFor, perkUntil;
+    // A few steps toward it, stopping this far short; it looks this long once facing it. An ear for one it can't
+    // look into (asleep, following, greeting, playing) stays up this long.
+    const float InvestigateSteps = 0.6f, InvestigateStop = 1f, InvestigateLook = 3, PerkFor = 1.5f;
+
     Posture posture = Posture.Stand;
     string changing;  // the clip taking it to changingTo
     Posture changingTo;
@@ -198,6 +217,132 @@ public class ZrPet : MonoBehaviour
         Animate();
         OVRManager.HMDUnmounted += Unmounted;
         OVRManager.HMDMounted += Mounted;
+        startedAt = Time.time;
+        petName = kind.name;
+        Restore(ZrPetState.Load(), true);
+        if (desktop != null)
+        {
+            desktop.Companion += FromHost;
+            if (desktop.CompanionState != null)
+                FromHost(desktop.CompanionState);
+        }
+    }
+
+    ZrPetState Snapshot()
+    {
+        float yaw = transform.eulerAngles.y;
+        return new ZrPetState
+        {
+            kind = kind.name.ToLowerInvariant(),
+            name = petName,
+            updated = updated,
+            state = new ZrPetState.Body
+            {
+                energy = mind.Energy, curiosity = mind.Curiosity, affection = mind.Affection, play = mind.Play,
+                behaviour = mind.Current.ToString().ToLowerInvariant(),
+                environment = gameObject.scene.name,
+                x = transform.position.x, z = transform.position.z, yaw = yaw,
+            },
+        };
+    }
+
+    void Save()
+    {
+        savedAt = Time.time;
+        if (!reconciled)
+            return;
+        updated = ZrPetState.Now();
+        var st = Snapshot();
+        st.Keep();
+        desktop?.SendCompanion(JsonUtility.ToJson(st));
+    }
+
+    // Needs, behaviour and name; where it was only as it starts, in the same environment, on its NavMesh.
+    void Restore(ZrPetState st, bool place)
+    {
+        if (st == null || st.state == null)
+            return;
+        if (!System.Enum.TryParse(st.state.behaviour, true, out B b))
+            b = B.Rest;
+        mind.Restore(st.state.energy, st.state.curiosity, st.state.affection, st.state.play, b);
+        if (!string.IsNullOrEmpty(st.name))
+            petName = st.name;
+        updated = st.updated;
+        bool placed = false;
+        if (place && st.state.environment == gameObject.scene.name &&
+            NavMesh.SamplePosition(new Vector3(st.state.x, transform.position.y, st.state.z), out var hit, 0.3f,
+                                   NavMesh.AllAreas))
+        {
+            agent.Warp(hit.position);
+            transform.SetPositionAndRotation(hit.position, Quaternion.Euler(0, st.state.yaw, 0));
+            spot = hit.position;
+            placed = true;
+        }
+        Debug.Log($"zr: pet {petName} restored ({mind.Current.ToString().ToLowerInvariant()}, energy {mind.Energy:F2}, " +
+                  $"curiosity {mind.Curiosity:F2}, affection {mind.Affection:F2}, play {mind.Play:F2}" +
+                  $"{(placed ? ", where it was" : "")})");
+    }
+
+    // COMPANION: the host's copy of the state on each connection, then desktop events.
+    void FromHost(string json)
+    {
+        ZrCompanionMessage m;
+        try
+        {
+            m = JsonUtility.FromJson<ZrCompanionMessage>(json);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning($"zr: pet: bad COMPANION ({e.Message})");
+            return;
+        }
+        if (m.type == "state")
+        {
+            bool first = !reconciled;
+            reconciled = true;
+            if (m.updated > updated)
+                Restore(JsonUtility.FromJson<ZrPetState>(json), first && Time.time - startedAt < HostWait);
+            else
+                Save();  // ours is newer, or the host has none: it gets ours
+        }
+        else if (m.type == "event" && (m.kind == "window_opened" || m.kind == "notification"))
+        {
+            answering = m.id;
+            interestWindow = m.kind == "window_opened" ? m.window : 0;
+            interestAt = ToastSpot();
+            mind.Notice();
+            // Thinks at once: N3 times the reaction from when the host sent the event.
+            thinkAt = 0;
+            Debug.Log($"zr: pet noticed {m.kind} ({m.app_id})");
+        }
+    }
+
+    // A behaviour change, or a reaction that isn't one, to the host's event log; `ev` is the desktop event answered.
+    void Report(string type, B from, string to, long ev)
+    {
+        var r = new ZrPetReport
+        {
+            type = type, from = from.ToString().ToLowerInvariant(), to = to, @event = ev,
+            at = desktop != null ? desktop.HostNow() : 0,
+        };
+        desktop?.SendCompanion(JsonUtility.ToJson(r));
+    }
+
+    // Where a toast shows (ZrToast): in front of the user, a little low.
+    Vector3 ToastSpot()
+    {
+        Transform eye = rig.centerEyeAnchor;
+        Vector3 f = Vector3.ProjectOnPlane(eye.forward, Vector3.up);
+        if (f.sqrMagnitude < 1e-4f)
+            f = Vector3.ProjectOnPlane(eye.up, Vector3.up);
+        return eye.position + f.normalized * 0.9f + Vector3.down * 0.22f;
+    }
+
+    // What it investigates: the new window's panel once there is one, else the toast's spot.
+    Vector3 Interest()
+    {
+        var panel = interestWindow != 0 && desktop != null ? desktop.PanelOf(interestWindow) : null;
+        return panel != null ? panel.transform.position : interestAt;
     }
 
     // The walk area's ring as the NavMesh's one source: no scene geometry to collect, and nothing on the deck that
@@ -397,10 +542,16 @@ public class ZrPet : MonoBehaviour
             };
             returned = false;
             var b = mind.Think(ThinkSeconds, s);
+            long answered = answering;
+            answering = 0;
             if (b != was)
             {
                 settled = false;
-                pose = null;
+                // Sitting or lying, it looks into something from where it is.
+                if (b != B.Investigate)
+                    pose = null;
+                investigating = false;
+                lookedFor = 0;
                 wandering = false;
                 exploreUntil = 0;
                 greetAt = null;
@@ -409,8 +560,27 @@ public class ZrPet : MonoBehaviour
                     restAt = null;
                 Debug.Log($"zr: pet {b.ToString().ToLowerInvariant()} (energy {mind.Energy:F2}, curiosity {mind.Curiosity:F2}, " +
                           $"affection {mind.Affection:F2}, play {mind.Play:F2})");
+                Report("behaviour", was, b.ToString().ToLowerInvariant(), b == B.Investigate ? answered : 0);
+                Save();
+            }
+            else if (answered != 0 && b == B.Investigate)
+            {
+                // Already looking into one: on to the new one.
+                investigating = false;
+                lookedFor = 0;
+                Report("reaction", b, "investigate", answered);
+            }
+            if (answered != 0 && b != B.Investigate)
+            {
+                // Busy or asleep: an ear for it.
+                perkUntil = Time.time + PerkFor;
+                Report("reaction", b, "ears_perk", answered);
             }
         }
+        if (!reconciled && Time.time - startedAt > HostWait)
+            reconciled = true;
+        if (Time.time - savedAt >= SaveSeconds)
+            Save();
         if (!Reflexes(eye, user))
             Behave(user, eye);
         Move();
@@ -591,6 +761,33 @@ public class ZrPet : MonoBehaviour
                 }
                 Ears("ears_perk");
                 break;
+            case B.Investigate:
+            {
+                // A few steps toward it, ears up; only turning while the user works a panel (quiet during focus), or
+                // when sitting or lying, or close already. Once facing it, it looks a while, then rests again (and
+                // goes back to its spot).
+                Vector3 at = Interest();
+                Vector3 ground = new Vector3(at.x, transform.position.y, at.z);
+                Ears("ears_perk");
+                lookAt = at;
+                if (!investigating)
+                {
+                    investigating = true;
+                    Vector3 d = ground - transform.position;
+                    float steps = Mathf.Min(InvestigateSteps, d.magnitude - InvestigateStop);
+                    if (WorkingPanel() == null && posture == Posture.Stand && changing == null && steps > 0.2f)
+                        Go(transform.position + d.normalized * steps, kind.walkSpeed, "investigate");
+                }
+                if (!Moving)
+                {
+                    string held = posture == Posture.Sit ? "sit" : posture == Posture.Lie ? "lie" : null;
+                    bool faced = Faced(ground);
+                    pose = faced ? held : null;
+                    if (faced && (lookedFor += Time.deltaTime) > InvestigateLook)
+                        mind.Finished(B.Investigate);
+                }
+                break;
+            }
             case B.Play:
                 wag = true;
                 lookAt = eye;
@@ -616,6 +813,8 @@ public class ZrPet : MonoBehaviour
             lookAt = turningTo.Value + Vector3.up * kind.height * 0.8f;
         else if (Moving && lookAt == null)
             leadYaw = steerAngle * LeadShare;
+        if (Time.time < perkUntil)
+            Ears("ears_perk");
         tailWeight = Mathf.MoveTowards(tailWeight, wag ? 1 : 0, Time.deltaTime * 2);
     }
 
@@ -1156,10 +1355,21 @@ public class ZrPet : MonoBehaviour
 
     static float Elevation(Vector3 v) => Mathf.Atan2(v.y, new Vector2(v.x, v.z).magnitude) * Mathf.Rad2Deg;
 
+    // The headset taken off or the app sent to the back: it may be killed there without OnDestroy.
+    void OnApplicationPause(bool paused)
+    {
+        if (paused && kind != null && agent != null)
+            Save();
+    }
+
     void OnDestroy()
     {
         OVRManager.HMDUnmounted -= Unmounted;
         OVRManager.HMDMounted -= Mounted;
+        if (desktop != null)
+            desktop.Companion -= FromHost;
+        if (kind != null && agent != null)
+            Save();
         if (graph.IsValid())
             graph.Destroy();
         navMesh.Remove();

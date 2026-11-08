@@ -141,7 +141,7 @@ is less than 0.6 m or more than 2 m from it. Where the user looks plays no part.
 gesture or voice comes later (the user's call, 2026-11-08: a spot from their facing made it sit behind them and move
 when they turned).
 | Watch | the user is working a panel (Pointer mode) | Stays put, quiet, looks at the user or the panel; no new behaviour for a while |
-| Investigate | a window opens, a notification arrives, a toast shows | Walks a few steps toward it or turns to it, ears up, then returns |
+| Investigate | a window opens, a notification arrives, a toast shows | Walks a few steps toward it (the window's panel, else the toast's spot) or turns to it, ears up, looks, then returns; only turning while sitting or lying or while the user works a panel. Asleep, following, greeting or playing, it only pricks its ears |
 | Greet | the user comes back (headset on after a pause, or after 10+ min away from the pet) | Comes over, play bow |
 | Explore | curiosity high, user idle | Wanders the deck, stops at the rail to look out |
 | Play | play high and the user attends to it | Bounces, circles; slice 1 has no toy |
@@ -282,7 +282,7 @@ sensitive categories opt-in; ask, don't assume; guard against self-fulfilling lo
 SQLite, `companions.db` (rusqlite, bundled, FTS5), migrations in zr-host:
 
 - `companions` (id, kind, name, state JSON, persona JSON, updated)
-- `events` (id, at, source, kind, body JSON, route, scores JSON, outcome)
+- `events` (id, at, source, kind, body JSON, route, scores JSON, outcome); route and scores come with slice 2
 - `router_examples` (id, route, text, embedding, added_by, at)
 - `episodes` (id, session, at, summary, salience, user_state JSON, tags, draft, embedding)
 - `claims` (id, subject, predicate, object, polarity, intensity, scope, source, confidence, half_life_days,

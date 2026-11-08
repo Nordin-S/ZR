@@ -1,4 +1,4 @@
-# zr wire protocol v12
+# zr wire protocol v14
 
 The host listens on `127.0.0.1:7600`; over USB the headset reaches it through `adb reverse tcp:7600 tcp:7600`.
 The headset opens one connection for the window list and one per window it shows. Separate connections keep
@@ -19,7 +19,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 |---|---|---|---|
 | 1 | HELLO | host → headset | `u16 version` (9), `u16 width`, `u16 height` of the stream in buffer px, `u16 logical_width`, `u16 logical_height` of the window; sent again on resize |
 | 2 | VIDEO | host → headset | `u32 frame_id`, `u64 presented host_ns`, then one access unit of Annex-B HEVC |
-| 3 | PING | headset → host | `u64 t0 hs_ns` |
+| 3 | PING | headset → host | `u64 t0 hs_ns`; on a window's connection and on the window list's |
 | 4 | PONG | host → headset | `u64 t0 hs_ns` (echoed), `u64 t1 host_ns` (received), `u64 t2 host_ns` (sent) |
 | 5 | READY | headset → host | none: decoder and surface are set up; the host starts capturing |
 | 6 | REPORT | headset → host | `u32 frame_id`, `u64 received host_ns`, `u64 decoded host_ns` |
@@ -40,6 +40,8 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 21 | VIEW | headset → host | `f32 x, y, z`, `f32 x, y, z, w`: the user's head; `u16 count`, then per panel `u32 window`, its position and rotation as in PLACE, `f32 width, height` in metres. All in tracking space, about once a second on the window-list connection, so AI can ask where things are |
 | 22 | TEXT | headset → host | `str text`: type this into the connection's window (VR keyboard), through the user's keymap; `u64 sent_ns`: when it was sent, in host time (Clock sync), 0 before the clock is synced |
 | 23 | KEY | headset → host | `str combo`: press this key in the connection's window, a `keymap.rs` name with `+`-joined modifiers (`Return`, `BackSpace`, `ctrl+c`); super combos are refused; `u64 sent_ns` as in TEXT |
+| 24 | COMPANION | host → headset | `str json` (cut only at the u16 length): the pet's saved state, then the desktop events it reacts to (below), on the window-list connection |
+| 25 | COMPANION_EVENT | headset → host | `str json`: the pet's state, its behaviour changes and reactions (below), on the window-list connection |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes, never a STATUS state).
 ## Security
@@ -87,6 +89,20 @@ hidden by the policy's `hide_modules`.
 | theme | `name, dark\|light` (the current Omarchy theme); per palette key `key, #rrggbb`, as `omarchy-theme-color --all` resolves them | none |
 | notifications | `count`; per notification, newest first (at most 20): `id, app, summary, body, unix seconds` (body as plain text). A notification that expires on the desktop stays; one closed there goes | `dismiss <id>`, `clear` |
 | environment | `name` of the environment the user picked on the headset (the headset owns the list; empty: none picked yet, the headset shows its default). Kept in `~/.local/state/zr/environment` | `set <name>` |
+
+Companion (docs/companions-feature): right after the status modules the host sends COMPANION with the pet's saved
+state, `{"type":"state","kind","name","state":{...},"persona":{...},"updated":unix ms}`, or `{"type":"state","updated":0}`
+when it has none, then a COMPANION per desktop event: `{"type":"event","id","kind","sent_ns",...}` with `kind`
+`window_opened` (`app_id`, `window`, `shown`), `window_closed` (`window`), `notification` (`app_id`), `media_started`
+and `media_stopped` (`app_id`: the player), `theme_changed` and `environment_changed` (`name`). An event carries no
+title, summary or body, and nothing of a window or app the policy denies. `sent_ns` is host time. The headset sends
+COMPANION_EVENT with its state (`{"type":"state",...}` as above without `persona`, every 5 s and on each behaviour
+change, once it has the host's), each behaviour change `{"type":"behaviour","from","to","at","event"}` and a reaction
+that isn't one `{"type":"reaction","from","to","at","event"}` (an ear for an event while busy or asleep). `at` is host
+time from the clock sync on this connection (0 before it), `event` the id of the desktop event answered (0 for none).
+The host keeps the state when its `updated` is at least that of the one it has, and logs everything else in
+`companions.db`; an answered event gets its outcome and reaction time there. The headset keeps its own copy and
+takes the host's only when it is newer.
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or
@@ -145,7 +161,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v13 added TEXT's and KEY's `sent_ns` (input → response latency, P7); v12 added TEXT and KEY; v11 added VIEW and PLACE from AI; v10 added AI and WINDOW's `ai`; v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v14 added COMPANION and COMPANION_EVENT, and PING on the window list (the pet's reaction times); v13 added TEXT's and KEY's `sent_ns` (input → response latency, P7); v12 added TEXT and KEY; v11 added VIEW and PLACE from AI; v10 added AI and WINDOW's `ai`; v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 
