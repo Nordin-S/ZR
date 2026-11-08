@@ -507,7 +507,8 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       far side showing through, pulses running out along it, a glare across the chip; the glass darker inside, its
       gold rim thinner. The bake left as committed (the user: the 8K bake only once the scene is done; the orb is
       unbaked and the baked meshes' UVs are unchanged).
-      Parked 2026-11-04 at the user's call, to go on with the roadmap; taken up before the P8 exit test:
+      Parked 2026-11-04 at the user's call, to go on with the roadmap; taken up before the P8 exit test. Parked
+      again 2026-11-08 after three core-ab runs (the user: features first, performance once a need shows):
   - [ ] GPU load at render scale 0.8 (the 6.8-7.1 ms MISS above was at 1.0; since then the core's rings draw live
         probe reflections and the orb's board and flares are new, so it needs measuring again). Seen 2026-11-06
         (P6 W5): looking straight down into the core the app runs 77 fps, 10.7 ms app GPU, with nothing streamed
