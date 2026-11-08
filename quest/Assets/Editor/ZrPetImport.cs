@@ -26,6 +26,8 @@ public static class ZrPetImport
         model.importLights = false;
         model.importBlendShapes = false;
         model.animationType = ModelImporterAnimationType.Generic;
+        // An avatar of its own, or the model gets no Animator and nothing plays.
+        model.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
         model.importAnimation = true;
         model.clipAnimations = model.defaultClipAnimations.Select(c =>
         {
@@ -55,6 +57,11 @@ public static class ZrPetImport
                            "tail_wag", "ears_perk", "ears_flat" };
         kind.clips = clips.OrderBy(c => System.Array.IndexOf(order, c.name) is var i && i < 0 ? 99 : i)
             .Select(c => new ZrPetKind.Clip { name = c.name, clip = c }).ToArray();
+        // fox.py WALK and TROT: the clips' speeds at speed 1. Its size: 0.19 m wide, 0.53 m to the ears' tips.
+        kind.walkSpeed = 0.3f;
+        kind.trotSpeed = 0.75f;
+        kind.radius = 0.15f;
+        kind.height = 0.5f;
         EditorUtility.SetDirty(kind);
         AssetDatabase.SaveAssets();
 

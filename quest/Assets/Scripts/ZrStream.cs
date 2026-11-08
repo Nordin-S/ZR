@@ -70,6 +70,8 @@ public class ZrStream : MonoBehaviour
 
     /// Pointed at, held or being edited: the controller's sticks are this panel's.
     public bool InUse => modes.Current != InputModes.Mode.Scene;
+    /// The user works this panel: pointing into it (the companions spec's "working a panel").
+    public bool Working => modes.Current == InputModes.Mode.Pointer;
 
     void Start()
     {

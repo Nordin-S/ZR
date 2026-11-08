@@ -3,7 +3,7 @@ using UnityEngine;
 
 /// A kind of pet as data (companions spec, Kinds are swappable): its clips under the names every kind shares, so the
 /// pet's logic asks for "sit" and doesn't know which kind runs. One asset per kind, made by its importer
-/// (ZrPetImport for the fox); the rest of what a kind carries comes with the code that needs it.
+/// (ZrPetImport for the fox), with what its body needs to move without sliding and to keep out of the way.
 [CreateAssetMenu(menuName = "zr/Pet Kind")]
 public class ZrPetKind : ScriptableObject
 {
@@ -15,6 +15,14 @@ public class ZrPetKind : ScriptableObject
     }
 
     public Clip[] clips;
+    [Tooltip("Metres a second the walk covers at speed 1, so the feet don't slide")]
+    public float walkSpeed = 0.3f;
+    [Tooltip("Metres a second the trot covers at speed 1")]
+    public float trotSpeed = 0.75f;
+    [Tooltip("Its body's radius on the ground, metres, for navigation")]
+    public float radius = 0.15f;
+    [Tooltip("Its height, metres, for navigation and for keeping out of the user's view of a panel")]
+    public float height = 0.5f;
 
     public AnimationClip Find(string name)
     {

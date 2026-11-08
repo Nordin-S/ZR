@@ -38,6 +38,7 @@ __pycache__/
 /art/hub/cache/
 /quest/KeyboardTests/bin/
 /quest/HandsTests/bin/
+/quest/CompanionTests/bin/
 
 # Tripo models tried for the wrist device, kept locally only: art/wrist-device/device.py builds the one used.
 art/wrist-device/tripo*/

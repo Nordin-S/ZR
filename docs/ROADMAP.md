@@ -635,7 +635,16 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         Fox): zr/Fox draws it unlit and additive in two passes (an aura grown along the smooth normals, then the
         body: facets, crease lines and nodes, rim, eyes), no textures, no bloom. In the Hub on the deck by the
         `deck` viewpoint (Look.txt `fox`), showing its clips in turn (ZrPet, a playable graph with crossfades;
-        ZrPetKind holds the clips by name). The look against the concept: the user's call on the headset)
+        ZrPetKind holds the clips by name). The look against the concept: the user's call on the headset; the user
+        narrowed it to 0.81 and tuned the shader there (fox.py WIDTH, the shader's defaults). The import had no
+        avatar until the next step, so that build showed the rest pose only, no clips.
+        Behaviour, step 1 of 3, the same day: ZrPetMind (needs, utility scores with a margin; rest, follow, watch,
+        greet, explore, play, sleep; `quest/CompanionTests/run.sh`, 26 checks) and ZrPet (a NavMesh built at
+        runtime over the walk area's ring, the core's ledge left out; walk or trot matched to its speed; sit, lie,
+        sleep; tail and ears on masked layers; look-at; the reflexes out of the line to the working panel and off
+        the feet, each episode logged for N2). Seen running in the editor's play mode; on the headset next.
+        Step 2: COMPANION on the wire, state and the event log in zr-host, desktop events and Investigate
+        (N3, N4, N6). Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)

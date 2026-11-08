@@ -39,6 +39,9 @@ public class ZrDesktop : MonoBehaviour
     /// Status modules by name (battery, wifi, ...): their state as the host sent it (proto/wire.md, STATUS).
     public readonly Dictionary<string, string> Status = new Dictionary<string, string>();
 
+    /// The panels shown, for what the pet keeps out of the way of (ZrPet).
+    public IEnumerable<ZrStream> Panels => panels.Values;
+
     /// Whether any panel is pointed at, held or being edited (ZrStream.InUse).
     public bool PanelInUse
     {

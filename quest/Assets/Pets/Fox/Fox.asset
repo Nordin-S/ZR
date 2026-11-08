@@ -37,3 +37,7 @@ MonoBehaviour:
     clip: {fileID: -6673140147404975420, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: ears_flat
     clip: {fileID: -3805660561175769421, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  walkSpeed: 0.3
+  trotSpeed: 0.75
+  radius: 0.15
+  height: 0.5
