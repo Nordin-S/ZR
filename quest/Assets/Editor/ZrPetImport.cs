@@ -10,8 +10,10 @@ public static class ZrPetImport
 {
     const string Dir = "Assets/Pets/Fox/";
     const string Hub = "Assets/Environments/Hub/Hub.unity";
-    // Played once; the others loop (fox.py CLIPS).
-    static readonly string[] Once = { "look_around", "play_bow", "stretch" };
+    // Played once, the moves from one posture to another and the accents; the others loop (art/pets/mocap.py and
+    // fox.py CLIPS).
+    static readonly string[] Once = { "sit_down", "stand_up", "sit_to_lie", "lie_to_sit", "lie_down", "get_up",
+                                      "look_around", "play_bow", "stretch" };
     // On the deck, side on to the deck viewpoint (Look.txt `deck`, `fox`) with its nose to the right, as in the concept.
     static readonly Vector3 Place = new Vector3(-0.6f, 0, -4.6f);
 
@@ -53,13 +55,15 @@ public static class ZrPetImport
         var clips = AssetDatabase.LoadAllAssetsAtPath(Dir + "Fox.fbx").OfType<AnimationClip>()
             .Where(c => !c.name.StartsWith("__preview__")).ToArray();
         // The showcase's order: standing, moving, settling down and up again, then the accents.
-        string[] order = { "idle", "look_around", "walk", "trot", "sit", "lie", "sleep", "stretch", "play_bow",
-                           "tail_wag", "ears_perk", "ears_flat" };
+        string[] order = { "idle", "look_around", "walk", "trot", "sit_down", "sit", "sit_to_lie", "lie", "sleep",
+                           "lie_to_sit", "stand_up", "lie_down", "get_up", "stretch", "play_bow", "tail_wag",
+                           "ears_perk", "ears_flat" };
         kind.clips = clips.OrderBy(c => System.Array.IndexOf(order, c.name) is var i && i < 0 ? 99 : i)
             .Select(c => new ZrPetKind.Clip { name = c.name, clip = c }).ToArray();
-        // fox.py WALK and TROT: the clips' speeds at speed 1. Its size: 0.19 m wide, 0.53 m to the ears' tips.
-        kind.walkSpeed = 0.3f;
-        kind.trotSpeed = 0.75f;
+        // The walk's and trot's speeds at speed 1, as fox.py mocap prints them. Its size: 0.19 m wide, 0.53 m to the
+        // ears' tips.
+        kind.walkSpeed = 0.409f;
+        kind.trotSpeed = 0.846f;
         kind.radius = 0.15f;
         kind.height = 0.5f;
         EditorUtility.SetDirty(kind);

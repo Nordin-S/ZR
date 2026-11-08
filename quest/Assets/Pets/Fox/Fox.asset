@@ -21,12 +21,24 @@ MonoBehaviour:
     clip: {fileID: 8218400515908310177, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: trot
     clip: {fileID: -2184190209536758343, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: sit_down
+    clip: {fileID: 4106915123677069933, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: sit
     clip: {fileID: 2489689635752729748, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: sit_to_lie
+    clip: {fileID: 3569191612613259985, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: lie
     clip: {fileID: 8715063841912724147, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: sleep
     clip: {fileID: 84574385452656631, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: lie_to_sit
+    clip: {fileID: -1811840576906901045, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: stand_up
+    clip: {fileID: 2490255310952511603, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: lie_down
+    clip: {fileID: -7114048346033656139, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: get_up
+    clip: {fileID: 7365810511898287466, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: stretch
     clip: {fileID: -3272539151621390721, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: play_bow
@@ -37,7 +49,7 @@ MonoBehaviour:
     clip: {fileID: -6673140147404975420, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: ears_flat
     clip: {fileID: -3805660561175769421, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
-  walkSpeed: 0.3
-  trotSpeed: 0.75
+  walkSpeed: 0.409
+  trotSpeed: 0.846
   radius: 0.15
   height: 0.5

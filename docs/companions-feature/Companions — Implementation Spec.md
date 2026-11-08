@@ -107,8 +107,13 @@ behaviours, perception, rules, router, memory and the wire don't know which kind
 v1 builds the fox and only the seam, no second kind.
 
 **Animation.** A small clip set: idle, walk, trot, sit, lie, sleep, look-around, ears/tail accents, a play bow, a
-stretch. Look-at turns head and neck procedurally toward the target (clamped); feet stay on the NavMesh by its
-height, no foot IK in v1.
+stretch, and the moves between postures (sit down, stand up, lie down, get up, sit to lie, lie to sit). Most are a real
+dog's motion capture retargeted onto the kind's rig (`art/pets/mocap.py`; changed 2026-11-08 from clips made by hand,
+which looked rigid; ARCHITECTURE decisions, Pet animation). On the headset: postures change through their clips, clip
+switches are inertialized, the pet steers itself along the NavMesh path at an animal's turn rate, curving and leaning
+into turns, tail and ears on springs. Look-at turns head and neck procedurally toward the target (clamped); feet stay
+on the NavMesh by its height, no foot IK in v1 (the clips' paws are locked when baked, and played at the speed they
+cover).
 
 **Needs** (0–1, saved): energy (falls while active, rises asleep), curiosity (rises over a quiet stretch, falls when
 something new is investigated), affection (rises when the user attends to it, slowly falls), play (rises over time,

@@ -643,6 +643,13 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         runtime over the walk area's ring, the core's ledge left out; walk or trot matched to its speed; sit, lie,
         sleep; tail and ears on masked layers; look-at; the reflexes out of the line to the working panel and off
         the feet, each episode logged for N2). Seen running in the editor's play mode; on the headset next.
+        Animation redone the same day, after the user found the hand-made clips rigid, the transitions worse and
+        the moves left and right bad: the AI4Animation dog capture retargeted (`art/pets/mocap.py`, `fox.py mocap`;
+        41 min of takes surveyed, eleven clips cut: idle, walk 0.41 m/s, trot 0.85 m/s, sit, lie and the six moves
+        between them), and on the headset postures through those clips, inertialized switches, self-steering,
+        curving and leaning into turns, spring tail and ears (ARCHITECTURE decisions, Pet animation). Seen in the
+        editor's play mode (follow, settle facing the user, sit down, stand up before walking); the look on the
+        headset is the user's call.
         Step 2: COMPANION on the wire, state and the event log in zr-host, desktop events and Investigate
         (N3, N4, N6). Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)

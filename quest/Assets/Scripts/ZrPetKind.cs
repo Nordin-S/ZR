@@ -16,9 +16,9 @@ public class ZrPetKind : ScriptableObject
 
     public Clip[] clips;
     [Tooltip("Metres a second the walk covers at speed 1, so the feet don't slide")]
-    public float walkSpeed = 0.3f;
+    public float walkSpeed = 0.409f;
     [Tooltip("Metres a second the trot covers at speed 1")]
-    public float trotSpeed = 0.75f;
+    public float trotSpeed = 0.846f;
     [Tooltip("Its body's radius on the ground, metres, for navigation")]
     public float radius = 0.15f;
     [Tooltip("Its height, metres, for navigation and for keeping out of the user's view of a panel")]
