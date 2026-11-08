@@ -110,10 +110,12 @@ v1 builds the fox and only the seam, no second kind.
 stretch, and the moves between postures (sit down, stand up, lie down, get up, sit to lie, lie to sit). Most are a real
 dog's motion capture retargeted onto the kind's rig (`art/pets/mocap.py`; changed 2026-11-08 from clips made by hand,
 which looked rigid; ARCHITECTURE decisions, Pet animation). On the headset: postures change through their clips, clip
-switches are inertialized, the pet steers itself along the NavMesh path at an animal's turn rate, curving and leaning
-into turns, tail and ears on springs. Look-at turns head and neck procedurally toward the target (clamped); feet stay
-on the NavMesh by its height, no foot IK in v1 (the clips' paws are locked when baked, and played at the speed they
-cover).
+switches are inertialized, the pet steers itself along the NavMesh path at the captured dog's turn rate (easing into
+and out of turns, the head leading), curving and leaning into turns, tail and ears on springs. Look-at turns head and
+neck procedurally toward the target (clamped). Paws on the ground stay where they were put while the body moves and
+turns over them (two-bone IK per leg), and step once the body has gone too far over them, so turning on the spot is
+the paws stepping round (changed 2026-11-08 from no foot IK, after the user saw the fox glide round in turns; the
+clips' own paws are locked when baked, and walk and trot play at the speed they cover).
 
 **Needs** (0–1, saved): energy (falls while active, rises asleep), curiosity (rises over a quiet stretch, falls when
 something new is investigated), affection (rises when the user attends to it, slowly falls), play (rises over time,
@@ -124,8 +126,13 @@ flicker):
 
 | Behaviour | Wins when | Does |
 | --- | --- | --- |
-| Rest | nothing else scores; energy middling | Sits or lies near the user, off to the side, glances at the user now and then |
-| Follow | the user moves more than 2 m away | Walks to a spot beside the user, never in front |
+| Rest | nothing else scores; energy middling | Sits or lies at a spot near the user, glances at the user now and then |
+| Follow | the user moves more than 2 m away | Walks to a spot near the user |
+
+The spot by the user is picked at random 0.9–1.4 m from them, on the side the pet is already on, and kept until the user
+is less than 0.6 m or more than 2 m from it. Where the user looks plays no part. Telling it where (come, sit, ...) by
+gesture or voice comes later (the user's call, 2026-11-08: a spot from their facing made it sit behind them and move
+when they turned).
 | Watch | the user is working a panel (Pointer mode) | Stays put, quiet, looks at the user or the panel; no new behaviour for a while |
 | Investigate | a window opens, a notification arrives, a toast shows | Walks a few steps toward it or turns to it, ears up, then returns |
 | Greet | the user comes back (headset on after a pause, or after 10+ min away from the pet) | Comes over, play bow |

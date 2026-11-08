@@ -658,6 +658,15 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         overshoot. Erratic by the user: its spot moved with their head's yaw and their leaning; now it stays put
         1.8 m from them and out of the front 35 degrees of their smoothed facing, the reflexes pick their target
         once, and every move is logged with its reason.
+        Then the user found the fox still settling by where they looked (behind them, at times), and gliding round
+        in turns. Its spot is now picked at random round the user, on its side of them, and kept until they move
+        away from it; in the editor, 60 s of the user turning their head ±70 degrees and leaning in moved it not
+        once. Turning: at the captured dog's rate (90-120 deg/s), easing in and out, the head leading; its paws
+        planted (two-bone IK) and stepping when the body has turned or moved too far over them, in place of a walk
+        cycle played on the spot. In an editor scenario of turns and walks, paws on the floor slid 16-23 cm/s at
+        the front (52-53 without planting) and 9-10 at the back (14-15). The Animator now animates the fox unseen
+        too: it skipped an unseen fox's bones, so the layers on top piled up and snapped back (or flew apart) when
+        it came into view, likely some of the snapping seen before.
         Step 2: COMPANION on the wire, state and the event log in zr-host, desktop events and Investigate
         (N3, N4, N6). Step 3: gestures at the pet, sounds, the Void, N1 and N2 measured)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)

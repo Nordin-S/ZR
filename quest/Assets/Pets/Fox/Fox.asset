@@ -53,3 +53,5 @@ MonoBehaviour:
   trotSpeed: 0.846
   radius: 0.15
   height: 0.5
+  frontPaw: 0.057
+  hindPaw: 0.146

@@ -23,6 +23,9 @@ public class ZrPetKind : ScriptableObject
     public float radius = 0.15f;
     [Tooltip("Its height, metres, for navigation and for keeping out of the user's view of a panel")]
     public float height = 0.5f;
+    [Tooltip("Metres from the wrist to the front toes' tip, and from the hock to the hind toes' tip: the paw bones are the "
+             + "rig's last, with no bone after them to say where they end")]
+    public float frontPaw = 0.057f, hindPaw = 0.146f;
 
     public AnimationClip Find(string name)
     {
