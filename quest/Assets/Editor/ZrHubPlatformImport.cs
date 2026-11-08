@@ -468,6 +468,83 @@ public static class ZrHubPlatformImport
     static readonly Vector3 ProbeAt = new Vector3(0, 1.5f, 0);
     const float RoomRadius = 9f, RoomCeiling = 7.4f;
 
+    // The grooves' period and the radius their texture spans: the rings reach 2.85 m (platform.py RING_OUTER). 4096
+    // texels give the finer grooves (a third of the period) ~15 texels each.
+    const float GroovePeriod = 0.03f, GrooveRange = 3f;
+    const int GrooveTexels = 4096;
+
+    /// Looking straight down into the core the rings cost 3.6 ms of app GPU, most of it working out what doesn't change
+    /// (core-ab, 2026-11-08): their grooves' profile per pixel, and their tile, which is one colour all over. The
+    /// profile becomes a texture by radius (zr/BakedGloss: _GrooveTex), the tile constants (_Plain), so they look the
+    /// same for less.
+    [MenuItem("zr/Hub Ring Shortcuts")]
+    static void RingShortcuts() => RingShortcuts(AssetDatabase.LoadAssetAtPath<Material>(Dir + "PlatformRings.mat"));
+
+    static void RingShortcuts(Material m)
+    {
+        // zr/BakedGloss's profile, as it worked it out per pixel, stored as 0.5 + g / 3.2 (|g| <= 1.6).
+        var tex = new Texture2D(GrooveTexels, 1, TextureFormat.RGBA32, false, true);
+        var px = new Color32[GrooveTexels];
+        for (int i = 0; i < GrooveTexels; i++)
+        {
+            float r = (i + 0.5f) / GrooveTexels * GrooveRange, p1 = r / GroovePeriod, p2 = p1 * 2.71f;
+            float g = Mathf.Sin(p1 * 2 * Mathf.PI) * (0.55f + 0.45f * Mathf.Sin(r * 17.3f))
+                    + 0.6f * Mathf.Sin(p2 * 2 * Mathf.PI + 1.3f) * (0.5f + 0.5f * Mathf.Sin(r * 7.1f + 2));
+            byte v = (byte)Mathf.RoundToInt(Mathf.Clamp01(0.5f + g / 3.2f) * 255);
+            px[i] = new Color32(v, v, v, 255);
+        }
+        tex.SetPixels32(px);
+        const string path = Dir + "RingGrooves.png";
+        System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(path);
+        var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+        importer.sRGBTexture = false;
+        importer.mipmapEnabled = true;
+        // Box-filtered mips average a groove away once it is finer than a texel at that level: the fading out that
+        // the per-pixel version did with fwidth.
+        importer.mipmapFilter = TextureImporterMipFilter.BoxFilter;
+        importer.wrapMode = TextureWrapMode.Clamp;
+        importer.filterMode = FilterMode.Trilinear;
+        importer.npotScale = TextureImporterNPOTScale.None;
+        importer.maxTextureSize = GrooveTexels;
+        importer.textureCompression = TextureImporterCompression.Uncompressed;
+        var android = importer.GetPlatformTextureSettings("Android");
+        android.overridden = true;
+        android.maxTextureSize = GrooveTexels;
+        android.format = TextureImporterFormat.R8;
+        importer.SetPlatformTextureSettings(android);
+        importer.SaveAndReimport();
+        m.SetTexture("_GrooveTex", AssetDatabase.LoadAssetAtPath<Texture2D>(path));
+        m.SetFloat("_GrooveRange", GrooveRange);
+
+        // The rings' tile, averaged from the sheets (a 4 x 2 grid of 1K tiles, slices left to right from the top), and
+        // used as constants only if it really is one colour.
+        Color Mean(string sheet, out float spread)
+        {
+            var t = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+            t.LoadImage(System.IO.File.ReadAllBytes(Dir + sheet + ".png"));
+            int size = t.width / 4, x0 = RingSlice % 4 * size, y0 = t.height - (RingSlice / 4 + 1) * size;
+            var c = t.GetPixels(x0, y0, size, size);
+            Object.DestroyImmediate(t);
+            var mean = new Color(c.Average(p => p.r), c.Average(p => p.g), c.Average(p => p.b), c.Average(p => p.a));
+            spread = c.Max(p => Mathf.Max(Mathf.Abs(p.r - mean.r), Mathf.Abs(p.g - mean.g), Mathf.Abs(p.b - mean.b),
+                Mathf.Abs(p.a - mean.a)));
+            return mean;
+        }
+        var colour = Mean("HubSurfacesColor", out float colourSpread);
+        var data = Mean("HubSurfacesData", out float dataSpread);
+        bool plain = colourSpread < 0.02f && dataSpread < 0.02f;
+        // A Color property is given in sRGB and made linear for the shader, as the sheet's colour is sampled.
+        m.SetColor("_PlainColor", colour);
+        m.SetFloat("_PlainMetal", data.b);
+        m.SetFloat("_Plain", plain ? 1 : 0);
+        Debug.Log($"zr: ring grooves as a texture; the rings' tile {(plain ? "as constants" : "sampled")} " +
+            $"(colour {colour}, metallic {data.b:F3}, spread {colourSpread:F3} / {dataSpread:F3})");
+        EditorUtility.SetDirty(m);
+        AssetDatabase.SaveAssets();
+    }
+
     /// The whole Hub captured into a cube from the middle of the deck, which the platform's surfaces reflect instead
     /// of the bare sky: the floor then mirrors the pillars, the roof and the lights. Re-baked with every import,
     /// since it shows the geometry.
@@ -564,6 +641,8 @@ public static class ZrHubPlatformImport
             // The orb's glint on its rings (the reference's gold streaks on polished metal); nowhere else.
             m.SetVector("_GlintAt", orb);
             m.SetColor("_GlintColor", core ? new Color(1f, 0.6f, 0.28f, 1.3f) : Color.clear);
+            if (core)
+                RingShortcuts(m);
             m.SetFloat("_UseSurfaces", 1);
             m.EnableKeyword("_SURFACES");
             // The realtime-lights test gave the metals nothing but glints: lit by the bake only.

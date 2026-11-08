@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// P8's open GPU item: looking straight down into the Hub's core the app ran 77 fps, 10.7 ms app GPU, with nothing
-/// streamed (2026-11-06). What in the core costs that, measured rather than guessed (`dev.sh core-ab`): while a
-/// `core-ab` file is on the headset, one part of the core at a time is switched off for AbSeconds, with everything on
-/// for AbSeconds between, so each part's cost shows against the same view and pose. Looked for once a second; with
-/// the file gone everything is put back. Parts by the names art/hub/platform.py and ZrHubPlatformImport give them.
+/// streamed (2026-11-06). What in that view costs it, measured rather than guessed (`dev.sh core-ab`): while a
+/// `core-ab` file is on the headset, one part at a time is switched off for AbSeconds, with everything on for
+/// AbSeconds between, so each part's cost shows against the same view and pose. Looked for once a second; with the
+/// file gone everything is put back. Parts by the names art/hub/platform.py and ZrHubPlatformImport give them.
+/// The first run (2026-11-08) found the rings' tile and grooves; this one checks their cheaper paths (switched back,
+/// "no groove texture" and "no plain tile" cost more), whether the ring lights' cost is their pixels or their
+/// triangles (collapsed to nothing, they still draw every triangle), and what else is in the view.
 public class ZrCoreAb : MonoBehaviour
 {
     const string AbFile = "core-ab";
@@ -66,39 +69,60 @@ public class ZrCoreAb : MonoBehaviour
     {
         steps.Clear();
         restore.Clear();
-        var rings = new List<Renderer>();
-        var lights = new List<Renderer>();
-        var orb = new List<Renderer>();
-        var flares = new List<Renderer>();
+        var groups = new Dictionary<string, List<Renderer>>();
+        var lightSets = new List<Transform>();
         foreach (var r in FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
         {
-            string n = r.name;
-            if (n.StartsWith("CoreRing"))
-                rings.Add(r);
-            else if (n.StartsWith("RingLights"))
-                lights.Add(r);
-            else if (n == "CoreGlass" || n == "CoreChip" || n == "CoreSparks" || n == "ChipBloom")
-                orb.Add(r);
-            else if (n == "CoreFlare" || n == "ChipFlare")
-                flares.Add(r);
+            string n = r.name, group =
+                n.StartsWith("CoreRing") ? "rings" :
+                n.StartsWith("RingLights") ? "ring lights" :
+                n == "CoreGlass" || n == "CoreChip" || n == "CoreSparks" || n == "ChipBloom" ? "orb" :
+                n == "RingPool" ? "pool" :
+                n.StartsWith("Holo") ? "holograms" :
+                n == "PlatformGlow" || n == "PlatformCoreGlow" ? "inlays" :
+                n == "PlatformDeck" ? "deck" :
+                n == "PlatformUnderside" ? "underside" :
+                n == "PlatformField" ? "field" :
+                n == "Planet" || n == "Air" ? "planet" :
+                n == "Motes" ? "motes" : null;
+            if (group == null)
+                continue;
+            if (!groups.TryGetValue(group, out var list))
+                groups[group] = list = new List<Renderer>();
+            list.Add(r);
+            if (group == "ring lights")
+                lightSets.Add(r.transform);
         }
-        if (rings.Count == 0)
+        if (!groups.TryGetValue("rings", out var rings))
         {
             Debug.Log("zr: core A/B: no core here (the Hub isn't loaded)");
             return false;
         }
         var m = rings[0].sharedMaterial;
+        Material(m, "groove texture", "_GrooveRange", v => Vector4.zero);
+        Material(m, "plain tile", "_Plain", v => Vector4.zero);
         Material(m, "grooves", "_Grooves", v => new Vector4(v.x, 0, v.z, v.w));
-        Material(m, "glint", "_GlintColor", v => new Vector4(v.x, v.y, v.z, 0));
-        Material(m, "parallax", "_ProbeRadius", v => Vector4.zero);
-        bool surfaces = m.IsKeywordEnabled("_SURFACES");
-        steps.Add(new Step { name = "tiled surfaces", off = o => { if (o) m.DisableKeyword("_SURFACES"); else if (surfaces) m.EnableKeyword("_SURFACES"); } });
-        restore.Add(() => { if (surfaces) m.EnableKeyword("_SURFACES"); });
-        Renderers("flares", flares);
-        Renderers("orb", orb);
-        Renderers("ring lights", lights);
-        Renderers("rings", rings);
-        Debug.Log($"zr: core A/B on: {rings.Count} rings, {lights.Count} light sets, {orb.Count} orb parts, {flares.Count} flares; " +
+        // Every triangle still drawn, none covering a pixel.
+        var scales = lightSets.ConvertAll(t => t.localScale);
+        void Collapse(bool o)
+        {
+            for (int i = 0; i < lightSets.Count; i++)
+                if (lightSets[i] != null)
+                    lightSets[i].localScale = o ? scales[i] * 1e-4f : scales[i];
+        }
+        steps.Add(new Step { name = "ring light pixels", off = Collapse });
+        restore.Add(() => Collapse(false));
+        foreach (var g in new[] { "ring lights", "orb", "rings", "pool", "holograms", "inlays", "deck", "underside", "field",
+                                  "planet", "motes" })
+            if (groups.TryGetValue(g, out var list))
+                Renderers(g, list);
+        var sky = RenderSettings.skybox;
+        if (sky != null)
+        {
+            steps.Add(new Step { name = "sky", off = o => RenderSettings.skybox = o ? null : sky });
+            restore.Add(() => RenderSettings.skybox = sky);
+        }
+        Debug.Log($"zr: core A/B on: {rings.Count} rings, {lightSets.Count} light sets; " +
             $"steps of {AbSeconds:F0} s: {string.Join(", ", steps.ConvertAll(s => s.name))}");
         step = -1;
         last = steps.Count - 1;

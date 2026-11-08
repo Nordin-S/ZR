@@ -445,12 +445,12 @@ hub_ab_summary() {
         }' "$out/vrapi.log"
 }
 
-# P8: what in the Hub's core costs the 77 fps looking straight down into it (2026-11-06). While the app finds a
-# `core-ab` file, ZrCoreAb switches one part of the core off at a time for 5 s, everything on for 5 s between, and
+# P8: what costs the 77 fps looking straight down into the Hub's core (2026-11-06). While the app finds a
+# `core-ab` file, ZrCoreAb switches one part of the view off at a time for 5 s, everything on for 5 s between, and
 # logs which. Nothing is streamed, as when it was seen. The summary pairs each part's seconds with the all-on ones at
 # the same GPU clock (MHz; App= time follows it).
 core_ab() {
-    local secs="${1:-180}" out
+    local secs="${1:-300}" out
     out="$root/logs/core-ab-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$out"
     adb logcat -T 1 -s VrApi:I Unity:I >"$out/vrapi.log" 2>&1 &
@@ -659,7 +659,7 @@ case "${1:-help}" in
     budget-report) budget_summary "${2:?usage: ./dev.sh budget-report logs/budget-<time>}" ;;
     hub-ab) hub_ab "${2:-90}" ;;
     hub-ab-report) hub_ab_summary "${2:?usage: ./dev.sh hub-ab-report logs/multi-<time>}" ;;
-    core-ab) core_ab "${2:-180}" ;;
+    core-ab) core_ab "${2:-300}" ;;
     core-ab-report) core_ab_summary "${2:?usage: ./dev.sh core-ab-report logs/core-ab-<time>}" ;;
     look) shift && look "$@" ;;
     hub-bake) shift && hub_bake "$@" ;;
@@ -699,9 +699,9 @@ usage: ./dev.sh <command>
                   each; its cost in app GPU time per GPU clock level, draws, triangles, stale frames and stalls
   hub-ab-report <dir>
                   the summary again, from that run's logs
-  core-ab [secs]  P8: nothing streamed, for secs (default 180) while the Hub's core loses one part at a time (grooves,
-                  glint, parallax, tiled surfaces, flares, orb, ring lights, rings), 5 s each with all on between;
-                  each part's app GPU time per GPU clock. Look straight down into the core, still
+  core-ab [secs]  P8: nothing streamed, for secs (default 300) while the view into the Hub's core loses one part at
+                  a time (ZrCoreAb's list), 5 s each with all on between; each part's app GPU time per GPU clock.
+                  Look straight down into the core, still
   core-ab-report <dir>
                   the summary again, from that run's logs
   hub-bake [draft] [Object=size]...

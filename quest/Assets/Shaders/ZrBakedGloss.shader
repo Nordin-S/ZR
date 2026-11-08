@@ -45,6 +45,11 @@ Shader "zr/BakedGloss"
         _SurfaceSpecular ("Tile reflection strength", Range(0, 2)) = 1
         _RoughMin ("Tiles: roughness at least", Range(0, 1)) = 0
         _Grooves ("Tiles: turned grooves: period (m), bend (0 off), centre (world x, z)", Vector) = (0, 0, 0, 0)
+        _GrooveTex ("Tiles: the grooves' profile by radius (made by ZrHubPlatformImport for _Grooves' period)", 2D) = "grey" {}
+        _GrooveRange ("Tiles: the radius _GrooveTex spans (m; 0: worked out per pixel)", Float) = 0
+        _Plain ("Tiles: a tile that is one colour all over, as constants (1) instead of sampled (0)", Float) = 0
+        _PlainColor ("Tiles: that colour (linear) and roughness (A)", Color) = (0, 0, 0, 0)
+        _PlainMetal ("Tiles: its metallic", Float) = 0
         _GlintAt ("Tiles: a light's glint, from (world)", Vector) = (0, 0, 0, 0)
         _GlintColor ("Tiles: the glint's colour and strength (0 off)", Color) = (0, 0, 0, 0)
         [Toggle(_REALTIME)] _Realtime ("Tiles lit by realtime lights (test)", Float) = 0
@@ -73,6 +78,7 @@ Shader "zr/BakedGloss"
             TEXTURE2D(_Detail); SAMPLER(sampler_Detail);
             TEXTURE2D_ARRAY(_SurfaceColor); SAMPLER(sampler_SurfaceColor);
             TEXTURE2D_ARRAY(_SurfaceData);
+            TEXTURE2D(_GrooveTex); SAMPLER(sampler_GrooveTex);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -98,6 +104,10 @@ Shader "zr/BakedGloss"
                 half _SurfaceSpecular;
                 half _RoughMin;
                 float4 _Grooves;
+                float _GrooveRange;
+                half _Plain;
+                half4 _PlainColor;
+                half _PlainMetal;
                 half _Ambient;
                 float4 _GlintAt;
                 half4 _GlintColor;
@@ -165,32 +175,52 @@ Shader "zr/BakedGloss"
             // n already carries the detail tile's bend; the tile's own bends it further.
             half4 Tiled(Varyings i, half3 baked, half3 n, half3 view, half wear)
             {
-                float2 uv = i.uvSurface / dot(i.kind, _SurfaceSize.xyz);
-                float slice = dot(i.kind, _SurfaceSlice.xyz);
-                half4 c = SAMPLE_TEXTURE2D_ARRAY(_SurfaceColor, sampler_SurfaceColor, uv, slice);
-                half4 s = SAMPLE_TEXTURE2D_ARRAY(_SurfaceData, sampler_SurfaceColor, uv, slice);
-                // The tile's tangent frame from how its UVs change across the screen: exact for any face's mapping,
-                // mirrored by the FBX's axis change or not, with no tangents to export.
                 float3 face = normalize(i.normalWS);
-                float3 dp1 = ddx(i.positionWS), dp2 = ddy(i.positionWS);
-                float2 duv1 = ddx(uv), duv2 = ddy(uv);
-                float3 p2 = cross(dp2, face), p1 = cross(face, dp1);
-                float3 st = p2 * duv1.x + p1 * duv2.x;
-                float3 sb = p2 * duv1.y + p1 * duv2.y;
-                float scale = rsqrt(max(max(dot(st, st), dot(sb, sb)), 1e-12));
-                half2 bend = (s.rg * 2 - 1) * dot(i.kind, _SurfaceNormal.xyz);
-                n = normalize(n + (st * bend.x + sb * bend.y) * scale);
+                half4 c, s;
+                // The core's rings' tile (Black Opaque Glass) is one colour all over with a flat normal: its two array
+                // fetches and the tangent frame below cost ~1.8 ms looking down into the core (core-ab, 2026-11-08),
+                // to arrive at constants.
+                [branch] if (_Plain > 0)
+                {
+                    c = _PlainColor;
+                    s = half4(0.5, 0.5, _PlainMetal, 0);
+                }
+                else
+                {
+                    float2 uv = i.uvSurface / dot(i.kind, _SurfaceSize.xyz);
+                    float slice = dot(i.kind, _SurfaceSlice.xyz);
+                    c = SAMPLE_TEXTURE2D_ARRAY(_SurfaceColor, sampler_SurfaceColor, uv, slice);
+                    s = SAMPLE_TEXTURE2D_ARRAY(_SurfaceData, sampler_SurfaceColor, uv, slice);
+                    // The tile's tangent frame from how its UVs change across the screen: exact for any face's
+                    // mapping, mirrored by the FBX's axis change or not, with no tangents to export.
+                    float3 dp1 = ddx(i.positionWS), dp2 = ddy(i.positionWS);
+                    float2 duv1 = ddx(uv), duv2 = ddy(uv);
+                    float3 p2 = cross(dp2, face), p1 = cross(face, dp1);
+                    float3 st = p2 * duv1.x + p1 * duv2.x;
+                    float3 sb = p2 * duv1.y + p1 * duv2.y;
+                    float scale = rsqrt(max(max(dot(st, st), dot(sb, sb)), 1e-12));
+                    half2 bend = (s.rg * 2 - 1) * dot(i.kind, _SurfaceNormal.xyz);
+                    n = normalize(n + (st * bend.x + sb * bend.y) * scale);
+                }
                 // Fine grooves turned into the tops round the core's centre, two sizes, their depth changing from one
                 // to the next, so a ring reads as several narrower ones (2026-11-04, the user's call). Each fades out
-                // before it is too fine for the screen, where it would only shimmer.
+                // before it is too fine for the screen, where it would only shimmer. The profile by radius is a
+                // texture, its mips doing the fading: worked out per pixel it cost ~1 ms looking down into the core
+                // (core-ab, 2026-11-08).
                 [branch] if (_Grooves.y > 0)
                 {
                     float2 d = i.positionWS.xz - _Grooves.zw;
                     float r = length(d);
                     half2 outward = d / max(r, 1e-3);
-                    float p1 = r / _Grooves.x, p2 = p1 * 2.71;
-                    half g = sin(p1 * 6.2832) * (0.55 + 0.45 * sin(r * 17.3)) * saturate(1.5 - 2 * fwidth(p1))
-                           + 0.6 * sin(p2 * 6.2832 + 1.3) * (0.5 + 0.5 * sin(r * 7.1 + 2)) * saturate(1.5 - 2 * fwidth(p2));
+                    half g;
+                    [branch] if (_GrooveRange > 0)
+                        g = (SAMPLE_TEXTURE2D(_GrooveTex, sampler_GrooveTex, float2(r / _GrooveRange, 0.5)).r * 2 - 1) * 1.6;
+                    else
+                    {
+                        float p1 = r / _Grooves.x, p2 = p1 * 2.71;
+                        g = sin(p1 * 6.2832) * (0.55 + 0.45 * sin(r * 17.3)) * saturate(1.5 - 2 * fwidth(p1))
+                          + 0.6 * sin(p2 * 6.2832 + 1.3) * (0.5 + 0.5 * sin(r * 7.1 + 2)) * saturate(1.5 - 2 * fwidth(p2));
+                    }
                     half top = saturate(face.y * 2 - 1);
                     n = normalize(n + half3(outward.x, 0, outward.y) * g * _Grooves.y * top);
                 }
