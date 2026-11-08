@@ -60,7 +60,9 @@ This is the user's daily-driver laptop (Omarchy + Hyprland + NVIDIA).
   `multi-report <dir>` (that summary again), `budget [secs]` (P8 performance budget: the app steps through draw
   call, triangle and shading loads at 90 Hz; run `multi 6` alongside; see `docs/QUEST-BUDGET.md`),
   `budget-report <dir>`, `hub-ab [secs]` (P6 W5: `multi 6` while the open wrist hub is drawn and hidden by turns,
-  5 s each, the user holding it still; its cost per GPU clock), `hub-ab-report <dir>`,
+  5 s each, the user holding it still; its cost per GPU clock), `hub-ab-report <dir>`, `core-ab [secs]` (P8:
+  nothing streamed, the Hub's core loses one part at a time, 5 s each with all on between, while the user looks
+  straight down into it; each part's app GPU cost per GPU clock), `core-ab-report <dir>`,
   `look [all|editor|quest|blender|eye] [env]` (an environment's viewpoints from `Assets/Environments/<env>/Look.txt`
   rendered in the editor at Quest quality, on the headset by `ZrLook`, and path-traced in Blender; side by side with
   the reference plus numbers and a shimmer map, in `logs/look-<time>/`; `eye` is the headset's current view). Use it
