@@ -33,6 +33,9 @@ static class Tests
         PettedWhileStroked();
         StrokingWakesAndInterrupts();
         PokeMakesPlayful();
+        IntentsTakeOver();
+        GesturesCutIntents();
+        IntentsEnd();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -349,6 +352,73 @@ static class Tests
         Check("a poke adds play", m.Play >= before + ZrPetMind.PokePlay - 0.01f);
         m.Think(Tick, s);
         Check("poked again, it plays", m.Current == B.Play, $"{m.Current} play {m.Play}");
+    }
+
+    static void IntentsTakeOver()
+    {
+        var m = new ZrPetMind();
+        m.Notice();
+        Check("investigates the event first", Run(m, Near(), 0.4f) == B.Investigate);
+        m.Intend(B.Intent, 5, false);
+        Check("the intent answering it takes over", Run(m, Near(), 0.4f) == B.Intent);
+        var far = Near();
+        far.UserDistance = 3;
+        Check("and holds while the user walks off", Run(m, far, 2) == B.Intent);
+        var w = new ZrPetMind();
+        w.Restore(0.1f, 0.3f, 0.5f, 0.3f, B.Sleep);
+        w.Intend(B.Play, 4, true);
+        Check("told to play, it gets up and plays", Run(w, Near(), 0.4f) == B.Play);
+        Check("told to play, it is still playing near the end", Run(w, Near(), 3) == B.Play);
+        var g = new ZrPetMind();
+        Run(g, Near(), 1);
+        var back = Near();
+        back.Returned = true;
+        Run(g, back, 0.2f);
+        g.Intend(B.Intent, 5, false);
+        Check("a greeting isn't cut by an intent", Run(g, Near(), 1) == B.Greet);
+    }
+
+    static void GesturesCutIntents()
+    {
+        var m = new ZrPetMind();
+        m.Intend(B.Intent, 10, false);
+        Run(m, Near(), 1);
+        var c = Near();
+        c.Beckoned = true;
+        Check("called mid-intent, it comes", Run(m, c, 0.2f) == B.Come);
+        Check("the intent was cut", m.EndedIntent() == "cut" && !m.Intending);
+        Check("read once", m.EndedIntent() == null);
+        var p = new ZrPetMind();
+        p.Intend(B.Intent, 10, false);
+        Run(p, Near(), 1);
+        var s = Near();
+        s.Stroked = true;
+        Check("stroked mid-intent, it is petted", Run(p, s, 0.4f) == B.Petted && p.EndedIntent() == "cut");
+    }
+
+    static void IntentsEnd()
+    {
+        var m = new ZrPetMind();
+        m.Intend(B.Intent, 3, false);
+        Run(m, Near(), 1);
+        m.Finished(B.Intent);
+        Check("a step done says so", m.EndedIntent() == "done" && Run(m, Near(), 0.4f) == B.Rest);
+        var t = new ZrPetMind();
+        t.Intend(B.Intent, 2, false);
+        Check("a step past its time expires", Run(t, Near(), 2.6f) == B.Rest && t.EndedIntent() == "expired");
+        var b = new ZrPetMind();
+        b.Intend(B.Explore, 2, true);
+        Run(b, Near(), 2.6f);
+        Check("a behaviour told is done at its time", b.EndedIntent() == "done");
+        var w = new ZrPetMind();
+        w.Intend(B.Intent, 2, true);
+        Check("a look or a wait is done at its time", Run(w, Near(), 2.6f) == B.Rest && w.EndedIntent() == "done");
+        var l = new ZrPetMind();
+        l.Intend(B.Intent, 60, false);
+        Check("an intent lasts at most IntentMost", Run(l, Near(), ZrPetMind.IntentMost + 0.5f) == B.Rest);
+        var r = new ZrPetMind();
+        r.Restore(0.5f, 0.3f, 0.5f, 0.3f, B.Intent);
+        Check("restored mid-intent, it rests", r.Current == B.Rest);
     }
 
     static void Check(string what, bool ok, string detail = "")

@@ -9,10 +9,14 @@ mod keymap;
 mod layout;
 mod notifications;
 mod nvenc;
+mod ollama;
 mod policy;
 mod probe;
+mod router;
+mod routes;
 mod scene;
 mod secure;
+mod small;
 mod stats;
 mod status;
 mod stream;
@@ -49,9 +53,15 @@ fn main() -> anyhow::Result<()> {
         ["point", target, u, v, "click"] => input::point(target, u.parse()?, v.parse()?, true),
         ["type", target, text] => input::type_into(target, text),
         ["keys", target, combos @ ..] if !combos.is_empty() => input::keys_into(target, combos),
+        ["route-label"] => routes::label(100),
+        ["route-label", n] => routes::label(n.parse()?),
+        ["route-eval"] => routes::eval(),
+        ["route-bench"] => routes::bench(60, None),
+        ["route-bench", secs] => routes::bench(secs.parse()?, None),
+        ["route-bench", secs, "--ab", turn] => routes::bench(secs.parse()?, Some(turn.parse()?)),
         _ => {
             eprintln!(
-                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream [<identifier|app_id>...] [--port N]\n       zr-host point <identifier|app_id> <u> <v> [click]\n       zr-host type <identifier|app_id> <text>\n       zr-host keys <identifier|app_id> <combo>...\n       zr-host pair"
+                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream [<identifier|app_id>...] [--port N]\n       zr-host point <identifier|app_id> <u> <v> [click]\n       zr-host type <identifier|app_id> <text>\n       zr-host keys <identifier|app_id> <combo>...\n       zr-host pair\n       zr-host route-label [n]\n       zr-host route-eval\n       zr-host route-bench [secs] [--ab secs]"
             );
             std::process::exit(2);
         }

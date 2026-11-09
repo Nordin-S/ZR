@@ -725,6 +725,39 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         GPU clock, main thread p95, draws, triangles) and `./dev.sh pet-way` (the pet's episodes over minutes of
         work: in the line, by the feet, inside the ledge). Still to measure on the headset: N1-N4, N6.)
   - [ ] Slice 2: router (local embeddings) and small LLM (qwen3.5 via Ollama) between Claude's turns (R1-R4)
+        (Built 2026-11-08, not yet on the headset. zr-host routes every desktop event and what the headset perceives
+        (a call, a stroke, a poke, a look of a second, the user back; COMPANION_EVENT `perceived`) through `router.rs`:
+        `nomic-embed-text` on what happened, nearest labelled examples (mean of the best two per route), one route up
+        under a margin fitted by leaving each example out; Ollama down or over 250 ms, the fixed table. Each event is
+        logged with its route, scores and text (`companions.db` v2, which also holds the examples, each with who added
+        it); one routed `ignore` doesn't reach the headset. The state line was dropped from what is matched: on the
+        seeds, left out in turn, whole sentences routed 12/40 right, the event alone 25/42 (ARCHITECTURE decisions,
+        Companion router); the 37 state-free seeds now 28/37 (7 misses up, 2 down), the misses app names it can't
+        place until labelled. `small.rs`: qwen3.5:0.8b, think off, a per-event JSON schema of the five intents, one call
+        at a time, coalesced, dropped after 1.5 s; its intent to the headset (COMPANION `intent`), which carries out
+        that one step (ZrPetMind Intent: takes over from what scores below Come, any gesture cuts it; ZrPet `Act`) and
+        reports done, cut, expired or refused. Events routed `claude` are logged only, until slice 3. Tests: 68 host
+        (router, schema, store), 76 for the mind (11 new on intents). Checked on the laptop without streams: a test
+        window like a game's routed `small` in 51 ms and the LLM answered `ears_perk` in 640 ms; its closing went
+        `ignore`, notifications from `claude` and an unknown app `claude`. `route-bench 60`, no streams: router p50 12.5
+        ms, p95 32.8; LLM 29/29 valid, p50 545 ms, p95 618. In the editor's play mode, intents injected: go to the user,
+        a play bow and play for 4 s done, a look at the rail done at its time, an unknown one refused. The LLM's
+        choices are valid but bland (mostly a look at the user; a play bow at music or a game). `./dev.sh router-ab` on the
+        headset the same night (`logs/router-ab-20261108-233924`; the Unity editor open), the bench routing every 250 ms
+        and asking the LLM every 2 s (busy 43% of the time, far above real events): R1 router p50 23.0 ms, p95 56.6
+        (max 137), a pass; R3 55/55 valid, p50 869 ms, p95 1004, a pass; R4 the streams 58-59 fps off and 51-55 on,
+        10.1% lost (worst window 11.2%), a miss against 5%; the headset 86-90 fps either way, its one drop (35 fps for 5
+        s) in a load-off turn. The embeddings were then tried on the CPU (24 ms there with nothing else running; the LLM
+        on the CPU took 2.2 s, so it stays on the GPU) and run again with the editor closed
+        (`logs/router-ab-20261108-235327`): R1 p50 55.3 ms, p95 160 (max 277), a miss, so they went back to the GPU; R3
+        55/55 valid, p95 1001 ms; R4 the streams 59.3-59.7 fps off and 53.9-55.5 on, 8.1% lost (worst 9.2%), still a
+        miss and now nearly all the LLM's (the router's share of the first run's 10% was small, the editor's unknown);
+        the headset 89.7-90 fps either way, again one hitch of a second (53 fps), this time in a load-on turn, nothing
+        logged by it. At the bench's rate the LLM is busy 43% of the time, so each call costs the streams about a fifth
+        of their frames while it runs (~0.9 s), roughly 60 to 49 fps. R4 accepted as it stands (the user's call,
+        2026-11-09): real events reach the LLM a few times an hour, not every 2 s, so the average cost is well under
+        1%, but each call is still a dip on every panel; left open in the polish pass. Still to measure: R2 after labelling 100+ real events (`./dev.sh route-label`, then `route-eval`),
+        and the intents on the headset)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
   - [ ] Slice 5: the avatar, its own spec
@@ -808,6 +841,11 @@ Once the phases are through, go back over every part and refine it. Collected as
   wrist hub (P6 hands slice 3); the console and the panel-side UI haven't
 - Stray pinch clicks while typing on the laptop with hands tracked: the W2 typing run (P6 hands slice 2) made 10
   clicks wherever the ray happened to point. Not a false summon, so outside W2, but a click into a window
+- Each small-LLM call (P9 companions slice 2) dips every stream from ~60 to ~49 fps for its ~0.9 s on the GPU
+  (`dev.sh router-ab`, 2026-11-08: 8.1% lost at a call every 2 s; R4 accepted at real event rates, unmeasured
+  there). Worth fixing if the dips show in use, or if Claude's turns (slice 3) make calls more frequent. To try: a
+  shorter persona and fewer output tokens (schema decoding costs ~25 ms a token), a smaller context (`num_ctx`), the
+  call held back while a panel is being worked; then `route-bench` at a realistic rate to measure R4 there
 - No look capture of the wrist hub's final look: the one kept for W6 (`logs/look-20261106-205626/`) is from before
   the dust in the funnel and the dropped orbits, motes and globe
 

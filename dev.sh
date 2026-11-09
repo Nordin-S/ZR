@@ -763,6 +763,101 @@ pet_way_summary() {
 
 # Cloudflare WARP (the user's own) routes and firewalls the home network into its tunnel, so the laptop can't reach
 # the Quest over Wi-Fi while it's connected. Off for Wi-Fi sessions, on again after.
+# Companions R1, R3 and R4 (slice 2): multi 6 for secs while `zr-host route-bench` routes an event every 250 ms
+# and asks the small LLM every 2 s (far more than events come), by turns of 20 s on and off. Each turn is printed
+# with its host time and written into the headset's log, so the summary splits the streams' fps (zr-host's 5 s
+# reports, timestamped here) and the headset's frames by turn. The bench's own latencies are R1 and R3 under load.
+router_ab() {
+    local secs="${1:-240}" turn=20 out
+    out="$root/logs/router-ab-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$out"
+    # Starts once the streams are up; stops a little before multi does.
+    (
+        sleep 20
+        "$root/host/target/release/zr-host" route-bench "$((secs - 30))" --ab "$turn" 2>&1 | while IFS= read -r line; do
+            printf '%s\n' "$line"
+            [[ "$line" == "route-bench: load "* ]] && adb shell log -t Unity "'zr: $line'" >/dev/null 2>&1
+        done
+    ) >"$out/bench.log" &
+    local bench=$!
+    # zr-host's log with each line's host time, from the multi run's own log once it exists.
+    (
+        local dir="" t0=$SECONDS
+        while [[ -z "$dir" ]] && ((SECONDS - t0 < 30)); do
+            sleep 1
+            dir="$(find "$root/logs" -maxdepth 1 -name 'multi-*' -newer "$out" | sort | tail -1)"
+        done
+        [[ -n "$dir" ]] || exit 0
+        echo "$dir" >"$out/multi-dir"
+        tail -F "$dir/host.log" 2>/dev/null | while IFS= read -r line; do printf '%s %s\n' "$EPOCHREALTIME" "$line"; done
+    ) >"$out/host-ts.log" &
+    local stamp=$!
+    multi 6 "$secs"
+    kill "$bench" "$stamp" 2>/dev/null || true
+    pkill -P "$stamp" 2>/dev/null || true
+    wait "$bench" 2>/dev/null || true
+    router_ab_summary "$out"
+}
+
+router_ab_summary() {
+    local out="$1" dir
+    dir="$(cat "$out/multi-dir" 2>/dev/null || true)"
+    echo "== router A/B in $out${dir:+ (streams: $dir)}"
+    { grep -E "^R[13] |failed" "$out/bench.log" || true; } | sed 's/^/  /'
+    python3 -I - "$out/bench.log" "$out/host-ts.log" "${dir:+$dir/vrapi.log}" <<'PY'
+import re, sys
+bench, host, vrapi = sys.argv[1:4]
+turns = [(int(m.group(2)) / 1000, m.group(1) == "on")
+         for m in re.finditer(r"route-bench: load (on|off) (\d+)", open(bench).read())]
+if not turns:
+    sys.exit("no load turns in the bench log (did route-bench start?)")
+def state(t, span=0.0):
+    # The turn t lies in, if [t - span, t] is wholly inside one; turns end 20 s after the last.
+    for (a, on), nxt in zip(turns, turns[1:] + [(turns[-1][0] + 20, None)]):
+        if a <= t - span and t <= nxt[0]:
+            return on
+    return None
+fps = {True: {}, False: {}}
+for line in open(host):
+    m = re.match(r"([\d.]+) (\[[^]]+\]) ([\d.]+) fps", line)
+    if m:
+        on = state(float(m.group(1)), 5.0)  # a report covers the 5 s before it
+        if on is not None:
+            fps[on].setdefault(m.group(2), []).append(float(m.group(3)))
+mean = lambda v: sum(v) / len(v) if v else float("nan")
+print("streams, fps per window with the load off / on (5 s reports wholly in a turn):")
+cost = []
+for w in sorted(set(fps[True]) | set(fps[False])):
+    off, on = mean(fps[False].get(w, [])), mean(fps[True].get(w, []))
+    cost.append((off - on) / off * 100 if off == off and on == on and off else float("nan"))
+    print(f"  {w} {off:5.1f} / {on:5.1f}  ({len(fps[False].get(w, []))} / {len(fps[True].get(w, []))} reports)")
+ok = [c for c in cost if c == c]
+print(f"R4 streams: {mean(ok):.1f}% fps lost with the load on, worst window {max(ok, default=float('nan')):.1f}% (criterion <= 5%)")
+if vrapi:
+    on = None
+    sec = {True: [], False: []}
+    stale = {True: 0, False: 0}
+    for line in open(vrapi, errors="replace"):
+        m = re.search(r"zr: route-bench: load (on|off)", line)
+        if m:
+            on = m.group(1) == "on"
+            skip = 2  # VrApi's line reports the second before it
+            continue
+        f = re.search(r"FPS=(\d+)/(\d+)", line)
+        if f and on is not None:
+            if skip:
+                skip -= 1
+                continue
+            sec[on].append(int(f.group(1)))
+            s = re.search(r"Stale=(\d+)", line)
+            stale[on] += int(s.group(1)) if s else 0
+    for k, name in ((False, "off"), (True, "on")):
+        v = sec[k]
+        print(f"headset, load {name}: fps avg {mean(v):.1f}, min {min(v, default=0)}, stale {stale[k]} in {len(v)} s")
+    print("R4 headset: criterion no frames lost to the load (fps and stale alike on and off)")
+PY
+}
+
 warp() {
     case "${1:-status}" in
         off) warp-cli --accept-tos disconnect ;;
@@ -806,6 +901,10 @@ case "${1:-help}" in
     pet-ab) pet_ab "${2:-120}" ;;
     pet-ab-report) pet_ab_summary "${2:?usage: ./dev.sh pet-ab-report logs/pet-ab-<time>}" ;;
     pet-way) pet_way "${2:-10}" ;;
+    router-ab) router_ab "${2:-240}" ;;
+    router-ab-report) router_ab_summary "${2:?usage: ./dev.sh router-ab-report logs/router-ab-<time>}" ;;
+    route-label) "$root/host/target/release/zr-host" route-label "${2:-100}" ;;
+    route-eval) "$root/host/target/release/zr-host" route-eval ;;
     pet-way-report) pet_way_summary "${2:?usage: ./dev.sh pet-way-report logs/pet-way-<time>}" ;;
     pair) pair ;;
     wifi) wifi ;;
@@ -843,6 +942,14 @@ usage: ./dev.sh <command>
   pet-way [min]   companions N2: the app's log while you work panels for min (default 10); the pet's longest time in
                   the line to the working panel, and any by your feet or inside the core's ledge
   pet-way-report <dir>
+                  the summary again, from that run's logs
+  route-label [n]  companions R2: label up to n (default 100) texts the router routed, newest first, each label a
+                  router example (zr-host route-label)
+  route-eval      companions R2: each labelled text routed with its own left out; accuracy, misses up and down
+  router-ab [secs]
+                  companions R1, R3, R4: multi 6 for secs (default 240) while the router and the small LLM are
+                  called hard by turns of 20 s; stream fps and headset frames per turn, router and LLM latency
+  router-ab-report <dir>
                   the summary again, from that run's logs
   budget-report <dir>
                   the summary again, from a budget run's logs

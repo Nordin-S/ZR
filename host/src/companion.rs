@@ -6,8 +6,13 @@
 //!
 //! Desktop events carry the app_id and nothing else of a window or notification: no title, summary or body.
 //! Windows and notifications the policy denies never get this far.
+//!
+//! Slice 2: every desktop event and everything the headset perceives (gestures at the pet, the user coming back)
+//! goes through the router first (router.rs), logged with its route, scores and the text it was routed by; a
+//! desktop event the router ignores doesn't reach the headset, and one routed `small` comes back from the small
+//! LLM as an intent the headset carries out (small.rs).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -16,6 +21,7 @@ use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+use crate::router::{self, Decision, Example, Pending, Route};
 use crate::windows::{self, Change};
 use crate::wl::monotonic_ns;
 use crate::{environment, notifications, status, theme};
@@ -32,6 +38,10 @@ pub struct Companions {
     subscribers: Vec<Sender<String>>,
     /// When each desktop event went out (host ns), to time the pet's reaction to it (N3).
     sent: HashMap<i64, u64>,
+    /// Where events go to be routed; None until `route` starts the router (and in tests), then the fixed table.
+    router: Option<Sender<Pending>>,
+    /// The pet's state as last saved, for the router's state line.
+    last: Value,
 }
 
 /// `$XDG_STATE_HOME/zr/companions.db`, or `~/.local/state/zr/companions.db`.
@@ -61,11 +71,23 @@ impl Companions {
     }
 
     fn with(db: Option<Connection>) -> Self {
-        Self {
+        let mut c = Self {
             db,
             subscribers: Vec::new(),
             sent: HashMap::new(),
-        }
+            router: None,
+            last: Value::Null,
+        };
+        c.last = c
+            .state_message()
+            .and_then(|m| serde_json::from_str(&m).ok())
+            .unwrap_or(Value::Null);
+        c
+    }
+
+    /// The file itself, for the router's tools (`zr-host route-label` and the like).
+    pub fn file() -> anyhow::Result<Connection> {
+        Self::connect(&path().context("no HOME or XDG_STATE_HOME")?)
     }
 
     fn connect(path: &Path) -> anyhow::Result<Connection> {
@@ -73,6 +95,9 @@ impl Companions {
             std::fs::create_dir_all(dir)?;
         }
         let db = Connection::open(path).with_context(|| path.display().to_string())?;
+        // zr-host and the router's tools write to it at once.
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.busy_timeout(std::time::Duration::from_secs(2))?;
         migrate(&db)?;
         Ok(db)
     }
@@ -125,12 +150,68 @@ impl Companions {
         self.subscribers.retain(|s| s.send(message.clone()).is_ok());
     }
 
-    /// A desktop event: logged, then sent to the headset with when it went out.
+    /// Routes every event from now on (router.rs), on threads of the router's own.
+    pub fn route(shared: &Shared) {
+        let tx = router::start(shared.clone());
+        shared.lock().unwrap().router = Some(tx);
+    }
+
+    /// A desktop event, to the router; without one, by the fixed table.
     pub fn desktop(&mut self, kind: &str, body: Value) {
+        self.event("desktop", kind, body);
+    }
+
+    fn event(&mut self, source: &'static str, kind: &str, body: Value) {
+        let pending = Pending {
+            source,
+            kind: kind.to_string(),
+            body,
+        };
+        let pending = match &self.router {
+            Some(r) => match r.send(pending) {
+                Ok(()) => return,
+                Err(mpsc::SendError(p)) => p,
+            },
+            None => pending,
+        };
+        let text = format!(
+            "{}. {}",
+            router::describe(kind, &pending.body),
+            self.state_line()
+        );
+        let route = router::fallback(source);
+        let d = Decision {
+            route,
+            nearest: route,
+            scores: [0.0; 4],
+            margin: 0.0,
+            ms: 0.0,
+            fallback: Some("no router".into()),
+        };
+        self.routed(source, kind, pending.body, &text, &d);
+    }
+
+    /// A routed event: logged with its route, and a desktop event not ignored sent on to the headset with when it
+    /// went out. Its id in the log (0 if not logged).
+    pub fn routed(
+        &mut self,
+        source: &str,
+        kind: &str,
+        mut body: Value,
+        text: &str,
+        d: &Decision,
+    ) -> i64 {
+        let forward = source == "desktop" && d.route != Route::Ignore;
         let sent_ns = monotonic_ns();
-        let mut body = body;
-        body["sent_ns"] = json!(sent_ns);
-        let id = self.log("desktop", kind, &body).unwrap_or(0);
+        if forward {
+            body["sent_ns"] = json!(sent_ns);
+        }
+        let id = self
+            .log_routed(source, kind, &body, Some((text, d)))
+            .unwrap_or(0);
+        if !forward {
+            return id;
+        }
         if id > 0 {
             self.sent.insert(id, sent_ns);
         }
@@ -141,17 +222,148 @@ impl Companions {
             }
         }
         self.broadcast(message.to_string());
+        id
     }
 
     fn log(&self, source: &str, kind: &str, body: &Value) -> Option<i64> {
+        self.log_routed(source, kind, body, None)
+    }
+
+    fn log_routed(
+        &self,
+        source: &str,
+        kind: &str,
+        body: &Value,
+        routed: Option<(&str, &Decision)>,
+    ) -> Option<i64> {
         let db = self.db.as_ref()?;
         db.execute(
-            "INSERT INTO events (at, source, kind, body) VALUES (?1, ?2, ?3, ?4)",
-            params![unix_ms(), source, kind, body.to_string()],
+            "INSERT INTO events (at, source, kind, body, route, scores, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                unix_ms(),
+                source,
+                kind,
+                body.to_string(),
+                routed.map(|(_, d)| d.route.name()),
+                routed.map(|(_, d)| d.json().to_string()),
+                routed.map(|(t, _)| t),
+            ],
         )
         .inspect_err(|e| println!("companions: event not logged: {e}"))
         .ok()?;
         Some(db.last_insert_rowid())
+    }
+
+    /// Merges `patch` into a logged event's outcome.
+    pub fn note(&self, id: i64, patch: Value) {
+        if let Some(db) = &self.db {
+            let _ = db
+                .execute(
+                    "UPDATE events SET outcome = json_patch(coalesce(outcome, '{}'), ?1) WHERE id = ?2",
+                    params![patch.to_string(), id],
+                )
+                .inspect_err(|e| println!("companions: outcome not logged: {e}"));
+        }
+    }
+
+    /// The small LLM's intent for event `event`: logged with the prompt it answered, then sent to the headset to
+    /// carry out (with the event's window, for a target `event`).
+    pub fn intend(
+        &mut self,
+        event: i64,
+        kind: &str,
+        body: &Value,
+        intent: Value,
+        ms: f64,
+        prompt: &str,
+    ) {
+        let mut logged = intent.clone();
+        logged["event"] = json!(event);
+        logged["ms"] = json!(ms);
+        logged["model"] = json!(crate::small::MODEL);
+        logged["prompt"] = json!(prompt);
+        let id = self.log("small", "intent", &logged).unwrap_or(0);
+        self.note(
+            event,
+            json!({"small": "intent", "intent": id, "small_ms": ms}),
+        );
+        let mut message = intent;
+        message["type"] = json!("intent");
+        message["id"] = json!(id);
+        message["event"] = json!(event);
+        message["on"] = json!(kind);
+        if let Some(w) = body["window"].as_u64() {
+            message["window"] = json!(w);
+        }
+        self.broadcast(message.to_string());
+    }
+
+    /// The router's state line, from the state the headset last sent.
+    pub fn state_line(&self) -> String {
+        router::state_line(&self.last)
+    }
+
+    /// Router examples with an id above `after`, embeddings as stored.
+    pub fn examples_after(&self, after: i64) -> Vec<Example> {
+        let Some(db) = &self.db else {
+            // No file: the seed alone, for this run.
+            if after > 0 {
+                return Vec::new();
+            }
+            return router::seed()
+                .into_iter()
+                .enumerate()
+                .map(|(i, (route, text))| Example {
+                    id: i as i64 + 1,
+                    route,
+                    text,
+                    embedding: None,
+                })
+                .collect();
+        };
+        let rows = db
+            .prepare(
+                "SELECT id, route, text, embedding FROM router_examples WHERE id > ?1 ORDER BY id",
+            )
+            .and_then(|mut q| {
+                q.query_map([after], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<Vec<u8>>>(3)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .inspect_err(|e| println!("companions: can't read router examples: {e}"))
+            .unwrap_or_default();
+        rows.into_iter()
+            .filter_map(|(id, route, text, emb)| {
+                Some(Example {
+                    id,
+                    route: Route::parse(&route)?,
+                    text,
+                    embedding: emb.map(|b| {
+                        b.chunks_exact(4)
+                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                            .collect()
+                    }),
+                })
+            })
+            .collect()
+    }
+
+    pub fn set_embedding(&self, id: i64, v: &[f32]) {
+        if let Some(db) = &self.db {
+            let blob: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+            let _ = db
+                .execute(
+                    "UPDATE router_examples SET embedding = ?1 WHERE id = ?2",
+                    params![blob, id],
+                )
+                .inspect_err(|e| println!("companions: embedding not kept: {e}"));
+        }
     }
 
     /// COMPANION_EVENT from the headset: its state (kept when newer than ours), or a behaviour change, a reaction or
@@ -162,21 +374,40 @@ impl Companions {
         let kind = m["type"]
             .as_str()
             .context("COMPANION_EVENT without a type")?;
-        if kind == "state" {
-            return self.save(&m);
+        match kind {
+            "state" => return self.save(&m),
+            "perceived" => {
+                let what = m["kind"]
+                    .as_str()
+                    .context("perceived without a kind")?
+                    .to_string();
+                self.event("headset", &what, m);
+                return Ok(());
+            }
+            _ => {}
         }
         self.log("headset", kind, &m);
+        if kind == "intent" {
+            // How the headset carried out an intent: done, cut short by the user, or refused.
+            if let Some(id) = m["id"].as_i64().filter(|&i| i > 0) {
+                self.note(id, json!({"outcome": m["outcome"], "at": m["at"]}));
+            }
+            return Ok(());
+        }
         if let Some(event) = m["event"].as_i64().filter(|&e| e > 0) {
             self.react(event, &m);
         }
         Ok(())
     }
 
-    fn save(&self, m: &Value) -> anyhow::Result<()> {
+    fn save(&mut self, m: &Value) -> anyhow::Result<()> {
+        let updated = m["updated"].as_i64().context("state without updated")?;
+        if updated >= self.last["updated"].as_i64().unwrap_or(0) {
+            self.last = m.clone();
+        }
         let Some(db) = &self.db else {
             return Ok(());
         };
-        let updated = m["updated"].as_i64().context("state without updated")?;
         let kind = m["kind"].as_str().context("state without kind")?;
         let name = m["name"].as_str().unwrap_or_default();
         // The persona is Claude's to set (slice 3), so the headset's state leaves it as it is.
@@ -232,6 +463,55 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 2 {
+        // Slice 2: each event's route, the router's scores and the text it routed by; the user's label for it
+        // (`zr-host route-label`); and the router's labelled examples, each with who added it.
+        db.execute_batch(
+            "BEGIN;
+             ALTER TABLE events ADD COLUMN route TEXT;
+             ALTER TABLE events ADD COLUMN scores TEXT;
+             ALTER TABLE events ADD COLUMN text TEXT;
+             ALTER TABLE events ADD COLUMN label TEXT;
+             CREATE TABLE router_examples (
+                 id INTEGER PRIMARY KEY, route TEXT NOT NULL, text TEXT NOT NULL UNIQUE, embedding BLOB,
+                 added_by TEXT NOT NULL, at INTEGER NOT NULL);
+             PRAGMA user_version = 2;
+             COMMIT;",
+        )?;
+    }
+    // The seed is the code's: seeds since dropped from it leave, ones added reach the file, and a text the user
+    // labelled keeps the user's route.
+    let seed = router::seed();
+    let texts: Vec<&str> = seed.iter().map(|(_, t)| t.as_str()).collect();
+    db.execute(
+        "DELETE FROM router_examples WHERE added_by = 'seed' AND text NOT IN (SELECT value FROM json_each(?1))",
+        [serde_json::to_string(&texts).unwrap_or_default()],
+    )?;
+    for (route, text) in seed {
+        db.execute(
+            "INSERT OR IGNORE INTO router_examples (route, text, added_by, at) VALUES (?1, ?2, 'seed', ?3)",
+            params![route.name(), text, unix_ms()],
+        )?;
+    }
+    Ok(())
+}
+
+/// The user's label for a logged event: kept on the event and made a router example (the newest label for a text
+/// wins), with who added it.
+pub fn label(db: &Connection, event: i64, route: Route) -> rusqlite::Result<()> {
+    let text: String = db.query_row("SELECT text FROM events WHERE id = ?1", [event], |r| {
+        r.get(0)
+    })?;
+    db.execute(
+        "UPDATE events SET label = ?1 WHERE id = ?2",
+        params![route.name(), event],
+    )?;
+    // A new row rather than an update, so a running router (which reads rows by id) sees the change.
+    db.execute("DELETE FROM router_examples WHERE text = ?1", [&text])?;
+    db.execute(
+        "INSERT INTO router_examples (route, text, added_by, at) VALUES (?1, ?2, 'user', ?3)",
+        params![route.name(), text, unix_ms()],
+    )?;
     Ok(())
 }
 
@@ -258,7 +538,7 @@ pub fn watch(companions: Shared, windows: &windows::Shared, status: &status::Sha
     std::thread::spawn(move || {
         let mut desk = Desktop::default();
         for w in current {
-            desk.windows.insert(w.id);
+            desk.windows.insert(w.id, w.app_id);
         }
         for (m, s) in modules {
             desk.status(&m, &s);
@@ -284,7 +564,8 @@ enum Source {
 /// notification's id not seen before, media starting or stopping, a new theme or environment.
 #[derive(Default)]
 struct Desktop {
-    windows: HashSet<u32>,
+    /// Each window's app_id, so its closing can say whose it was.
+    windows: HashMap<u32, String>,
     /// The newest notification id seen; None until the first state.
     notified: Option<i64>,
     playing: Option<String>,
@@ -295,15 +576,16 @@ struct Desktop {
 impl Desktop {
     fn window(&mut self, c: &Change) -> Vec<(&'static str, Value)> {
         match c {
-            Change::Open(w) if self.windows.insert(w.id) => {
+            Change::Open(w) if self.windows.insert(w.id, w.app_id.clone()).is_none() => {
                 vec![(
                     "window_opened",
                     json!({"app_id": w.app_id, "window": w.id, "shown": w.shown}),
                 )]
             }
-            Change::Closed(id) if self.windows.remove(id) => {
-                vec![("window_closed", json!({"window": id}))]
-            }
+            Change::Closed(id) => match self.windows.remove(id) {
+                Some(app) => vec![("window_closed", json!({"app_id": app, "window": id}))],
+                None => Vec::new(),
+            },
             _ => Vec::new(),
         }
     }

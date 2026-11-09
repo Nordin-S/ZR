@@ -173,6 +173,24 @@ public class ZrPet : MonoBehaviour
     // look into (asleep, following, greeting, playing) stays up this long.
     const float InvestigateSteps = 0.6f, InvestigateStop = 1f, InvestigateLook = 3, PerkFor = 1.5f;
 
+    // An intent from the host (companions slice 2: the small LLM's, proto/wire.md COMPANION), one step it carries out
+    // with its own body; its id to report how it ended, what it is, and where its target is.
+    long intentId;
+    ZrCompanionMessage intent;
+    int intentWindow;
+    Vector3 intentAt;  // the toast's spot or the rail's point, fixed as it arrives
+    Vector3? intentGoal;  // go_to: where it walks, fixed once picked
+    float intentFor;  // seconds into an emote, or looking once arrived
+    // Going to the user, it stops this far from them; to the event, this far short. Arrived, it looks a moment; an
+    // ear or tail emote lasts EmoteFor, a sound ends the step EmoteFor after.
+    const float GoToUser = 0.9f, GoToLook = 1.5f, EmoteFor = 2;
+
+    // What it perceives goes to the host's router (proto/wire.md, COMPANION_EVENT `perceived`), each kind at most
+    // once per PerceiveEvery seconds: a stroke goes on for a while, a look comes and goes.
+    const float PerceiveEvery = 5;
+    readonly Dictionary<string, float> perceivedAt = new Dictionary<string, float>();
+    bool attendedSent;
+
     Posture posture = Posture.Stand;
     string changing;  // the clip taking it to changingTo
     Posture changingTo;
@@ -362,6 +380,82 @@ public class ZrPet : MonoBehaviour
             thinkAt = 0;
             Debug.Log($"zr: pet noticed {m.kind} ({m.app_id})");
         }
+        else if (m.type == "intent")
+            Intend(m);
+    }
+
+    // An intent from the host: a behaviour of its own for a while, or a step it holds as Intent. A newer one replaces
+    // the one going (reported cut); one it can't carry out is refused.
+    void Intend(ZrCompanionMessage m)
+    {
+        B b = B.Intent;
+        bool known = m.intent == "go_to" || m.intent == "look_at" || m.intent == "emote" || m.intent == "wait" ||
+                     (m.intent == "behave" && System.Enum.TryParse(m.behaviour, true, out b) &&
+                      (b == B.Rest || b == B.Explore || b == B.Play || b == B.Sleep));
+        if (!known)
+        {
+            ReportIntent(m.id, "refused");
+            return;
+        }
+        if (intentId != 0)
+            ReportIntent(intentId, "cut");
+        intentId = m.id;
+        intent = m;
+        intentWindow = m.target == "event" ? m.window : 0;
+        intentAt = m.target == "rail" ? RailPoint() : ToastSpot();
+        intentGoal = null;
+        intentFor = 0;
+        bool timed = m.intent == "behave" || m.intent == "look_at" || m.intent == "wait";
+        mind.Intend(b, timed ? m.seconds : ZrPetMind.IntentMost, timed);
+        thinkAt = 0;
+        Debug.Log($"zr: pet told {m.intent} {m.target}{m.behaviour}{m.emote} {(m.seconds > 0 ? m.seconds + " s" : "")} " +
+                  $"(intent {m.id}, for {m.on} {m.@event})");
+    }
+
+    void ReportIntent(long id, string outcome)
+    {
+        Debug.Log($"zr: pet intent {id} {outcome}");
+        desktop?.SendCompanion(JsonUtility.ToJson(new ZrIntentReport
+        {
+            type = "intent", id = id, outcome = outcome, at = desktop != null ? desktop.HostNow() : 0,
+        }));
+    }
+
+    // Something it perceived, to the host's router.
+    void Perceive(string what)
+    {
+        if (perceivedAt.TryGetValue(what, out float at) && Time.time - at < PerceiveEvery)
+            return;
+        perceivedAt[what] = Time.time;
+        desktop?.SendCompanion(JsonUtility.ToJson(new ZrPetReport
+        {
+            type = "perceived", kind = what, at = desktop != null ? desktop.HostNow() : 0,
+        }));
+    }
+
+    // Where an intent's target is: the user's eyes, the event's place (its window's panel, else the toast's spot), or
+    // the rail's point picked as it came.
+    Vector3 IntentTarget(Vector3 eye)
+    {
+        if (intent == null || intent.target == "user")
+            return eye;
+        if (intent.target == "event")
+        {
+            var panel = intentWindow != 0 && desktop != null ? desktop.PanelOf(intentWindow) : null;
+            return panel != null ? panel.transform.position : intentAt;
+        }
+        return intentAt + Vector3.up * 0.8f;
+    }
+
+    // The walk area's edge straight out from its centre through the pet: by the rail, looking out.
+    Vector3 RailPoint()
+    {
+        Vector3 c = area.transform.position;
+        Vector3 outward = transform.position - c;
+        outward.y = 0;
+        if (outward.sqrMagnitude < 1e-4f)
+            outward = transform.forward;
+        return new Vector3(c.x, area.Floor, c.z) + outward.normalized * (area.radius - RailMargin - 0.05f);
     }
 
     // A behaviour change, or a reaction that isn't one, to the host's event log; `ev` is the desktop event answered.
@@ -652,9 +746,28 @@ public class ZrPet : MonoBehaviour
                 Stroked = Time.time < strokedUntil,
                 Poked = poked,
             };
+            if (beckoned)
+                Perceive("beckoned");
+            if (poked)
+                Perceive("poked");
+            if (s.Stroked)
+                Perceive("stroked");
+            if (returned)
+                Perceive("returned");
+            // Once per look: the user looking at it a second or more.
+            if (s.Attending && !attendedSent)
+                Perceive("attended");
+            attendedSent = s.Attending;
             returned = false;
             beckoned = poked = false;
             var b = mind.Think(ThinkSeconds, s);
+            string ended = mind.EndedIntent();
+            if (ended != null && intentId != 0)
+            {
+                ReportIntent(intentId, ended);
+                intentId = 0;
+                intent = null;
+            }
             long answered = answering;
             answering = 0;
             if (b != was)
@@ -672,13 +785,13 @@ public class ZrPet : MonoBehaviour
                 sniffedFor = 0;
                 // A fresh spot by the user after it has been off doing something of its own; called over, it stays
                 // where it came to.
-                if (was == B.Explore || was == B.Play || was == B.Greet)
+                if (was == B.Explore || was == B.Play || was == B.Greet || was == B.Intent)
                     restAt = null;
                 if (was == B.Come)
                     restAt = transform.position;
                 // Those walk paths of their own (Go), not to the spot: whatever settles next plans afresh, or it walks on
                 // along the old path while it thinks itself headed for the spot.
-                if (was == B.Explore || was == B.Play || was == B.Investigate)
+                if (was == B.Explore || was == B.Play || was == B.Investigate || was == B.Intent)
                     spot = Vector3.positiveInfinity;
                 Say(b == B.Come ? "query" : b == B.Petted ? "content" : b == B.Greet ? "chirp" : b == B.Sleep ? "sigh" : null);
                 Debug.Log($"zr: pet {b.ToString().ToLowerInvariant()} (energy {mind.Energy:F2}, curiosity {mind.Curiosity:F2}, " +
@@ -1073,6 +1186,9 @@ public class ZrPet : MonoBehaviour
                 }
                 break;
             }
+            case B.Intent:
+                wag = Act(user, eye, fromUser);
+                break;
             case B.Petted:
                 // Still under the hand: it stops where it is and sits (lying, it stays down), looks up at the user, ears
                 // back, wagging.
@@ -1111,6 +1227,91 @@ public class ZrPet : MonoBehaviour
         if (Time.time < perkUntil)
             Ears("ears_perk");
         tailWeight = Mathf.MoveTowards(tailWeight, wag ? 1 : 0, Time.deltaTime * 2);
+    }
+
+    // The intent's step (B.Intent): go to its target, look at it, an emote, or wait where it is. A step with an end of
+    // its own says it is done (mind.Finished); the rest last their seconds. True while it wags.
+    bool Act(Vector3 user, Vector3 eye, Vector3 fromUser)
+    {
+        if (intent == null)
+        {
+            mind.Finished(B.Intent);
+            return false;
+        }
+        Vector3 target = IntentTarget(eye);
+        Vector3 ground = new Vector3(target.x, transform.position.y, target.z);
+        string held = posture == Posture.Sit ? "sit" : posture == Posture.Lie || posture == Posture.Sleep ? "lie" : null;
+        switch (intent.intent)
+        {
+            case "go_to":
+            {
+                if (intentGoal == null)
+                {
+                    Vector3 from = transform.position - ground;
+                    from.y = 0;
+                    from = from.sqrMagnitude > 1e-4f ? from.normalized : fromUser;
+                    Vector3 want = intent.target == "user" ? user + fromUser * GoToUser
+                        : intent.target == "event" ? ground + from * InvestigateStop : intentAt;
+                    if (!NavMesh.SamplePosition(want, out var hit, 1.5f, NavMesh.AllAreas))
+                    {
+                        Debug.Log($"zr: pet can't go to {intent.target}: off its walk area");
+                        ReportIntent(intentId, "refused");
+                        intentId = 0;
+                        intent = null;
+                        mind.Finished(B.Intent);
+                        mind.EndedIntent();
+                        return false;
+                    }
+                    intentGoal = hit.position;
+                }
+                Settle(intentGoal.Value, user, Vector3.Distance(transform.position, intentGoal.Value) > 2 ? kind.trotSpeed : kind.walkSpeed);
+                Ears("ears_perk");
+                if (settled && Faced(ground))
+                {
+                    lookAt = target;
+                    if ((intentFor += Time.deltaTime) > GoToLook)
+                        mind.Finished(B.Intent);
+                }
+                return intent.target == "user";
+            }
+            case "look_at":
+                if (agent.hasPath)
+                    agent.ResetPath();
+                pose = Faced(ground) ? held : null;
+                lookAt = target;
+                Ears("ears_perk");
+                return false;
+            case "emote":
+            {
+                if (agent.hasPath)
+                    agent.ResetPath();
+                intentFor += Time.deltaTime;
+                string e = intent.emote;
+                if (e == "play_bow" || e == "stretch" || e == "look_around")
+                {
+                    // A standing clip: up first if sitting or lying (Move), then once through.
+                    pose = e;
+                    if (playing == e && posedFor > kind.Find(e).length)
+                        mind.Finished(B.Intent);
+                    return e == "play_bow";
+                }
+                pose = held;
+                if (e == "ears_perk" || e == "ears_flat")
+                    Ears(e);
+                else if (e != "tail_wag" && intentFor <= Time.deltaTime)
+                    Say(e);
+                if (intentFor > EmoteFor)
+                    mind.Finished(B.Intent);
+                return e == "tail_wag";
+            }
+            default:  // wait
+                if (agent.hasPath)
+                    agent.ResetPath();
+                pose = held;
+                if (Glance())
+                    lookAt = eye;
+                return false;
+        }
     }
 
     // Whether it glances at the user now: for a few seconds every so often, at random, so its head isn't on a beat.

@@ -63,7 +63,9 @@ public class ZrPetState
     }
 }
 
-/// A COMPANION message's fields, whatever its type; a state's own come as ZrPetState.
+/// A COMPANION message's fields, whatever its type; a state's own come as ZrPetState. An intent's: what it is
+/// (`intent`: go_to, look_at, behave, emote, wait), its `target` (user, event, rail), `behaviour`, `emote` and
+/// `seconds` as the intent has them, the event it answers (`event`, of kind `on`, with its `window` if any).
 [Serializable]
 public class ZrCompanionMessage
 {
@@ -71,13 +73,26 @@ public class ZrCompanionMessage
     public long id, sent_ns, updated;
     public int window;
     public bool shown;
+    public string intent, target, behaviour, emote, on;
+    public int seconds;
+    public long @event;
+}
+
+/// COMPANION_EVENT `intent`: how the intent `id` ended: done, cut (a gesture, or a newer intent), expired or
+/// refused.
+[Serializable]
+public class ZrIntentReport
+{
+    public string type, outcome;
+    public long id, at;
 }
 
 /// COMPANION_EVENT: a behaviour change, or a reaction that isn't one (an ear for a desktop event while busy or
-/// asleep). `event` names the desktop event it answers (0: none); `at` is host time (0 until the clock syncs).
+/// asleep), or something it perceived (`perceived`, its `kind`: beckoned, stroked, poked, attended, returned).
+/// `event` names the desktop event it answers (0: none); `at` is host time (0 until the clock syncs).
 [Serializable]
 public class ZrPetReport
 {
-    public string type, from, to;
+    public string type, from, to, kind;
     public long at, @event;
 }

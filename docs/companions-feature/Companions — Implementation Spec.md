@@ -185,16 +185,20 @@ and reconciles on reconnect (the newer wins).
 zr-host, per event, before anything above the behaviour layer sees it.
 
 - **Input:** the event plus a compact state line (environment, where the user is and what they're doing, the pet's
-  behaviour and needs). Built in zr-host after the policy filter, so it can't hold what AI may not see.
+  behaviour and needs). Built in zr-host after the policy filter, so it can't hold what AI may not see. The
+  embedding is of the event alone; the state line is logged with it and goes to the small LLM (changed
+  2026-11-08: with the state line in, the seeds routed worse; ARCHITECTURE decisions, Companion router). What a
+  state changes about an event (asleep, only an ear) is the behaviour layer's.
 - **Routes:** `ignore`, `local` (the behaviour layer handles it; most events), `small` (the small LLM), `claude` (an
   interrupt, or the next digest if not urgent).
 - **v1 method:** `nomic-embed-text` via Ollama, nearest labelled examples per route (mean of the best two), as in the
   2026-11-08 probe (10/10 on a toy set, 30 ms p50). Seed examples are written by hand; every routed event is logged
   with its scores.
 - **Escalation:** when the top route's margin over the next is under a threshold, the event goes one route up
-  (`local` → `small` → `claude`). The threshold is fitted from the log once there are labels, not guessed.
-- **Learning:** Claude's corrections in digests (`route_label`) and the user's become labelled examples. Each
-  addition is logged with who made it.
+  (`ignore` → `local` → `small` → `claude`). The threshold is fitted, not guessed: each example left out in turn,
+  the margin at which misses go up at least as often as down that routes the most right, refitted as labels come.
+- **Learning:** Claude's corrections in digests (`route_label`) and the user's (`zr-host route-label`) become
+  labelled examples. Each addition is logged with who made it.
 - **Laya:** once ≥ 100 real labelled events exist, Laya's `vegaml` with a fitted head (`laya-serve`, Python) is run
   against the embedding router on a held-out set. It replaces it only if it wins on accuracy at the same escalation
   rate, and its p95 fits R1.
@@ -210,6 +214,10 @@ zr-host, per event, before anything above the behaviour layer sees it.
 - It never writes memory. It may propose a hypothesis (logged, for Claude to confirm or drop in a digest).
 - At most one call in flight; events arriving meanwhile are coalesced. A call over 1.5 s is dropped and the event
   goes `local`.
+- The headset carries out the one intent (slice 2; plans of several come with slice 3): a step of its own (go to the
+  user, the event's place or the rail; look at one; an emote; wait) or one of its behaviours for a while (rest,
+  explore, play, sleep). It takes over from what the behaviour layer is doing short of what the user started (a
+  call, a stroke, a greeting), any gesture cuts it, and the headset reports it done, cut, expired or refused.
 
 ## Claude in the loop
 
@@ -295,7 +303,8 @@ sensitive categories opt-in; ask, don't assume; guard against self-fulfilling lo
 SQLite, `companions.db` (rusqlite, bundled, FTS5), migrations in zr-host:
 
 - `companions` (id, kind, name, state JSON, persona JSON, updated)
-- `events` (id, at, source, kind, body JSON, route, scores JSON, outcome); route and scores come with slice 2
+- `events` (id, at, source, kind, body JSON, route, scores JSON, text, label, outcome); route, scores, the text
+  routed by and the user's label come with slice 2
 - `router_examples` (id, route, text, embedding, added_by, at)
 - `episodes` (id, session, at, summary, salience, user_state JSON, tags, draft, embedding)
 - `claims` (id, subject, predicate, object, polarity, intensity, scope, source, confidence, half_life_days,

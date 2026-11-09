@@ -6,10 +6,12 @@ using System;
 /// its own (quest/CompanionTests); ZrPet senses, carries out the behaviour, and calls Think about five times a second.
 /// Investigate follows a desktop event from zr-host (Notice); moving aside is a reflex in ZrPet. Gestures at the pet
 /// (a hand held out low to it, a finger stroking its back, the ray on it with a pinch) are attention too: a hand held
-/// out calls it over (Come), stroking holds it there content (Petted), a poke on it makes it playful.
+/// out calls it over (Come), stroking holds it there content (Petted), a poke on it makes it playful. An intent from
+/// above (the small LLM, slice 2; Claude's plans later) takes over for a while (Intend): a step of its own (Intent:
+/// go to, look at, an emote, wait) or one of its behaviours. Any gesture at it cuts an intent short: the user first.
 public class ZrPetMind
 {
-    public enum Behaviour { Rest, Follow, Watch, Greet, Explore, Play, Sleep, Investigate, Come, Petted }
+    public enum Behaviour { Rest, Follow, Watch, Greet, Explore, Play, Sleep, Investigate, Come, Petted, Intent }
 
     // Rates per second, tuned on the headset (spec: constants in one file).
     public const float EnergyActive = 1f / 600, EnergyStill = 1f / 2400, EnergyAsleep = 1f / 240;
@@ -39,6 +41,10 @@ public class ZrPetMind
     public const float Margin = 0.1f;
     // Tired, sleep beats following (0.8) by the margin: a tired pet lies down rather than trail the user forever.
     public const float SleepTired = 0.92f;
+    // An intent is an instruction, so it needs no margin: it takes over from what scores less (investigating the
+    // event it answers, 0.88; asleep, 0.92 at most), not from what the user started (Come 0.93, Greet 0.95, Petted
+    // 0.99); a gesture cuts it short anyway. It lasts at most IntentMost seconds.
+    public const float IntentScore = 0.925f, IntentMost = 15;
 
     public float Energy = 0.8f, Curiosity = 0.3f, Affection = 0.5f, Play = 0.3f;
     public Behaviour Current { get; private set; } = Behaviour.Rest;
@@ -63,6 +69,39 @@ public class ZrPetMind
     float noticed;  // seconds a desktop event stays worth investigating
     float beckoned, sinceStroked = float.MaxValue;
     bool coming;
+    Behaviour intended;
+    float intendLeft;
+    bool timed;
+
+    /// Whether an intent is still on, and how the last one ended: "done", "cut" (a gesture at it) or "expired"
+    /// (its time ran out first); null until one ends, then read once by EndedIntent.
+    public bool Intending => intendLeft > 0;
+    string ended;
+
+    /// From above: do `b` (Intent: the step ZrPet holds) for at most `seconds`. A timed one (a behaviour, a look, a
+    /// wait) is done when they are up; an untimed step (go to, an emote) ends itself, and runs out of time otherwise.
+    public void Intend(Behaviour b, float seconds, bool timed)
+    {
+        intended = b;
+        this.timed = timed;
+        intendLeft = Math.Min(Math.Max(seconds, 0.5f), IntentMost);
+        ended = null;
+    }
+
+    /// How the last intent ended, once.
+    public string EndedIntent()
+    {
+        var e = ended;
+        ended = null;
+        return e;
+    }
+
+    void EndIntent(string how)
+    {
+        if (intendLeft > 0)
+            ended = how;
+        intendLeft = 0;
+    }
 
     /// A desktop event (a window opened, a notification): investigated if nothing more pressing is on, else only an
     /// ear for it. Asleep it doesn't wake.
@@ -76,7 +115,8 @@ public class ZrPetMind
         Curiosity = Clamp(curiosity);
         Affection = Clamp(affection);
         Play = Clamp(play);
-        Current = b == Behaviour.Greet || b == Behaviour.Investigate || b == Behaviour.Come || b == Behaviour.Petted ? Behaviour.Rest : b;
+        Current = b == Behaviour.Greet || b == Behaviour.Investigate || b == Behaviour.Come || b == Behaviour.Petted ||
+                  b == Behaviour.Intent ? Behaviour.Rest : b;
         Since = 0;
     }
 
@@ -85,8 +125,16 @@ public class ZrPetMind
     {
         if (s.Returned)
             greeting = true;
-        // Every gesture at it is attention.
+        // Every gesture at it is attention, and the user's over whatever it was told.
         s.Attending |= s.Beckoned || s.Stroked || s.Poked;
+        if (s.Beckoned || s.Stroked || s.Poked)
+            EndIntent("cut");
+        else if (intendLeft > 0)
+        {
+            intendLeft -= dt;
+            if (intendLeft <= 0)
+                ended = timed ? "done" : "expired";
+        }
         if (s.Beckoned)
         {
             beckoned = BeckonFor;
@@ -111,7 +159,8 @@ public class ZrPetMind
         foreach (Behaviour b in Enum.GetValues(typeof(Behaviour)))
         {
             float v = Score(b, s);
-            if (b != Current && v > top && (v > current + Margin || current <= 0))
+            bool told = b == intended && intendLeft > 0;
+            if (b != Current && v > top && (v > current + Margin || current <= 0 || told))
             {
                 best = b;
                 top = v;
@@ -132,6 +181,8 @@ public class ZrPetMind
             greeting = false;
         if (b == Behaviour.Come)
             coming = false;
+        if (b == Behaviour.Intent)
+            EndIntent("done");
         if (b == Behaviour.Investigate && Current == Behaviour.Investigate)
         {
             noticed = 0;
@@ -155,6 +206,8 @@ public class ZrPetMind
     /// 0 means it can't run now.
     public float Score(Behaviour b, Senses s)
     {
+        if (intendLeft > 0 && b == intended)
+            return IntentScore;
         switch (b)
         {
             case Behaviour.Rest:

@@ -92,8 +92,8 @@ hidden by the policy's `hide_modules`.
 
 Companion (docs/companions-feature): right after the status modules the host sends COMPANION with the pet's saved
 state, `{"type":"state","kind","name","state":{...},"persona":{...},"updated":unix ms}`, or `{"type":"state","updated":0}`
-when it has none, then a COMPANION per desktop event: `{"type":"event","id","kind","sent_ns",...}` with `kind`
-`window_opened` (`app_id`, `window`, `shown`), `window_closed` (`window`), `notification` (`app_id`), `media_started`
+when it has none, then a COMPANION per desktop event the router doesn't ignore: `{"type":"event","id","kind","sent_ns",...}` with `kind`
+`window_opened` (`app_id`, `window`, `shown`), `window_closed` (`app_id`, `window`), `notification` (`app_id`), `media_started`
 and `media_stopped` (`app_id`: the player), `theme_changed` and `environment_changed` (`name`). An event carries no
 title, summary or body, and nothing of a window or app the policy denies. `sent_ns` is host time. The headset sends
 COMPANION_EVENT with its state (`{"type":"state",...}` as above without `persona`, every 5 s and on each behaviour
@@ -103,6 +103,18 @@ time from the clock sync on this connection (0 before it), `event` the id of the
 The host keeps the state when its `updated` is at least that of the one it has, and logs everything else in
 `companions.db`; an answered event gets its outcome and reaction time there. The headset keeps its own copy and
 takes the host's only when it is newer.
+
+Since slice 2 (same version: new `type`s inside the same JSON, which each side ignores until it knows them): the
+headset also sends what it perceives, `{"type":"perceived","kind","at"}` with `kind` `beckoned`, `stroked`, `poked`,
+`attended` (looked at a second or more) or `returned`, each kind at most once per 5 s, which the host routes and
+logs like a desktop event. For an event routed to the small LLM the host may send an intent,
+`{"type":"intent","id","event","on","intent",...}`: `event` the event it answers, `on` its kind, `window` its window
+if it has one, and `intent` one of `go_to` (`target`: `user`, `event` or `rail`), `look_at` (`target`, `seconds`),
+`behave` (`behaviour`: `rest`, `explore`, `play` or `sleep`; `seconds`), `emote` (`emote`: `chirp`, `query`,
+`content`, `sigh`, `ears_perk`, `ears_flat`, `tail_wag`, `play_bow`, `stretch` or `look_around`), `wait`
+(`seconds`); seconds 1-15. The headset answers with how it ended, `{"type":"intent","id","outcome","at"}`,
+`outcome` `done`, `cut` (a gesture at the pet, or a newer intent), `expired` or `refused`, kept as that intent's
+outcome in `companions.db`.
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or

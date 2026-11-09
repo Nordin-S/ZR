@@ -1,0 +1,46 @@
+# The router's seed examples (companions spec, Router): route<TAB>what happened, worded as router.rs's describe()
+# words it. The router matches the event, not the state line after it: on these seeds, each left out in turn,
+# whole sentences routed 12/40 right and the event alone 25/42; weighting the state in never helped (ARCHITECTURE,
+# decisions). So the seeds carry no state, and what the pet does about an event in a given state (asleep, only an
+# ear) is its behaviour layer's. Written by hand on 2026-11-08; the user's labels (zr-host route-label) and later
+# Claude's are added in companions.db, never here.
+#
+# ignore: nothing for the pet. local: its behaviour layer has it (Investigate, Come, Petted, Play, Greet). small: the
+# behaviour table has no entry for it, a choice of the pet's own for the small LLM. claude: Claude should hear of it.
+ignore	the kitty window went away, closed
+ignore	the firefox window went away, closed
+ignore	the google-chrome window went away, closed
+ignore	the org.gnome.Nautilus window went away, closed
+ignore	the music ended, spotify went quiet
+ignore	the music ended, mpv went quiet
+ignore	the music ended, google-chrome went quiet
+local	a new kitty window opened on a panel
+local	a new firefox window opened on a panel
+local	a new google-chrome window opened on the desktop
+local	a new org.gnome.Nautilus window opened on the desktop
+local	a notification from slack
+local	a notification from thunderbird
+local	a notification from discord
+local	a notification from signal
+local	the user held a hand out low to call the fox over
+local	the user is stroking the fox's back
+local	the user poked the fox with the ray
+local	the user has been looking at the fox for a while
+local	the user came back after being away
+small	music or video started playing in spotify
+small	music or video started playing in mpv
+small	music or video started playing in google-chrome
+small	the desktop theme changed to catppuccin
+small	the desktop theme changed to gruvbox
+small	the desktop theme changed to everforest
+small	the user moved to the Void environment
+small	the user moved to the Hub environment
+small	a new steam window opened on a panel
+small	a new lutris window opened on a panel
+small	a new steam_app_1091500 window opened on a panel
+claude	a notification from claude
+claude	a notification from herdr
+claude	a notification from Claude Code
+claude	a new claude window opened on a panel
+claude	a new herdr window opened on a panel
+claude	a notification from org.gnome.Calendar
