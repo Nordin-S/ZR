@@ -185,6 +185,7 @@ pub fn eval() -> anyhow::Result<()> {
     let (mut right, mut up, mut down, mut events, mut events_right, mut as_routed) =
         (0, 0, 0, 0, 0, 0);
     let mut ms = Vec::new();
+    let mut missed = Vec::new();
     for (text, label, routed, count) in &groups {
         let truth = Route::parse(label).context("bad label")?;
         let v = match r
@@ -204,6 +205,16 @@ pub fn eval() -> anyhow::Result<()> {
         };
         let d = r.decide(&v, Some(text));
         confusion[truth as usize][d.route as usize] += 1;
+        if d.route != truth {
+            missed.push(format!(
+                "  {} -> {} (nearest {}, margin {:.3}): {}",
+                truth.name(),
+                d.route.name(),
+                d.nearest.name(),
+                d.margin,
+                event_of(text)
+            ));
+        }
         events += *count as usize;
         if Route::parse(routed) == Some(truth) {
             as_routed += 1;
@@ -268,6 +279,9 @@ pub fn eval() -> anyhow::Result<()> {
             format!("{:.0}% up", 100.0 * up as f64 / misses as f64)
         }
     );
+    for m in &missed {
+        println!("{m}");
+    }
     println!(
         "  (the margin is fitted on the same examples, labelled events among them: a slight leak into this score)"
     );

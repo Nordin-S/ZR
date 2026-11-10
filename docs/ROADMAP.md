@@ -795,8 +795,13 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         many times toward the 100 (and route-eval embedded unseen texts with their state line, unlike the live
         router). The first 24 events labelled that day (the 67 "texts" were these in their states); 100 distinct
         events wait on use. The router's live misses among them: an antigravity window and notifications from
-        omarchy-action and zr-pet-test routed `claude` (margins 0.009-0.017), labelled `local`. route-eval not yet run
-        on them (Ollama down).
+        omarchy-action and zr-pet-test routed `claude` (margins 0.009-0.017), labelled `local`. route-eval on them the
+        same day (it now lists its misses): 19/24 events right (79%, 93/112 occurrences), all 5 misses up, so a miss
+        against 90% on far fewer than 100 events. The misses, all labelled `local`: an antigravity window on a panel and
+        an omarchy-action notification to `claude` (margins 0.009, 0.011: nearer the claude/herdr seeds than the
+        ordinary apps'), a zr-pet-test notification to `small` (escalated, margin 0.001), the desktop window
+        zr-test-steam to `small` ("steam" by the game seeds; my label a close call), and "the user came back" to `small`:
+        left out, its only example is its own seed, so nothing like it is left (live it routes `local`).
         The intents on the headset, 2026-11-10, with the user in the Hub (`logs/intents-20261110-*`): each kind of
         `small` event but a theme change (that would change the user's desktop) went through to the pet. Music started
         (a silent mpv) `small` in 32 ms, `emote ears_perk` in 736 ms, done; music ended `ignore`; a game window
