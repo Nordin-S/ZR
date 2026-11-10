@@ -69,6 +69,18 @@ public class ZrLocomotion : MonoBehaviour
             foreach (var root in to.GetRootGameObjects())
                 if (area == null && root.GetComponentInChildren<ZrWalkArea>() is ZrWalkArea a && a.user)
                     area = a;
+        // Where the app started is the room's centre, and the Hub's centre is its core: arriving there put the user on
+        // the core's platform, where the pet can't come (the user's call, 2026-11-10). From inside the core, onto the
+        // middle of the deck straight ahead, so the user faces out with the core behind.
+        if (area != null && area.inner > 0 && area.Distance(rig.centerEyeAnchor.position) < area.inner)
+        {
+            Vector3 ahead = Vector3.ProjectOnPlane(rig.centerEyeAnchor.forward, Vector3.up);
+            if (ahead.sqrMagnitude < 1e-4f)
+                ahead = Vector3.ProjectOnPlane(rig.transform.forward, Vector3.up);
+            Vector3 c = area.transform.position;
+            MoveHeadTo(new Vector3(c.x, 0, c.z) + ahead.normalized * ((area.inner + area.radius) / 2));
+            Debug.Log($"zr: arrived on the deck, {area.Distance(rig.centerEyeAnchor.position):F2} m from the centre");
+        }
         aiming = false;
         ShowArc(false);
     }

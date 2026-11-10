@@ -788,7 +788,22 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         sky 0.45. In the 2b runs the six windows reconnected every ~2.4 s, a new decoder each time, which may be their
         stale frames; the 0.8b run's 86.7 fps with six streams, against 90 on 2026-11-08, is unexplained. Still to
         measure: R2 after labelling 100+
-        real events (`./dev.sh route-label`, then `route-eval`), and the intents on the headset)
+        real events (`./dev.sh route-label`, then `route-eval`).
+        The intents on the headset, 2026-11-10, with the user in the Hub (`logs/intents-20261110-*`): each kind of
+        `small` event but a theme change (that would change the user's desktop) went through to the pet. Music started
+        (a silent mpv) `small` in 32 ms, `emote ears_perk` in 736 ms, done; music ended `ignore`; a game window
+        (`steam_app_zrtest`) opened on a panel `small` in 52 ms, `emote play_bow` in 649 ms, done; moved to the Void
+        `small`, `ears_perk`, done. Moved to the Hub, the intent expired: arriving puts the pet into a greeting, which
+        an intent doesn't take over from, and the greeting never ended, the user on the core's platform (the Hub's
+        centre, where the room's centre puts them) out of the pet's reach: it circled the ledge after a spot by the
+        user's other side that swung with each turn of the head. Fixed three ways: the user arrives on the deck, 5.2 m
+        from the centre facing out, when where they stand is inside the core (ZrLocomotion); with the user off the deck
+        the pet goes to the deck's edge nearest them, fixed for the approach, for a greeting, a call and `go_to user`
+        (ZrPet); and the wrist hub, loose in the world in hand mode, now lives in the rig's tracking space, since moving
+        the user left it 5.2 m behind with the poke that chose the Hub never released, the tip behind its button,
+        holding the hub there for a minute (ZrHandMenu). After them, on the headset: arriving on the deck, the greeting
+        ends by the user and the Hub's intent is done; the hub stays on the wrist through the switch. The user: all
+        as intended. The choices stay bland (all four emotes), as 0.8b's do)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
   - [ ] Slice 5: the avatar, its own spec

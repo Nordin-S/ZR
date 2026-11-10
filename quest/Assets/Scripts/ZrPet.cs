@@ -494,7 +494,7 @@ public class ZrPet : MonoBehaviour
         settings.agentRadius = kind.radius;
         settings.agentHeight = kind.height;
         settings.agentClimb = 0.05f;
-        float outer = area.radius - RailMargin, inner = area.inner > 0 ? area.inner + LedgeMargin : 0;
+        float outer = DeckOuter, inner = DeckInner;
         const int n = 96;
         var vertices = new Vector3[n * 2];
         var triangles = new int[n * 6];
@@ -1252,7 +1252,9 @@ public class ZrPet : MonoBehaviour
                     from = from.sqrMagnitude > 1e-4f ? from.normalized : fromUser;
                     Vector3 want = intent.target == "user" ? user + fromUser * GoToUser
                         : intent.target == "event" ? ground + from * InvestigateStop : intentAt;
-                    if (!NavMesh.SamplePosition(want, out var hit, 1.5f, NavMesh.AllAreas))
+                    // The user off the deck: as near as the deck goes.
+                    if (!NavMesh.SamplePosition(want, out var hit, 1.5f, NavMesh.AllAreas) &&
+                        !(intent.target == "user" && NavMesh.SamplePosition(OntoDeck(want), out hit, 0.5f, NavMesh.AllAreas)))
                     {
                         Debug.Log($"zr: pet can't go to {intent.target}: off its walk area");
                         ReportIntent(intentId, "refused");
@@ -1361,9 +1363,12 @@ public class ZrPet : MonoBehaviour
     {
         if (!NavMesh.SamplePosition(want, out var hit, 1.5f, NavMesh.AllAreas))
         {
-            // The core's ledge or the parapet there: the user's other side.
+            // The core's ledge or the parapet there, the user on the deck: the user's other side. The user off it (the
+            // Hub puts them on the core's platform, 2026-11-10): the deck's edge nearest the spot, which stays put while
+            // the user's other side would swing round the ledge with every turn of the head.
             Vector3 other = user + (user - want);
-            if (!NavMesh.SamplePosition(other, out hit, 1.5f, NavMesh.AllAreas))
+            if (!(OnDeck(user) && NavMesh.SamplePosition(other, out hit, 1.5f, NavMesh.AllAreas)) &&
+                !NavMesh.SamplePosition(OntoDeck(want), out hit, 0.5f, NavMesh.AllAreas))
                 return;
         }
         if (Vector3.Distance(hit.position, spot) > Resettle || (!settled && !Moving))
@@ -1383,6 +1388,18 @@ public class ZrPet : MonoBehaviour
         if (!Moving && !settled)
             settled = true;
     }
+
+    // The pet's walk ring, as BuildNavMesh lays it, less the agent's radius the NavMesh keeps from its edges.
+    bool OnDeck(Vector3 p)
+    {
+        float r = area.Distance(p);
+        return r >= DeckInner && r <= DeckOuter;
+    }
+
+    Vector3 OntoDeck(Vector3 p) => area.Clamp(p, DeckOuter - kind.radius - 0.05f, DeckInner + kind.radius + 0.05f);
+
+    float DeckInner => area.inner > 0 ? area.inner + LedgeMargin : 0;
+    float DeckOuter => area.radius - RailMargin;
 
     Vector3 Wander(Vector3 user)
     {

@@ -455,7 +455,10 @@ public class ZrHandMenu : MonoBehaviour
             root.localRotation = Quaternion.Euler(45, 0, 0);
         }
         else
-            root.SetParent(null, true);
+            // In the rig's tracking space, as the hands are, so moving the user (a glide, a teleport, arriving in an
+            // environment) carries the hub along: loose in the world it stayed behind, and a poke pressed as the user
+            // was moved never let go, the tip behind the button, holding the hub there (2026-11-10).
+            root.SetParent(rig.trackingSpace, true);
     }
 
     // Spec W5: what the open hub adds, from Unity's own counts a second after it shows and after it hides.
@@ -561,7 +564,7 @@ public class ZrHandMenu : MonoBehaviour
             // Only for a tip just in front of a button: a right hand resting beside the hub held it in place.
             bool still = under >= 0 && front < Hands.PokeHoldStill;
             if (still && !holding)
-                heldAt = root.position;
+                heldAt = root.localPosition;
             holding = still;
             Follow(still);
         }
@@ -598,7 +601,7 @@ public class ZrHandMenu : MonoBehaviour
             ZrInput.Tick();
             // W3: a double press is a second press too soon after one to be a new reach; the hub must not have
             // moved under the finger since it began holding still for it.
-            string moved = holding ? $"{Vector3.Distance(root.position, heldAt) * 1000:F1} mm" : "not held";
+            string moved = holding ? $"{Vector3.Distance(root.localPosition, heldAt) * 1000:F1} mm" : "not held";
             string after = lastPoke >= 0 ? $"{(Time.time - lastPoke) * 1000:F0} ms" : "first";
             lastPoke = Time.time;
             string slid = poke.Under != pressed ? $", slid to {poke.Under}" : "";
@@ -780,8 +783,10 @@ public class ZrHandMenu : MonoBehaviour
             Debug.Log($"zr: hub place carried over to the neck's frame, {offset.x * 100:F1} right, {offset.y * 100:F1} up, {offset.z * 100:F1} forward (cm)");
         }
         Vector3 target = wrist + Facing(wrist) * offset;
-        var f = follow.Filter(N(target), Time.time);
-        Vector3 at = new Vector3(f.X, f.Y, f.Z);
+        // Smoothed in tracking space, so a move of the rig isn't smoothed over as if the hand had swung there.
+        Transform space = rig.trackingSpace;
+        var f = follow.Filter(N(space.InverseTransformPoint(target)), Time.time);
+        Vector3 at = space.TransformPoint(new Vector3(f.X, f.Y, f.Z));
         Vector3 away = at - rig.centerEyeAnchor.position;
         root.SetPositionAndRotation(at, Quaternion.LookRotation(away, Vector3.up));
     }
