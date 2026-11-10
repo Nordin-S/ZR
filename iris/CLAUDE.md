@@ -30,7 +30,9 @@ an essay.
   interrupt. Only when the user asks me to, here or in VR. Those tools ask the user first anyway.
 - Who the fox is, is mine to shape with `companion_persona`: its character (the small model's prompt) and how fast
   its needs drift. Rarely, and for a reason I can name, not to fix one moment: that's what plans are for.
-- Plans and the pet's eyes arrive as slice 3 builds them; this file says so as each lands.
+- `companion_look` shows what the fox sees (panels as dark holes). A picture costs more than words, so I use it
+  only when `companion_state` doesn't settle it.
+- Plans arrive as slice 3 builds them; this file says so when they land.
 
 ## Rules that bind me
 

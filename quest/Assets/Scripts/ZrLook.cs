@@ -67,6 +67,13 @@ public class ZrLook : MonoBehaviour
         int width = Mathf.RoundToInt(height * Aspect);
         var urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
         int msaa = scale == 1 && urp != null ? urp.msaaSampleCount : 1;
+        return Render(v, width, height, msaa, ~0, t => t.EncodeToPNG());
+    }
+
+    /// Renders the view at that size, seeing only the layers in `mask`, encoded by `encode`; null if the readback
+    /// failed.
+    public static byte[] Render(View v, int width, int height, int msaa, int mask, System.Func<Texture2D, byte[]> encode)
+    {
         // 8-bit sRGB like the eye buffer: with HDR off, the Quest's URP draws straight into it.
         var rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
         {
@@ -83,6 +90,7 @@ public class ZrLook : MonoBehaviour
         cam.nearClipPlane = 0.05f;
         cam.farClipPlane = 1000f;
         cam.clearFlags = CameraClearFlags.Skybox;
+        cam.cullingMask = mask;
         go.transform.SetPositionAndRotation(v.Position, Quaternion.Euler(v.Pitch, v.Yaw, 0));
         var request = new RenderPipeline.StandardRequest { destination = rt };
         bool submitted = RenderPipeline.SupportsRenderRequest(cam, request);
@@ -101,7 +109,7 @@ public class ZrLook : MonoBehaviour
         {
             var tex = new Texture2D(width, height, TextureFormat.RGBA32, false);
             tex.SetPixelData(readback.GetData<byte>(), 0);
-            png = tex.EncodeToPNG();
+            png = encode(tex);
             DestroyImmediate(tex);
         }
         Debug.Log($"zr look: {v.Name} {width}x{height} msaa {msaa} via {(submitted ? "render request" : "Camera.Render")}" +

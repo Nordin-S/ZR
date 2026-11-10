@@ -120,6 +120,7 @@ public class ZrPet : MonoBehaviour
     NavMeshDataInstance navMesh;
     Animator animator;
     Transform neck, head;
+    ZrPetEyes eyes;
 
     PlayableGraph graph;
     AnimationLayerMixerPlayable layers;
@@ -238,6 +239,9 @@ public class ZrPet : MonoBehaviour
         public bool live;
     }
     readonly List<Spring> springs = new List<Spring>();
+
+    // The eyes take the scene's renderers as it loads, before anything made at run time could join it (ZrPetEyes).
+    void Awake() => eyes = gameObject.AddComponent<ZrPetEyes>();
 
     void Start()
     {
@@ -386,6 +390,16 @@ public class ZrPet : MonoBehaviour
         }
         else if (m.type == "intent")
             Intend(m);
+        else if (m.type == "look")
+            Look(m.id);
+    }
+
+    // What it sees from its head, for Claude: along its gaze, or straight ahead without a head bone.
+    void Look(long id)
+    {
+        Vector3 at = head != null ? head.position : transform.position + Vector3.up * kind.height;
+        Vector3 gaze = head != null && gazeLocal != Vector3.zero ? head.rotation * gazeLocal : transform.forward;
+        eyes.Look(id, at, gaze, desktop);
     }
 
     // The host's persona is the one: it comes with the state on every connection and when Claude changes it.

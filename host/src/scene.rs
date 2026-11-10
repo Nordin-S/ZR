@@ -227,6 +227,10 @@ fn request(
             )?;
             Ok(json!({ "events": events, "more": more }))
         }
+        // What the pet sees holds no window content and none of the user's own things (ZrPetEyes): it may go out.
+        Some("companion_look") => {
+            Ok(json!({ "jpeg_base64": companion::Companions::look(companions)? }))
+        }
         Some("route_label") => {
             let event = req["event"].as_i64().context("no event id")?;
             let name = req["route"].as_str().context("no route")?;

@@ -97,6 +97,15 @@ public class ZrPersona
     }
 }
 
+/// COMPANION_EVENT `look`: part `part` of `parts` of look `id`'s JPEG, base64 (ZrPetEyes), or its `error`.
+[Serializable]
+public class ZrLookReport
+{
+    public string type, jpg, error;
+    public long id;
+    public int part, parts;
+}
+
 /// COMPANION_EVENT `intent`: how the intent `id` ended: done, cut (a gesture, or a newer intent), expired or
 /// refused.
 [Serializable]

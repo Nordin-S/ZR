@@ -36,6 +36,8 @@ pub const RATES: [&str; 4] = ["energy", "curiosity", "affection", "play"];
 const RATE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
 /// The character text's longest: it is the small LLM's prompt on every call (spec: short).
 const CHARACTER_MOST: usize = 800;
+/// How long `companion_look` waits for the headset: a render and a few messages, well under a second when it runs.
+const LOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Companions {
     /// None when the file can't be opened: the pet still runs on the headset and keeps its own state there.
@@ -50,6 +52,9 @@ pub struct Companions {
     last: Value,
     /// Where events routed `claude` go to interrupt `iris` (herdr.rs); None until the bridge starts, and in tests.
     claude: Option<Sender<herdr::Interrupt>>,
+    /// Looks asked of the headset (`companion_look`), by id: the parts come so far, and who waits for them.
+    looks: HashMap<i64, (Vec<String>, Sender<anyhow::Result<String>>)>,
+    next_look: i64,
 }
 
 /// `$XDG_STATE_HOME/zr/companions.db`, or `~/.local/state/zr/companions.db`.
@@ -86,6 +91,8 @@ impl Companions {
             router: None,
             last: Value::Null,
             claude: None,
+            looks: HashMap::new(),
+            next_look: 0,
         };
         c.last = c
             .state_message()
@@ -413,6 +420,71 @@ impl Companions {
         Ok(persona)
     }
 
+    /// A snapshot from the pet's eyes (`companion_look`), as base64 JPEG: asked of the headset, which sends it in
+    /// parts (ZrPetEyes). Waits at most LOOK_WAIT, without holding the lock.
+    pub fn look(shared: &Shared) -> anyhow::Result<String> {
+        let (tx, rx) = mpsc::channel();
+        let id = {
+            let mut c = shared.lock().unwrap();
+            if c.subscribers.is_empty() {
+                anyhow::bail!("no headset connected");
+            }
+            c.next_look += 1;
+            let id = c.next_look;
+            c.looks.insert(id, (Vec::new(), tx));
+            c.broadcast(json!({"type": "look", "id": id}).to_string());
+            id
+        };
+        let start = std::time::Instant::now();
+        let got = rx.recv_timeout(LOOK_WAIT);
+        let mut c = shared.lock().unwrap();
+        c.looks.remove(&id);
+        let jpg = match got {
+            Ok(r) => r?,
+            Err(_) => anyhow::bail!(
+                "the headset didn't answer within {} s (asleep, or the pet isn't running)",
+                LOOK_WAIT.as_secs()
+            ),
+        };
+        let ms = start.elapsed().as_millis();
+        // That Claude looked, and when: the digest's, and C3's to check. Not the picture.
+        c.log(
+            "claude",
+            "look",
+            &json!({"bytes": jpg.len() / 4 * 3, "ms": ms}),
+        );
+        Ok(jpg)
+    }
+
+    /// A part of a look from the headset; the last one completes it.
+    fn looked(&mut self, m: &Value) -> anyhow::Result<()> {
+        let id = m["id"].as_i64().context("look without an id")?;
+        let Some((parts, tx)) = self.looks.get_mut(&id) else {
+            return Ok(()); // given up on
+        };
+        if let Some(e) = m["error"].as_str().filter(|e| !e.is_empty()) {
+            let _ = tx.send(Err(anyhow::anyhow!("the headset: {e}")));
+            return Ok(());
+        }
+        let jpg = m["jpg"].as_str().context("look part without jpg")?;
+        // It goes on as an MCP image: base64 and nothing else.
+        if !jpg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        {
+            anyhow::bail!("look {id}: not base64");
+        }
+        if m["part"].as_u64() != Some(parts.len() as u64) {
+            let _ = tx.send(Err(anyhow::anyhow!("look {id}: a part was lost")));
+            return Ok(());
+        }
+        parts.push(jpg.to_string());
+        if Some(parts.len() as u64) == m["parts"].as_u64() {
+            let _ = tx.send(Ok(parts.concat()));
+        }
+        Ok(())
+    }
+
     /// Logged events for `companion_events`, oldest first: those after id `after` or from unix ms `since`, the
     /// first `limit` of them; with neither, the newest `limit`. Whether more lie past the ones returned.
     pub fn events(
@@ -576,6 +648,7 @@ impl Companions {
             .context("COMPANION_EVENT without a type")?;
         match kind {
             "state" => return self.save(&m),
+            "look" => return self.looked(&m),
             "perceived" => {
                 let what = m["kind"]
                     .as_str()
@@ -952,6 +1025,52 @@ mod tests {
         assert!(
             format!("{:#}", c.label(99, Route::Ignore, "claude").unwrap_err())
                 .contains("no event 99")
+        );
+    }
+
+    #[test]
+    fn a_look_comes_back_whole_in_order_or_not_at_all() {
+        let shared: Shared = Arc::new(Mutex::new(memory()));
+        assert!(format!("{:#}", Companions::look(&shared).unwrap_err()).contains("no headset"));
+        let (_, rx) = shared.lock().unwrap().subscribe();
+        let headset = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                for m in rx {
+                    let m: Value = serde_json::from_str(&m).unwrap();
+                    if m["type"] != "look" {
+                        continue;
+                    }
+                    let id = m["id"].as_i64().unwrap();
+                    let mut c = shared.lock().unwrap();
+                    if id == 1 {
+                        for (i, part) in ["AAAA", "BB=="].iter().enumerate() {
+                            let p = json!({"type": "look", "id": id, "part": i, "parts": 2, "jpg": part});
+                            c.headset(&p.to_string()).unwrap();
+                        }
+                    } else {
+                        let p =
+                            json!({"type": "look", "id": id, "part": 1, "parts": 2, "jpg": "BB=="});
+                        c.headset(&p.to_string()).unwrap();
+                        return;
+                    }
+                }
+            })
+        };
+        assert_eq!(Companions::look(&shared).unwrap(), "AAAABB==");
+        assert!(format!("{:#}", Companions::look(&shared).unwrap_err()).contains("lost"));
+        headset.join().unwrap();
+        let c = shared.lock().unwrap();
+        assert!(c.looks.is_empty());
+        let (log, _) = c.events(None, None, 5).unwrap();
+        assert_eq!(
+            log.iter().filter(|e| e["kind"] == "look").count(),
+            1,
+            "only the look that came"
+        );
+        assert!(
+            !log.iter().any(|e| e.to_string().contains("AAAA")),
+            "the picture isn't logged"
         );
     }
 

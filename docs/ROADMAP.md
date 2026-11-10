@@ -839,7 +839,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       HELLO with the state and as `persona` on change. Live: set and refused out of bounds through zr-mcp; the
       headset applied it from the state on connect. The `persona` message on the headset is untested live (it had
       gone to sleep); the C# test covers the scales (80 pass)
-    - [ ] zr-mcp `companion_look`
+    - [ ] zr-mcp `companion_look` (built 2026-11-10, not yet seen on the headset: it was asleep): a 512x288 JPEG
+      from the fox's head along its gaze (ZrPetEyes, on ZrLook's render), base64 in 40k parts on COMPANION_EVENT, at
+      most 5 s; logged as a look, never the picture. Privacy by allowlist: the environment scene's renderers as it
+      loaded, less the fox, and the panels' holes (black); never the layer canvases' layer. Window content is
+      compositor layers no Unity camera draws. Without a headset: "no headset connected"
     - [ ] `companion_plan` carried out on the headset (C2)
     - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4)
     - [ ] The orb shows iris's state

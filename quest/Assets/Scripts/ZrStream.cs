@@ -31,6 +31,8 @@ public class ZrStream : MonoBehaviour
 
     OVROverlay overlay;
     GameObject hole;
+    /// The hole the panel punches, while it does: where a window is, with nothing of it (ZrPetEyes).
+    public Renderer Hole => hole != null && hole.activeInHierarchy ? hole.GetComponent<Renderer>() : null;
     AndroidJavaObject stream;
     long shownSize; // the plugin's packed stream size the overlay was built for
     long shownCrop;

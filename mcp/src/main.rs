@@ -242,6 +242,15 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "companion_look",
+            "description": "What the pet sees now: a small picture (512x288) from its head along its gaze. It \
+                shows the environment and where panels are, as dark holes: never a window's content, and none \
+                of the user's menus, notifications or keyboard. Use it when where the pet is or what is around \
+                it matters; companion_state says most of it in words. Needs the headset on and running.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true },
+        },
+        {
             "name": "show_window",
             "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
                 window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
@@ -261,6 +270,17 @@ fn tools() -> Value {
 /// A tool's result; errors go back as a tool result the model can read, not as a protocol error.
 fn call(params: &Value) -> Value {
     let args = &params["arguments"];
+    if params["name"] == "companion_look" {
+        return match ask(json!({ "op": "companion_look" })) {
+            Ok(v) => json!({ "content": [
+                { "type": "image", "data": v["jpeg_base64"], "mimeType": "image/jpeg" },
+                { "type": "text", "text": "From the pet's eyes; dark rectangles are panels." },
+            ] }),
+            Err(e) => {
+                json!({ "content": [{ "type": "text", "text": format!("{e:#}") }], "isError": true })
+            }
+        };
+    }
     let outcome = match params["name"].as_str() {
         Some("list_windows") => ask(json!({ "op": "windows" })),
         Some("move_panel") => ask(json!({
@@ -359,7 +379,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 11);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }
