@@ -153,6 +153,12 @@ static class Tests
         var s = Near();
         s.Quiet = ZrPetMind.QuietSleep + 1;
         Check("sleeps when the room is quiet", Run(m, s, 0.4f) == B.Sleep);
+        var r = new ZrPetMind { Energy = 1 };
+        Check("rested, it sleeps in a quiet room too", Run(r, s, 0.4f) == B.Sleep);
+        int woke = 0;
+        for (float t = 0; t < 30; t += Tick)
+            woke += r.Think(Tick, s) != B.Sleep ? 1 : 0;
+        Check("and sleeps on while it stays quiet", woke == 0);
     }
 
     static void AttentionWakes()

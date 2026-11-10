@@ -242,12 +242,14 @@ public class ZrPetMind
                 bool attended = s.Attending || (Current == Behaviour.Play && sinceAttended < PlayAttention);
                 return attended && !s.Working && !s.Stroked && !s.Beckoned && Play > (Current == Behaviour.Play ? 0.1f : Playful) ? 0.6f + 0.3f * Play : 0;
             case Behaviour.Sleep:
-                // Attention wakes it; asleep it stays down until rested.
+                // Attention wakes it; asleep it stays down until rested, or while the room stays idle: else, rested
+                // in an idle room, it fell asleep and woke on every other think.
                 if (s.Attending)
                     return 0;
+                bool idle = s.Quiet > QuietSleep && !s.Working;
                 if (Current == Behaviour.Sleep)
-                    return Energy < Rested ? 0.9f : 0;
-                return Energy < Tired ? SleepTired : s.Quiet > QuietSleep && !s.Working ? 0.85f : 0;
+                    return Energy < Rested || idle ? 0.9f : 0;
+                return Energy < Tired ? SleepTired : idle ? 0.85f : 0;
             case Behaviour.Come:
                 // Called by a hand held out: it comes until it's there (ZrPet says so), or the hand has gone a while.
                 return coming && !s.Stroked && (beckoned > 0 || Current == Behaviour.Come) ? 0.93f : 0;
