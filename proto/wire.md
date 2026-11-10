@@ -96,8 +96,8 @@ when it has none, then a COMPANION per desktop event the router doesn't ignore: 
 `window_opened` (`app_id`, `window`, `shown`), `window_closed` (`app_id`, `window`), `notification` (`app_id`), `media_started`
 and `media_stopped` (`app_id`: the player), `theme_changed` and `environment_changed` (`name`). An event carries no
 title, summary or body, and nothing of a window or app the policy denies. `sent_ns` is host time. The headset sends
-COMPANION_EVENT with its state (`{"type":"state",...}` as above without `persona`, every 5 s and on each behaviour
-change, once it has the host's), each behaviour change `{"type":"behaviour","from","to","at","event"}` and a reaction
+COMPANION_EVENT with its state (`{"type":"state",...}` as above without `persona` and with `tracking`, the pet's
+`[x,y,z]` in tracking space as VIEW's poses are; every 5 s and on each behaviour change, once it has the host's), each behaviour change `{"type":"behaviour","from","to","at","event"}` and a reaction
 that isn't one `{"type":"reaction","from","to","at","event"}` (an ear for an event while busy or asleep). `at` is host
 time from the clock sync on this connection (0 before it), `event` the id of the desktop event answered (0 for none).
 The host keeps the state when its `updated` is at least that of the one it has, and logs everything else in

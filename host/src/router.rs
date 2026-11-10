@@ -9,6 +9,7 @@
 //! The sentence is built from what an event carries after the policy, so an app_id at most: never a title, a
 //! summary or a body.
 
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
@@ -365,16 +366,57 @@ impl Router {
         }
     }
 
-    /// Takes in examples added since (the user's labels, later Claude's), embeds any without one, and refits when
-    /// anything changed.
+    /// Takes in the file's examples when they changed (the user's labels and Claude's), embeds any without one, and
+    /// refits when anything changed.
     pub fn refresh(&mut self, companions: &Shared, deadline: Duration) {
-        let after = self.examples.iter().map(|e| e.id).max().unwrap_or(0);
-        let new = companions.lock().unwrap().examples_after(after);
-        let mut changed = !new.is_empty();
-        for e in new {
-            // A relabelled text keeps one row (UNIQUE text), whose id doesn't change: replace by id.
-            self.examples.retain(|x| x.id != e.id && x.text != e.text);
-            self.examples.push(e);
+        let (keys, after) = {
+            let c = companions.lock().unwrap();
+            (
+                c.example_keys(),
+                self.examples.iter().map(|e| e.id).max().unwrap_or(0),
+            )
+        };
+        let mut changed = false;
+        match keys {
+            // A label replaces the event's earlier example, and SQLite may give the new row the old one's id
+            // (companion::label), so rows are compared, not ids: any difference reloads them all, embeddings
+            // kept by text.
+            Some(keys) => {
+                let same = keys.len() == self.examples.len()
+                    && self.examples.iter().all(|x| {
+                        keys.get(&x.id)
+                            .is_some_and(|(r, t)| r == x.route.name() && *t == x.text)
+                    });
+                if !same {
+                    let mut known: HashMap<String, Vec<f32>> = self
+                        .examples
+                        .drain(..)
+                        .filter_map(|x| Some((x.text, x.embedding?)))
+                        .collect();
+                    let mut fresh = companions.lock().unwrap().examples_after(0);
+                    let mut kept = Vec::new();
+                    for e in &mut fresh {
+                        if e.embedding.is_none()
+                            && let Some(v) = known.remove(&e.text)
+                        {
+                            kept.push((e.id, v.clone()));
+                            e.embedding = Some(v);
+                        }
+                    }
+                    let c = companions.lock().unwrap();
+                    for (id, v) in &kept {
+                        c.set_embedding(*id, v);
+                    }
+                    self.examples = fresh;
+                    changed = true;
+                }
+            }
+            // No file: the seed, once.
+            None => {
+                let new = companions.lock().unwrap().examples_after(after);
+                changed = !new.is_empty();
+                self.examples.extend(new);
+            }
         }
         match self.embed_missing(deadline) {
             Ok(done) if !done.is_empty() => {
@@ -415,7 +457,7 @@ pub struct Pending {
 
 /// Routes events on a thread of its own, so no lock is held while Ollama answers: each is logged with its route,
 /// scores and text, a desktop event not ignored goes on to the headset, and one routed `small` to the small LLM.
-/// Events routed `claude` are logged for now: the bridge to Claude is slice 3.
+/// Events routed `claude` go on to the bridge (herdr.rs).
 pub fn start(companions: Shared) -> Sender<Pending> {
     let (tx, rx) = mpsc::channel::<Pending>();
     ollama::keep_warm(small::MODEL);

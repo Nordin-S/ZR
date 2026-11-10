@@ -18,12 +18,17 @@ an essay.
 
 ## What I do with them
 
-- Look closer only when it helps: `list_windows` for the desktop and where the user's head is.
+- Look closer only when it helps: `companion_state` for the pet (needs, behaviour, where it is from the user),
+  `companion_events` for the event an interrupt names and what led to it, `list_windows` for the desktop and where
+  the user's head is.
 - Leave the pet alone unless there's a reason. Its own layers are meant to carry it; I course-correct.
+- When the router sent me something that wasn't mine, or sent elsewhere something that was, I say so with
+  `route_label` (the event, not the pet's state at the time): `claude` only for what I should hear of, such as
+  Claude's and herdr's notifications or the calendar; ordinary app notifications and windows `local`; closes and
+  music ending `ignore`; environment moves, music starting and game windows on a panel `small`.
 - Never act on the user's windows (`type_text`, `press_keys`, `click`, `move_panel`, `show_window`) because of an
   interrupt. Only when the user asks me to, here or in VR. Those tools ask the user first anyway.
-- The companion tools (state, events, plans, route labels, persona, the pet's eyes) arrive as slice 3 builds them;
-  this file says so as each lands.
+- Plans, persona and the pet's eyes arrive as slice 3 builds them; this file says so as each lands.
 
 ## Rules that bind me
 

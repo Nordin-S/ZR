@@ -323,6 +323,82 @@ impl Companions {
         router::state_line(&self.last)
     }
 
+    /// The state the headset last sent, as it sent it (`Null` before any).
+    pub fn last(&self) -> &Value {
+        &self.last
+    }
+
+    /// Logged events for `companion_events`, oldest first: those after id `after` or from unix ms `since`, the
+    /// first `limit` of them; with neither, the newest `limit`. Whether more lie past the ones returned.
+    pub fn events(
+        &self,
+        after: Option<i64>,
+        since: Option<i64>,
+        limit: usize,
+    ) -> anyhow::Result<(Vec<Value>, bool)> {
+        let db = self.db.as_ref().context("no companions database")?;
+        let newest = after.is_none() && since.is_none();
+        let sql = format!(
+            "SELECT id, at, source, kind, body, route, scores, text, label, outcome FROM events
+             WHERE id > ?1 AND at >= ?2 ORDER BY id {} LIMIT ?3",
+            if newest { "DESC" } else { "ASC" }
+        );
+        let json = |s: Option<String>| {
+            s.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .unwrap_or(Value::Null)
+        };
+        let now = unix_ms();
+        let mut rows: Vec<Value> = db
+            .prepare(&sql)?
+            .query_map(
+                params![after.unwrap_or(0), since.unwrap_or(0), limit as i64 + 1],
+                |r| {
+                    let mut body = json(r.get(4)?);
+                    // Clock readings for N3's timing, not what happened.
+                    if let Value::Object(b) = &mut body {
+                        b.remove("sent_ns");
+                        b.remove("at");
+                    }
+                    let mut e = json!({
+                        "id": r.get::<_, i64>(0)?,
+                        "ago_s": (now - r.get::<_, i64>(1)?) / 1000,
+                        "source": r.get::<_, String>(2)?,
+                        "kind": r.get::<_, String>(3)?,
+                        "body": body,
+                    });
+                    for (i, key) in [(5, "route"), (7, "text"), (8, "label")] {
+                        if let Some(v) = r.get::<_, Option<String>>(i)? {
+                            e[key] = json!(v);
+                        }
+                    }
+                    for (i, key) in [(6, "scores"), (9, "outcome")] {
+                        let v = json(r.get(i)?);
+                        if !v.is_null() {
+                            e[key] = v;
+                        }
+                    }
+                    Ok(e)
+                },
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        if newest {
+            rows.reverse();
+        }
+        Ok((rows, more))
+    }
+
+    /// A logged event's right route, from AI (`route_label`): a router example like the user's, the router picking
+    /// it up at its next refresh.
+    pub fn label(&self, event: i64, route: Route, by: &str) -> anyhow::Result<()> {
+        let db = self.db.as_ref().context("no companions database")?;
+        label(db, event, route, by).map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => anyhow::anyhow!("no event {event}"),
+            e => e.into(),
+        })
+    }
+
     /// Router examples with an id above `after`, embeddings as stored.
     pub fn examples_after(&self, after: i64) -> Vec<Example> {
         let Some(db) = &self.db else {
@@ -372,6 +448,25 @@ impl Companions {
                 })
             })
             .collect()
+    }
+
+    /// Every router example in the file as id → (route, text), to tell whether the router's copy is current; None
+    /// without a file.
+    pub fn example_keys(&self) -> Option<HashMap<i64, (String, String)>> {
+        let db = self.db.as_ref()?;
+        db.prepare("SELECT id, route, text FROM router_examples")
+            .and_then(|mut q| {
+                q.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+                    .collect()
+            })
+            .inspect_err(|e| println!("companions: can't read router examples: {e}"))
+            .ok()
+            // Rows the router can't read don't count, or it would reload at every event.
+            .map(|rows: HashMap<i64, (String, String)>| {
+                rows.into_iter()
+                    .filter(|(_, (r, _))| Route::parse(r).is_some())
+                    .collect()
+            })
     }
 
     pub fn set_embedding(&self, id: i64, v: &[f32]) {
@@ -714,6 +809,84 @@ mod tests {
         c.headset(&state(300, 0.25)).unwrap();
         let m: Value = serde_json::from_str(&c.subscribe().0).unwrap();
         assert_eq!(m["state"]["energy"], 0.25);
+    }
+
+    #[test]
+    fn events_page_forward_from_an_id_or_end_with_the_newest() {
+        let mut c = memory();
+        for app in ["a", "b", "c"] {
+            c.desktop("notification", json!({"app_id": app}));
+        }
+        let (newest, more) = c.events(None, None, 2).unwrap();
+        assert!(more);
+        let ids: Vec<i64> = newest.iter().map(|e| e["id"].as_i64().unwrap()).collect();
+        assert_eq!(ids, [2, 3]);
+        assert_eq!(newest[1]["route"], "local");
+        assert_eq!(
+            newest[1]["body"],
+            json!({"app_id": "c"}),
+            "no clock readings"
+        );
+        let (after, more) = c.events(Some(1), None, 5).unwrap();
+        assert!(!more);
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0]["id"], 2);
+
+        c.label(2, Route::Ignore, "claude").unwrap();
+        let (e, _) = c.events(Some(1), None, 1).unwrap();
+        assert_eq!(e[0]["label"], "ignore");
+        let by: String =
+            c.db.as_ref()
+                .unwrap()
+                .query_row(
+                    "SELECT added_by FROM router_examples ORDER BY id DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert_eq!(by, "claude");
+        assert!(
+            format!("{:#}", c.label(99, Route::Ignore, "claude").unwrap_err())
+                .contains("no event 99")
+        );
+    }
+
+    #[test]
+    fn a_relabel_reaches_a_running_router_though_the_row_keeps_its_id() {
+        let mut c = memory();
+        c.desktop("notification", json!({"app_id": "a"}));
+        label(c.db.as_ref().unwrap(), 1, Route::Small, "claude").unwrap();
+        // Every example embedded already, so nothing here asks Ollama.
+        for e in c.examples_after(0) {
+            c.set_embedding(e.id, &[1.0, 0.0]);
+        }
+        let shared: Shared = Arc::new(Mutex::new(c));
+        let mut r = router::Router::default();
+        let route_of = |r: &router::Router| {
+            r.examples
+                .iter()
+                .find(|e| e.text.starts_with("a notification from a"))
+                .map(|e| (e.id, e.route))
+        };
+        r.refresh(&shared, std::time::Duration::ZERO);
+        let (id, route) = route_of(&r).unwrap();
+        assert_eq!(route, Route::Small);
+        shared
+            .lock()
+            .unwrap()
+            .label(1, Route::Ignore, "claude")
+            .unwrap();
+        r.refresh(&shared, std::time::Duration::ZERO);
+        assert_eq!(
+            route_of(&r),
+            Some((id, Route::Ignore)),
+            "same id, new route"
+        );
+        assert_eq!(
+            r.examples.len(),
+            shared.lock().unwrap().example_keys().unwrap().len()
+        );
+        assert!(r.examples.iter().all(|e| e.embedding.is_some()));
     }
 
     #[test]

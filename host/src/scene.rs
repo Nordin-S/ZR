@@ -7,6 +7,9 @@
 //! hide windows on them, which reveals nothing of their content. It may type, press keys and click only in a
 //! window on a panel that the user made visible to AI: acting in a window shows what it holds as surely as
 //! reading it would.
+//!
+//! The companion's state and event log are served here too (companions spec, slice 3), and route labels taken: the
+//! log never held a title or contents (companion.rs), so it needs no check of its own.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -17,10 +20,12 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
+use crate::companion;
 use crate::hyprland;
 use crate::input::{self, Pointer};
 use crate::keymap::Keymap;
 use crate::layout::Pose;
+use crate::router::Route;
 use crate::windows::{self, Panel, Window};
 use crate::zr0::Headless;
 
@@ -37,7 +42,11 @@ pub fn path() -> anyhow::Result<PathBuf> {
 }
 
 /// Serve the scene on its own thread. A failure to set up leaves zr-host streaming without it.
-pub fn serve(windows: windows::Shared, headless: Option<Arc<Headless>>) {
+pub fn serve(
+    windows: windows::Shared,
+    headless: Option<Arc<Headless>>,
+    companions: companion::Shared,
+) {
     let listener = match listen() {
         Ok(l) => l,
         Err(e) => return println!("scene: not served ({e:#}); AI can't read the scene"),
@@ -47,8 +56,9 @@ pub fn serve(windows: windows::Shared, headless: Option<Arc<Headless>>) {
             let Ok(sock) = sock else { continue };
             let windows = windows.clone();
             let headless = headless.clone();
+            let companions = companions.clone();
             std::thread::spawn(move || {
-                if let Err(e) = answer(sock, &windows, headless.as_deref()) {
+                if let Err(e) = answer(sock, &windows, headless.as_deref(), &companions) {
                     println!("scene: client: {e:#}");
                 }
             });
@@ -75,12 +85,13 @@ fn answer(
     sock: UnixStream,
     windows: &windows::Shared,
     headless: Option<&Headless>,
+    companions: &companion::Shared,
 ) -> anyhow::Result<()> {
     let mut out = sock.try_clone()?;
     for line in BufReader::new(sock).lines() {
         let line = line?;
         let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(req) => request(windows, headless, &req)
+            Ok(req) => request(windows, headless, companions, &req)
                 .unwrap_or_else(|e| json!({ "error": format!("{e:#}") })),
             Err(e) => json!({ "error": format!("not JSON: {e}") }),
         };
@@ -92,6 +103,7 @@ fn answer(
 fn request(
     windows: &windows::Shared,
     headless: Option<&Headless>,
+    companions: &companion::Shared,
     req: &Value,
 ) -> anyhow::Result<Value> {
     let id = || -> anyhow::Result<u32> {
@@ -181,6 +193,30 @@ fn request(
             windows.lock().unwrap().set_shown(id()?, on)?;
             Ok(json!({ "ok": true }))
         }
+        // The event log holds no titles or contents (companion.rs): what it says is AI's to read.
+        Some("companion_state") => {
+            let head = windows.lock().unwrap().view().map(|v| v.head);
+            let c = companions.lock().unwrap();
+            let (recent, _) = c.events(None, None, 5)?;
+            Ok(pet(c.last(), head.as_ref(), recent))
+        }
+        Some("companion_events") => {
+            let limit = req["limit"].as_u64().unwrap_or(50).clamp(1, 200) as usize;
+            let (events, more) = companions.lock().unwrap().events(
+                req["after_id"].as_i64(),
+                req["since_unix_ms"].as_i64(),
+                limit,
+            )?;
+            Ok(json!({ "events": events, "more": more }))
+        }
+        Some("route_label") => {
+            let event = req["event"].as_i64().context("no event id")?;
+            let name = req["route"].as_str().context("no route")?;
+            let route = Route::parse(name)
+                .with_context(|| format!("route {name:?}: ignore, local, small or claude"))?;
+            companions.lock().unwrap().label(event, route, "claude")?;
+            Ok(json!({ "ok": true }))
+        }
         _ => bail!("unknown op in {req}"),
     }
 }
@@ -252,6 +288,51 @@ fn scene(registry: &windows::Registry) -> Value {
         scene["head"] = json!({ "position": v.head.position, "rotation": v.head.rotation });
     }
     scene
+}
+
+/// The pet as AI sees it (companion_state): from the state the headset last sent, with where it is from the head
+/// as for panels, and the newest events.
+fn pet(last: &Value, head: Option<&Pose>, recent: Vec<Value>) -> Value {
+    if last.is_null() {
+        return json!({ "pet": null, "why": "the headset hasn't sent the pet's state yet", "recent": recent });
+    }
+    let st = &last["state"];
+    let mut pet = json!({
+        "kind": last["kind"],
+        "name": last["name"],
+        "behaviour": st["behaviour"],
+        "environment": st["environment"],
+        "needs": {
+            "energy": round_need(&st["energy"]),
+            "curiosity": round_need(&st["curiosity"]),
+            "affection": round_need(&st["affection"]),
+            "play": round_need(&st["play"]),
+        },
+    });
+    if let Some(updated) = last["updated"].as_i64() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        pet["state_age_s"] = json!((now - updated) / 1000);
+    }
+    let tracking = last["tracking"].as_array().and_then(|a| {
+        let v: Vec<f32> = a
+            .iter()
+            .filter_map(|x| x.as_f64())
+            .map(|x| x as f32)
+            .collect();
+        <[f32; 3]>::try_from(v).ok()
+    });
+    if let (Some(head), Some(p)) = (head, tracking) {
+        let (az, el, d) = from_head(head, p);
+        pet["from_head"] =
+            json!({ "azimuth_deg": round(az), "elevation_deg": round(el), "distance_m": round(d) });
+    }
+    json!({ "pet": pet, "recent": recent })
+}
+
+fn round_need(v: &Value) -> Value {
+    v.as_f64().map_or(Value::Null, |x| json!(round(x)))
 }
 
 /// One window as AI sees it, with its panel as the headset last reported it.
@@ -419,9 +500,27 @@ mod tests {
         let reply = request(
             &registry,
             None,
+            &companion::none(),
             &json!({ "op": "type", "window": listed, "text": "x" }),
         );
         assert!(format!("{:#}", reply.unwrap_err()).contains("isn't on a panel"));
+    }
+
+    #[test]
+    fn the_pet_is_found_from_the_head_as_panels_are() {
+        let last = json!({"kind": "fox", "name": "Fox", "updated": 1,
+            "state": {"behaviour": "rest", "environment": "Hub", "energy": 0.9017, "x": 9.0, "z": 9.0},
+            "tracking": [-1.5, 0.0, -1.0]});
+        let p = pet(&last, Some(&head(0.0)), Vec::new());
+        assert_eq!(p["pet"]["needs"]["energy"], 0.9);
+        assert_eq!(p["pet"]["from_head"]["azimuth_deg"], -90.0);
+        assert!(p["pet"]["from_head"]["elevation_deg"].as_f64().unwrap() < -30.0);
+        assert!(
+            pet(&last, None, Vec::new())["pet"]
+                .get("from_head")
+                .is_none()
+        );
+        assert!(pet(&Value::Null, None, Vec::new())["pet"].is_null());
     }
 
     #[test]

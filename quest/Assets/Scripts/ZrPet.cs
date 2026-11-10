@@ -296,8 +296,10 @@ public class ZrPet : MonoBehaviour
     ZrPetState Snapshot()
     {
         float yaw = transform.eulerAngles.y;
+        Vector3 t = rig.trackingSpace.InverseTransformPoint(transform.position);
         return new ZrPetState
         {
+            tracking = new[] { t.x, t.y, t.z },
             kind = kind.name.ToLowerInvariant(),
             name = petName,
             updated = updated,

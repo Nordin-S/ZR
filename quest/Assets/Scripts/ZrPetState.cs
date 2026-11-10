@@ -12,6 +12,9 @@ public class ZrPetState
     public string kind, name;
     public long updated;  // unix ms; 0 from a host with nothing saved
     public Body state = new Body();
+    // Where the pet stands in the rig's tracking space as it was sent, the space the host keeps the head and panels
+    // in, so AI can say where it is from the user (companion_state). Not restored: the world position is.
+    public float[] tracking;
 
     [Serializable]
     public class Body

@@ -826,7 +826,12 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       streaming: routed in 67 ms, interrupt sent at 368 ms, iris working at 583 ms (≤2 s). Sent ~3 s into a 33 s
       turn, the interrupt waited until the turn ended. Blocked is held by the unit tests only (5 tests with a fake
       agent). One interrupt costs iris about $0.06-0.18 (Opus, high effort): interrupts stay rare by design
-    - [ ] zr-mcp companion tools: state, events, route labels, persona, the pet's eyes
+    - [x] zr-mcp `companion_state`, `companion_events`, `route_label` (2026-11-10, scene.rs). The pet's place from
+      the head as panels', from its tracking-space position on the state message (`tracking`). Labels from AI are
+      `added_by` claude. The router now compares the file's examples row by row, not by id: a relabel deletes the
+      earlier example and SQLite gives the new row its id, which a router reading new ids missed until restart.
+      Live through zr-mcp: the fox 1.1 m behind the user on the left; a relabel refits from the next event
+    - [ ] zr-mcp `companion_persona` and `companion_look`
     - [ ] `companion_plan` carried out on the headset (C2)
     - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4)
     - [ ] The orb shows iris's state

@@ -1,5 +1,5 @@
 //! `zr-mcp`: an MCP server (stdio, JSON-RPC 2.0, one message per line) that lets an AI agent read the zr scene and
-//! arrange its panels.
+//! arrange its panels, and look after the companion (the pet in the user's VR space).
 //! It holds no state and enforces nothing itself: it asks zr-host's scene socket (host/src/scene.rs), which decides
 //! what AI may see. So an agent talking to this sees window titles only for windows the user made visible to AI.
 //!
@@ -57,7 +57,10 @@ fn handle(line: &str) -> Option<Value> {
                     negative azimuth is their left. You can move and size panels and put windows on panels or \
                     take them off. In windows on a panel and visible to AI you can also type, press keys and \
                     click; you can't see their contents yet, so prefer what keys alone do reliably (a command in \
-                    a terminal, a shortcut). You can't change what is visible to AI.",
+                    a terminal, a shortcut). You can't change what is visible to AI. \
+                    The companion is a pet (a fox) in the user's VR space with a behaviour layer of its own; a \
+                    router sends each event it perceives to that layer, a small local model or you. You can read \
+                    its state and event log and correct the router's routes.",
             })
         }
         "ping" => json!({}),
@@ -164,6 +167,53 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "companion_state",
+            "description": "The pet: its kind and name, what it is doing (behaviour), which environment it is in, \
+                its needs (0-1: energy, curiosity, affection, play; low affection is lonely), where it is from the \
+                user's head (from_head, the same terms as list_windows' panels) and its newest events. It comes \
+                from the state the headset sends every 5 s and on change (state_age_s); without a headset \
+                connected since zr-host started, from_head is missing.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true },
+        },
+        {
+            "name": "companion_events",
+            "description": "The companion's event log, oldest first: desktop events (windows opening and closing, \
+                notifications, music, the environment), what the headset perceived (the user's gestures at the \
+                pet, where they look), the pet's behaviour changes and reactions, and the small model's intents. \
+                A routed event has the text it was routed by, its route (ignore, local, small, claude), the \
+                router's scores and margin, any label, and its outcome. Events carry the app, never a title or \
+                contents. Give after_id to read on from an event, or since_unix_ms; with neither, the newest. \
+                more says whether more lie past these.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "after_id": { "type": "integer", "description": "Events after this id" },
+                    "since_unix_ms": { "type": "integer", "description": "Events from this time on" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },
+                },
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true },
+        },
+        {
+            "name": "route_label",
+            "description": "Label a routed event with the route it should have had: ignore (nothing to react \
+                to), local (the pet's behaviour layer: most events), small (the small model picks a reaction: \
+                something the pet could react to in more than one way) or claude (you should hear of it). It \
+                becomes a labelled example for the router, replacing earlier labels of the same event, and the \
+                router uses it from the next event on. Label what happened, not the pet's state at the time.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "event": { "type": "integer", "description": "The event's id from companion_events" },
+                    "route": { "type": "string", "enum": ["ignore", "local", "small", "claude"] },
+                },
+                "required": ["event", "route"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "show_window",
             "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
                 window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
@@ -210,6 +260,18 @@ fn call(params: &Value) -> Value {
         Some("show_window") => {
             ask(json!({ "op": "show", "window": args["window"], "on_panel": args["on_panel"] }))
         }
+        Some("companion_state") => ask(json!({ "op": "companion_state" })),
+        Some("companion_events") => ask(json!({
+            "op": "companion_events",
+            "after_id": args["after_id"],
+            "since_unix_ms": args["since_unix_ms"],
+            "limit": args["limit"],
+        })),
+        Some("route_label") => ask(json!({
+            "op": "route_label",
+            "event": args["event"],
+            "route": args["route"],
+        })),
         other => Err(anyhow::anyhow!("unknown tool {other:?}")),
     };
     match outcome {
@@ -260,7 +322,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 9);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }
