@@ -822,7 +822,8 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       read every 2 s as the `claude` status module; claude-routed events interrupt it, one line each, at most one a
       minute and only while it is idle or done, otherwise left to the digest (overtaken, expired after 5 min,
       refused), noted on the event. Its home is `iris/`: CLAUDE.md (who it is, what reaches it, never acting on
-      windows because of an interrupt) and .mcp.json (zr-mcp). C1 live, `notify-send -a claude` with zr-host
+      windows because of an interrupt). zr-mcp reaches it from the repo's local-scope server (Claude Code keys that by
+      the git root, which iris is under); its own .mcp.json duplicated it, and went. C1 live, `notify-send -a claude` with zr-host
       streaming: routed in 67 ms, interrupt sent at 368 ms, iris working at 583 ms (≤2 s). Sent ~3 s into a 33 s
       turn, the interrupt waited until the turn ended. Blocked is held by the unit tests only (5 tests with a fake
       agent). One interrupt costs iris about $0.06-0.18 (Opus, high effort): interrupts stay rare by design
