@@ -69,6 +69,8 @@ pub const MIDDLE: u8 = 4;
 pub struct Pointer {
     dev: File,
     buttons: u8,
+    /// Hi-res units toward the next whole notch, vertical and horizontal.
+    notch_carry: [i32; 2],
 }
 
 const EV_SYN: u16 = 0;
@@ -166,7 +168,11 @@ impl Pointer {
         setup.name[..name.len()].copy_from_slice(name);
         ioctl(fd, UI_DEV_SETUP, &setup as *const _ as libc::c_ulong)?;
         ioctl(fd, UI_DEV_CREATE, 0)?;
-        Ok(Self { dev, buttons: 0 })
+        Ok(Self {
+            dev,
+            buttons: 0,
+            notch_carry: [0, 0],
+        })
     }
 
     /// Move to `(x, y)` in 0..1 over the layout box, then apply button changes. Motion goes in its own report:
@@ -197,17 +203,22 @@ impl Pointer {
     }
 
     /// Hi-res units (`DETENT` per notch); positive is up / right. Apps that only read whole notches get them
-    /// from the kernel-style low-res events sent alongside.
+    /// from the kernel-style low-res events sent alongside. The headset sends a stick's scroll a few units a frame,
+    /// so the notches are counted across calls, as a hi-res mouse's driver does; per call there would be none.
     pub fn scroll(&mut self, vertical: i32, horizontal: i32) -> anyhow::Result<()> {
         let mut events = Vec::new();
-        for (value, hi, lo) in [
+        for (axis, (value, hi, lo)) in [
             (vertical, REL_WHEEL_HI_RES, REL_WHEEL),
             (horizontal, REL_HWHEEL_HI_RES, REL_HWHEEL),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if value != 0 {
                 events.push(event(EV_REL, hi, value));
-                if value / DETENT != 0 {
-                    events.push(event(EV_REL, lo, value / DETENT));
+                let notches = whole_notches(&mut self.notch_carry[axis], value);
+                if notches != 0 {
+                    events.push(event(EV_REL, lo, notches));
                 }
             }
         }
@@ -221,6 +232,18 @@ impl Pointer {
     fn write(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         self.dev.write_all(bytes).context("writing to uinput")
     }
+}
+
+/// Adds `value` hi-res units to `carry` and takes out the whole notches. A turn of direction starts the count
+/// afresh, so a notch never needs undoing the other way first.
+fn whole_notches(carry: &mut i32, value: i32) -> i32 {
+    if carry.signum() * value.signum() < 0 {
+        *carry = 0;
+    }
+    *carry += value;
+    let notches = *carry / DETENT;
+    *carry -= notches * DETENT;
+    notches
 }
 
 impl Drop for Pointer {
@@ -349,6 +372,30 @@ pub fn point(target: &str, u: f64, v: f64, click: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Scroll `units` hi-res wheel units (`DETENT` per notch, positive up) at `(u, v)` in a window, in the headset's
+/// stick-sized steps of 13 a frame at 90 fps, so the laptop check takes the path the headset's scroll does.
+pub fn scroll_at(target: &str, u: f64, v: f64, units: i32) -> anyhow::Result<()> {
+    let mut pointer = Pointer::open()?;
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let placement = hyprland::placement(target)?;
+    let (x, y) = aim(placement.window, placement.layout, u, v);
+    pointer.update(x, y, 0)?;
+    let step = 13 * units.signum();
+    let mut left = units;
+    while left != 0 {
+        let s = if left.abs() < step.abs() { left } else { step };
+        pointer.scroll(s, 0)?;
+        left -= s;
+        std::thread::sleep(std::time::Duration::from_micros(11_111));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    println!(
+        "scrolled {units} units ({:.2} notches)",
+        units as f64 / DETENT as f64
+    );
+    Ok(())
+}
+
 /// Which way keys went.
 #[derive(Debug, PartialEq)]
 pub enum Sent {
@@ -429,6 +476,19 @@ pub fn keys_into(target: &str, combos: &[&str]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stick_steps_add_up_to_notches() {
+        let mut carry = 0;
+        // ~10 notches a second at 90 fps.
+        let notches: i32 = (0..90).map(|_| whole_notches(&mut carry, 13)).sum();
+        assert_eq!(notches, 9);
+        assert_eq!(carry, 90 * 13 - 9 * DETENT);
+        assert_eq!(whole_notches(&mut carry, -13), 0);
+        assert_eq!(carry, -13);
+        assert_eq!(whole_notches(&mut carry, -240), -2);
+        assert_eq!(whole_notches(&mut carry, 360), 3);
+    }
 
     fn run(first_frame: u32, w: u32) -> Run {
         Run {

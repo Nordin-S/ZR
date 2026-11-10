@@ -67,8 +67,12 @@ Goal: interact with the window from VR.
       cursor within 0.5 px of the target on a 4920x1920 layout, which is the rounding of `cursorpos` itself.
       Scaled monitors not yet checked. Headset: right-controller ray → UV → POINTER (trigger left, A right,
       stick click middle), stick → SCROLL; works on the Quest 2. The streamed cursor is the aiming feedback)
-- [ ] uinput absolute tablet + buttons + wheel; uinput keyboard
-      (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop, wheel not yet.
+- [x] uinput absolute tablet + buttons + wheel; uinput keyboard
+      (absolute pointer + 3 buttons + hi-res wheel done; pointer and click run on the laptop. The wheel on the
+      laptop 2026-11-10 (`zr-host scroll`, in the headset's stick-sized steps of 13 units a frame): into a test kitty
+      3 notches scrolled 13 lines, 1 notch 5, half notches 2-3. It found a bug: whole-notch events went out only
+      when one step held a notch, so from the stick never; the notches are now counted across steps (-600 units in
+      47 steps: 5 notches).
       Keys 2026-11-04 (`input::send_keys`, `keymap.rs`): per window through Hyprland's `send_shortcut`, no focus
       change; the uinput keyboard is the fallback. Text through the user's keymap, characters outside its first
       group by the user's Compose sequences; `zr-host type` / `zr-host keys` check it on the laptop. Into an
@@ -534,7 +538,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
   - [ ] Stale frames at 90 Hz with 6 panels: 0.8 a second with the wrist hub hidden, 1.7 shown, max 4 in a second
         (P6 W5, `logs/multi-20261106-221814/`). The exit's "stable 90 Hz" needs their cause found, the baseline's
         first
-  - [ ] The 8K render of the space sky (on the headset at 4K until then)
+  - [x] The 8K render of the space sky (on the headset at 4K until then)
+        (2026-11-10, `sky.py space`, 128 samples, a few minutes: the same sky as the 4K at a quarter the pixel
+        size, mean difference 0.011 downscaled, only single stars near the zenith differing. Import settings
+        unchanged, so the headset's cube stays 2048; it sharpens what that cube is made from, and the next bake's
+        sky)
   - [ ] The 6-panel measurement in the Hub at 90 Hz (the P8 exit criterion), with `./dev.sh multi 6`
   - [ ] The fixed foveated rendering level, decided at the end of production (the user, 2026-11-08): off in the
         app until then. It saves 1.16/1.80/2.23 ms in the core view at Meta's low/medium/high (above), but softens
@@ -756,8 +764,18 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         logged by it. At the bench's rate the LLM is busy 43% of the time, so each call costs the streams about a fifth
         of their frames while it runs (~0.9 s), roughly 60 to 49 fps. R4 accepted as it stands (the user's call,
         2026-11-09): real events reach the LLM a few times an hour, not every 2 s, so the average cost is well under
-        1%, but each call is still a dip on every panel; left open in the polish pass. Still to measure: R2 after labelling 100+ real events (`./dev.sh route-label`, then `route-eval`),
-        and the intents on the headset)
+        1%, but each call is still a dip on every panel; left open in the polish pass.
+        0.8b against 2b, 2026-11-10, laptop only, nothing streamed (`zr-host route-bench 120`): 0.8b R1 p95 35 ms, R3
+        58/58 valid, p50 532 / p95 601 ms; 2b R1 p95 65 ms (max 1049: the router waits behind the bigger model on the
+        GPU), R3 56/56 valid, p50 938 / p95 1028 ms. Their choices on the bench's texts (54 of 58 `ears_perk` from 0.8b)
+        say little: the bench takes the logged texts, and none logged so far is one the router sends `small` (they're
+        the gestures, routed `local`, and notifications). Asked instead the seed's eleven `small` events in three pet
+        states each, the request zr-host sends: 0.8b `look_at user` 14 of 33 and the rest scattered, often unfitting (a
+        game window opening: `look_at rail`; resting, a theme change: `behave sleep`); 2b coherent, a game window
+        `look_at`/`go_to event` 9 of 9, music `play` whenever awake, `look_at user` 15 of 33, mostly when asleep. So 2b
+        is the better pet, at about 1.7x the latency: its R3/R4 with `multi 6` not yet measured (0.8b's p95 rose from
+        601 to ~1000 ms under streams, so 2b may pass R3 narrowly or miss). Still to measure: R2 after labelling 100+
+        real events (`./dev.sh route-label`, then `route-eval`), and the intents on the headset)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
   - [ ] Slice 5: the avatar, its own spec
