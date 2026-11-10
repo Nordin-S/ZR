@@ -848,7 +848,12 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       compositor layers no Unity camera draws. Without a headset: "no headset connected". On the headset: 23.6 KB
       in 102 ms, the Hub's pillar and the stars from the fox's head; no panel was in view, so the holes are still to
       be seen in one (C3's canary run). The `persona` message checked too: the scales reached the fox in under 2 s
-    - [ ] `companion_plan` carried out on the headset (C2)
+    - [ ] `companion_plan` carried out on the headset (C2). Built 2026-11-10 (plan.rs, ZrPet.Plan): up to 5 steps,
+      the small LLM's intents plus a window's panel as a target, run in turn, over after 2-15 s; a step refused or not
+      finished aborts the plan at that step, a gesture cuts it, a newer plan replaces it; the small LLM's intents are
+      refused while one runs. On the headset: a 4-step plan (look at the user, play bow, to the rail, wait) done in
+      order; starts p50 11.3 ms, p95 13.5 ms over 10 (C2: ≤ 1 s). Outcomes are noted on the plan's event; "in the
+      next digest" waits for digests. Still to see: a cut and an abort on the headset
     - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4)
     - [ ] The orb shows iris's state
     - [ ] Privacy canary (C3)

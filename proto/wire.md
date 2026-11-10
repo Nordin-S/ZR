@@ -94,6 +94,8 @@ Companion (docs/companions-feature): right after the status modules the host sen
 state, `{"type":"state","kind","name","state":{...},"persona":{...},"updated":unix ms}`, or `{"type":"state","updated":0}`
 when it has none (`persona`: what Claude set with `companion_persona`, `{"text","rates":{"energy","curiosity",
 "affection","play"}}`, each part left out when unset; a change comes as `{"type":"persona","persona":{...}}`), then a
+`{"type":"plan","id","seconds","steps":[{"intent","target","window","behaviour","emote","seconds"},...]}` (Claude's
+plan: steps as intents run in turn, `target` user, rail or window, over after `seconds`),
 `{"type":"look","id"}` asking for a snapshot from the pet's eyes (`companion_look`), and a
 COMPANION per desktop event the router doesn't ignore: `{"type":"event","id","kind","sent_ns",...}` with `kind`
 `window_opened` (`app_id`, `window`, `shown`), `window_closed` (`app_id`, `window`), `notification` (`app_id`), `media_started`
@@ -101,7 +103,8 @@ and `media_stopped` (`app_id`: the player), `theme_changed` and `environment_cha
 title, summary or body, and nothing of a window or app the policy denies. `sent_ns` is host time. The headset sends
 COMPANION_EVENT with its state (`{"type":"state",...}` as above without `persona` and with `tracking`, the pet's
 `[x,y,z]` in tracking space as VIEW's poses are; every 5 s and on each behaviour change, once it has the host's), each behaviour change `{"type":"behaviour","from","to","at","event"}` and a reaction
-that isn't one `{"type":"reaction","from","to","at","event"}`, a look in order as
+that isn't one `{"type":"reaction","from","to","at","event"}`, a plan's `{"type":"plan","id","outcome","step","at"}` (`started`, then `done`, `cut`, `aborted`,
+`expired` or `refused`, at step `step`), a look in order as
 `{"type":"look","id","part","parts","jpg"}` (base64 JPEG, in parts of 3800 characters: the host takes no message over 4096 bytes) or `{"type":"look","id","error"}` (an ear for an event while busy or asleep). `at` is host
 time from the clock sync on this connection (0 before it), `event` the id of the desktop event answered (0 for none).
 The host keeps the state when its `updated` is at least that of the one it has, and logs everything else in

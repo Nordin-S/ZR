@@ -181,6 +181,14 @@ public class ZrPet : MonoBehaviour
     int intentWindow;
     Vector3 intentAt;  // the toast's spot or the rail's point, fixed as it arrives
     Vector3? intentGoal;  // go_to: where it walks, fixed once picked
+    // Claude's plan (companions slice 3, `companion_plan`): its steps run one after another as intents, the one going
+    // under the id PlanStep; the next starts at the think after one is done. Over at planUntil whatever it is doing.
+    const long PlanStep = -1;
+    long planId;
+    ZrStep[] planSteps;
+    int planAt;
+    float planUntil;
+    bool stepNext;
     float intentFor;  // seconds into an emote, or looking once arrived
     // Going to the user, it stops this far from them; to the event, this far short. Arrived, it looks a moment; an
     // ear or tail emote lasts EmoteFor, a sound ends the step EmoteFor after.
@@ -389,7 +397,15 @@ public class ZrPet : MonoBehaviour
             Debug.Log($"zr: pet noticed {m.kind} ({m.app_id})");
         }
         else if (m.type == "intent")
-            Intend(m);
+        {
+            // Claude's plan comes first: the small LLM's choices wait until it ends.
+            if (planId != 0)
+                ReportIntent(m.id, "refused");
+            else
+                Begin(m);
+        }
+        else if (m.type == "plan")
+            Plan(m);
         else if (m.type == "look")
             Look(m.id);
     }
@@ -413,7 +429,7 @@ public class ZrPet : MonoBehaviour
 
     // An intent from the host: a behaviour of its own for a while, or a step it holds as Intent. A newer one replaces
     // the one going (reported cut); one it can't carry out is refused.
-    void Intend(ZrCompanionMessage m)
+    bool Begin(ZrCompanionMessage m)
     {
         B b = B.Intent;
         bool known = m.intent == "go_to" || m.intent == "look_at" || m.intent == "emote" || m.intent == "wait" ||
@@ -422,7 +438,7 @@ public class ZrPet : MonoBehaviour
         if (!known)
         {
             ReportIntent(m.id, "refused");
-            return;
+            return false;
         }
         if (intentId != 0)
             ReportIntent(intentId, "cut");
@@ -437,10 +453,106 @@ public class ZrPet : MonoBehaviour
         thinkAt = 0;
         Debug.Log($"zr: pet told {m.intent} {m.target}{m.behaviour}{m.emote} {(m.seconds > 0 ? m.seconds + " s" : "")} " +
                   $"(intent {m.id}, for {m.on} {m.@event})");
+        return true;
+    }
+
+    // A plan from the host: it replaces one going (reported cut) and takes over from an intent going.
+    void Plan(ZrCompanionMessage m)
+    {
+        if (planId != 0)
+            EndPlan("cut");
+        // The old step goes quietly: the new plan's first step takes its place.
+        if (intentId == PlanStep)
+            intentId = 0;
+        planId = m.id;
+        planSteps = m.steps ?? new ZrStep[0];
+        planAt = 0;
+        planUntil = Time.time + Mathf.Clamp(m.seconds, 2, 15);
+        stepNext = false;
+        Debug.Log($"zr: pet plan {m.id}: {planSteps.Length} steps in {m.seconds} s");
+        if (planSteps.Length == 0)
+            EndPlan("refused");
+        else if (Step())
+            ReportPlan(m.id, "started");
+    }
+
+    // Starts the plan's step planAt; false if it couldn't, and the plan is then over.
+    bool Step()
+    {
+        var s = planSteps[planAt];
+        if (s.target == "window" && (desktop == null || desktop.PanelOf(s.window) == null))
+        {
+            Debug.Log($"zr: pet plan {planId}: window {s.window} isn't on a panel");
+            EndPlan("aborted");
+            return false;
+        }
+        var m = new ZrCompanionMessage
+        {
+            type = "intent", id = PlanStep, intent = s.intent, target = s.target == "window" ? "event" : s.target,
+            window = s.window, behaviour = s.behaviour, emote = s.emote, seconds = s.seconds, on = "plan", @event = planId,
+        };
+        return Begin(m) && planId != 0;
+    }
+
+    // A step ended: on to the next if it was done, else the plan ends there.
+    void StepEnded(string outcome)
+    {
+        if (planId == 0)
+            return;
+        if (outcome != "done")
+        {
+            EndPlan(outcome == "cut" ? "cut" : "aborted");
+            return;
+        }
+        if (++planAt >= planSteps.Length)
+            EndPlan("done");
+        else
+            stepNext = true;
+    }
+
+    void PlanTick()
+    {
+        if (planId == 0)
+            return;
+        if (Time.time > planUntil)
+        {
+            bool stepping = intentId == PlanStep;
+            EndPlan("expired");
+            if (stepping)
+                mind.Finished(B.Intent);
+            return;
+        }
+        if (stepNext && intentId == 0)
+        {
+            stepNext = false;
+            Step();
+        }
+    }
+
+    void EndPlan(string outcome)
+    {
+        ReportPlan(planId, outcome);
+        planId = 0;
+        planSteps = null;
+        stepNext = false;
+    }
+
+    void ReportPlan(long id, string outcome)
+    {
+        Debug.Log($"zr: pet plan {id} {outcome} at step {planAt}");
+        desktop?.SendCompanion(JsonUtility.ToJson(new ZrPlanReport
+        {
+            type = "plan", id = id, outcome = outcome, step = planAt, at = desktop != null ? desktop.HostNow() : 0,
+        }));
     }
 
     void ReportIntent(long id, string outcome)
     {
+        if (id == PlanStep)
+        {
+            StepEnded(outcome);
+            return;
+        }
         Debug.Log($"zr: pet intent {id} {outcome}");
         desktop?.SendCompanion(JsonUtility.ToJson(new ZrIntentReport
         {
@@ -795,6 +907,7 @@ public class ZrPet : MonoBehaviour
                 intentId = 0;
                 intent = null;
             }
+            PlanTick();
             long answered = answering;
             answering = 0;
             if (b != was)

@@ -81,6 +81,25 @@ public class ZrCompanionMessage
     public long @event;
     // On `state` and `persona`: what Claude set (companion_persona).
     public ZrPersona persona;
+    // On `plan` (companion_plan): its steps; `seconds` is then the whole plan's.
+    public ZrStep[] steps;
+}
+
+/// A plan's step: an intent's fields, its target `user`, `rail` or `window` (with `window`, a panel's).
+[Serializable]
+public class ZrStep
+{
+    public string intent, target, behaviour, emote;
+    public int window, seconds;
+}
+
+/// COMPANION_EVENT `plan`: plan `id` started, or how it ended (done, cut, aborted, expired, refused) at step `step`.
+[Serializable]
+public class ZrPlanReport
+{
+    public string type, outcome;
+    public long id, at;
+    public int step;
 }
 
 /// The persona values Claude set: the needs' drifts scaled (0, not set, is the default). Its `text` is the small

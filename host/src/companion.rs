@@ -38,6 +38,8 @@ const RATE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
 const CHARACTER_MOST: usize = 800;
 /// How long `companion_look` waits for the headset: a render and a few messages, well under a second when it runs.
 const LOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long `companion_plan` waits to hear the plan began: twice C2's second.
+const PLAN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub struct Companions {
     /// None when the file can't be opened: the pet still runs on the headset and keeps its own state there.
@@ -55,6 +57,9 @@ pub struct Companions {
     /// Looks asked of the headset (`companion_look`), by id: the parts come so far, and who waits for them.
     looks: HashMap<i64, (Vec<String>, Sender<anyhow::Result<String>>)>,
     next_look: i64,
+    /// Plans sent (`companion_plan`), by their event id: when they went out (host ns), and who waits to hear they
+    /// started.
+    plans: HashMap<i64, (u64, Option<Sender<Value>>)>,
 }
 
 /// `$XDG_STATE_HOME/zr/companions.db`, or `~/.local/state/zr/companions.db`.
@@ -93,6 +98,7 @@ impl Companions {
             claude: None,
             looks: HashMap::new(),
             next_look: 0,
+            plans: HashMap::new(),
         };
         c.last = c
             .state_message()
@@ -456,6 +462,78 @@ impl Companions {
         Ok(jpg)
     }
 
+    /// Claude's plan (`companion_plan`, steps checked by plan.rs): logged, sent to the headset, and how it began
+    /// once the headset says (started, or ended at once), waiting at most PLAN_WAIT. C2: started within 1 s.
+    pub fn plan(shared: &Shared, steps: Vec<Value>, seconds: i64) -> anyhow::Result<Value> {
+        let (tx, rx) = mpsc::channel();
+        let id = {
+            let mut c = shared.lock().unwrap();
+            if c.subscribers.is_empty() {
+                anyhow::bail!("no headset connected");
+            }
+            let id = c
+                .log(
+                    "claude",
+                    "plan",
+                    &json!({"steps": steps, "seconds": seconds}),
+                )
+                .context("the plan couldn't be logged")?;
+            let sent = monotonic_ns();
+            c.plans.insert(id, (sent, Some(tx)));
+            c.broadcast(
+                json!({"type": "plan", "id": id, "seconds": seconds, "steps": steps}).to_string(),
+            );
+            id
+        };
+        let begun = rx.recv_timeout(PLAN_WAIT).unwrap_or_else(|_| {
+            json!({"outcome": "unknown", "why": format!("the headset didn't say within {} s", PLAN_WAIT.as_secs())})
+        });
+        if let Some((_, waiting)) = shared.lock().unwrap().plans.get_mut(&id) {
+            *waiting = None;
+        }
+        let mut reply = json!({"plan": id});
+        if let (Value::Object(r), Value::Object(b)) = (&mut reply, begun) {
+            r.extend(b);
+        }
+        Ok(reply)
+    }
+
+    /// The headset on a plan: started (with how long after it was sent), or how it ended (done, cut, aborted at a
+    /// step, expired, refused), noted on the plan's event for the digest.
+    fn planned(&mut self, m: &Value) -> anyhow::Result<()> {
+        let id = m["id"].as_i64().context("plan report without an id")?;
+        let outcome = m["outcome"]
+            .as_str()
+            .context("plan report without an outcome")?;
+        let Some((sent, waiting)) = self.plans.get_mut(&id) else {
+            return Ok(()); // a plan from before this host started
+        };
+        let mut note = json!({"outcome": outcome});
+        if outcome == "started" {
+            let at = m["at"].as_u64().filter(|&a| a > 0);
+            let ms = at.unwrap_or_else(monotonic_ns).saturating_sub(*sent) as f64 / 1e6;
+            note = json!({
+                "started_ms": (ms * 10.0).round() / 10.0,
+                "clock": if at.is_some() { "headset" } else { "arrival" },
+            });
+            println!("companions: plan {id} started after {ms:.0} ms");
+        } else {
+            if let Some(step) = m["step"].as_i64().filter(|&s| s >= 0) {
+                note["step"] = json!(step);
+            }
+            println!("companions: plan {id} {outcome}");
+        }
+        // The caller waits only for the first word: started, or how it ended at once.
+        if let Some(tx) = waiting.take() {
+            let _ = tx.send(note.clone());
+        }
+        if outcome != "started" {
+            self.plans.remove(&id);
+        }
+        self.note(id, note);
+        Ok(())
+    }
+
     /// A part of a look from the headset; the last one completes it.
     fn looked(&mut self, m: &Value) -> anyhow::Result<()> {
         let id = m["id"].as_i64().context("look without an id")?;
@@ -649,6 +727,7 @@ impl Companions {
         match kind {
             "state" => return self.save(&m),
             "look" => return self.looked(&m),
+            "plan" => return self.planned(&m),
             "perceived" => {
                 let what = m["kind"]
                     .as_str()
@@ -1072,6 +1151,44 @@ mod tests {
             !log.iter().any(|e| e.to_string().contains("AAAA")),
             "the picture isn't logged"
         );
+    }
+
+    #[test]
+    fn a_plan_says_it_started_and_its_end_is_noted() {
+        let shared: Shared = Arc::new(Mutex::new(memory()));
+        let steps = vec![json!({"intent": "emote", "emote": "chirp"})];
+        assert!(
+            Companions::plan(&shared, steps.clone(), 5).is_err(),
+            "no headset"
+        );
+        let (_, rx) = shared.lock().unwrap().subscribe();
+        let headset = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                let m: Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+                assert_eq!(m["type"], "plan");
+                assert_eq!(m["steps"][0]["emote"], "chirp");
+                let id = m["id"].as_i64().unwrap();
+                let at = monotonic_ns() + 40_000_000;
+                let report = |o: Value| shared.lock().unwrap().headset(&o.to_string()).unwrap();
+                report(json!({"type": "plan", "id": id, "outcome": "started", "at": at}));
+                report(
+                    json!({"type": "plan", "id": id, "outcome": "aborted", "step": 1, "at": at}),
+                );
+                id
+            })
+        };
+        let begun = Companions::plan(&shared, steps, 5).unwrap();
+        let id = headset.join().unwrap();
+        assert_eq!(begun["plan"], id);
+        assert!(begun["started_ms"].as_f64().unwrap() >= 40.0, "{begun}");
+        let c = shared.lock().unwrap();
+        assert!(c.plans.is_empty());
+        let (log, _) = c.events(Some(id - 1), None, 1).unwrap();
+        assert_eq!(log[0]["kind"], "plan");
+        assert_eq!(log[0]["outcome"]["outcome"], "aborted");
+        assert_eq!(log[0]["outcome"]["step"], 1);
+        assert!(log[0]["outcome"]["started_ms"].is_number());
     }
 
     #[test]

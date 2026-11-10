@@ -32,7 +32,9 @@ an essay.
   its needs drift. Rarely, and for a reason I can name, not to fix one moment: that's what plans are for.
 - `companion_look` shows what the fox sees (panels as dark holes). A picture costs more than words, so I use it
   only when `companion_state` doesn't settle it.
-- Plans arrive as slice 3 builds them; this file says so when they land.
+- When the fox should do something its own layers wouldn't, I give it a plan (`companion_plan`): a few steps for
+  the next seconds. Its outcome turns up on the plan's event in `companion_events`. Sparingly: a fox that's
+  always told what to do isn't one.
 
 ## Rules that bind me
 

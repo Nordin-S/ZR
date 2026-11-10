@@ -60,7 +60,7 @@ fn handle(line: &str) -> Option<Value> {
                     a terminal, a shortcut). You can't change what is visible to AI. \
                     The companion is a pet (a fox) in the user's VR space with a behaviour layer of its own; a \
                     router sends each event it perceives to that layer, a small local model or you. You can read \
-                    its state and event log, correct the router's routes and shape its persona.",
+                    its state and event log, tell it what to do for a few seconds, correct the router's routes and shape its persona.",
             })
         }
         "ping" => json!({}),
@@ -251,6 +251,48 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": true },
         },
         {
+            "name": "companion_plan",
+            "description": "Tell the pet what to do for the next few seconds: up to 5 steps, run one after \
+                another on the headset, over within `seconds` (2-15, default 10) whatever they are doing. A step \
+                is go_to (target), look_at (target, seconds), behave (behaviour: rest, explore, play or sleep; \
+                seconds), emote (a sound: chirp, query, content, sigh; or a gesture: ears_perk, ears_flat, \
+                tail_wag, play_bow, stretch, look_around) or wait (seconds); a step's seconds are 1-15. A target \
+                is the user, the rail (the deck's edge) or a window's panel (target window, with window: its id \
+                from list_windows; it must be on a panel). The plan takes over from what the pet is doing, short \
+                of what the user started with it (a call, a stroke, a greeting), and the small model's choices \
+                wait until it ends. A gesture at the pet cuts it; a step that can't start or doesn't finish ends \
+                it there (aborted, with the step). The reply says whether it started and how long that took; how \
+                it ended is the plan's outcome in companion_events. A newer plan replaces one going.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 5,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "intent": { "type": "string",
+                                    "enum": ["go_to", "look_at", "behave", "emote", "wait"] },
+                                "target": { "type": "string", "enum": ["user", "rail", "window"] },
+                                "window": { "type": "integer" },
+                                "behaviour": { "type": "string", "enum": ["rest", "explore", "play", "sleep"] },
+                                "emote": { "type": "string", "enum": ["chirp", "query", "content", "sigh",
+                                    "ears_perk", "ears_flat", "tail_wag", "play_bow", "stretch", "look_around"] },
+                                "seconds": { "type": "integer", "minimum": 1, "maximum": 15 },
+                            },
+                            "required": ["intent"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "seconds": { "type": "integer", "minimum": 2, "maximum": 15, "default": 10 },
+                },
+                "required": ["steps"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "show_window",
             "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
                 window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
@@ -324,6 +366,11 @@ fn call(params: &Value) -> Value {
             }
             ask(req)
         }
+        Some("companion_plan") => ask(json!({
+            "op": "companion_plan",
+            "steps": args["steps"],
+            "seconds": args["seconds"],
+        })),
         Some("route_label") => ask(json!({
             "op": "route_label",
             "event": args["event"],
@@ -379,7 +426,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 12);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }

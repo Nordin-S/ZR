@@ -11,6 +11,7 @@ mod layout;
 mod notifications;
 mod nvenc;
 mod ollama;
+mod plan;
 mod policy;
 mod probe;
 mod router;

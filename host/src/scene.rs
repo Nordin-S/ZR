@@ -231,6 +231,19 @@ fn request(
         Some("companion_look") => {
             Ok(json!({ "jpeg_base64": companion::Companions::look(companions)? }))
         }
+        Some("companion_plan") => {
+            let (steps, named) = crate::plan::steps(&req["steps"])?;
+            let seconds = crate::plan::seconds(&req["seconds"])?;
+            {
+                let w = windows.lock().unwrap();
+                for id in named {
+                    let id = u32::try_from(id).context("window id out of range")?;
+                    w.shown(id)
+                        .with_context(|| format!("window {id} isn't on a panel"))?;
+                }
+            }
+            companion::Companions::plan(companions, steps, seconds)
+        }
         Some("route_label") => {
             let event = req["event"].as_i64().context("no event id")?;
             let name = req["route"].as_str().context("no route")?;
