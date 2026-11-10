@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// The pet's eyes for Claude (companions spec, `companion_look`): a small JPEG of what it would see from its head,
-/// sent to zr-host in parts (a COMPANION_EVENT str is cut at 64 KB).
+/// sent to zr-host in parts: zr-host takes no message from the headset over 4096 bytes (wire.rs, MAX_INCOMING).
 ///
 /// Nothing of a window or of the user's own things may be in it. Window content never is: it reaches the headset only
 /// as compositor layers, which no Unity camera draws, and a panel shows as its hole. Beyond that it draws only from an
@@ -14,7 +14,8 @@ public class ZrPetEyes : MonoBehaviour
 {
     public const int Width = 512, Height = 288, Quality = 75;
     const float Fov = 60;
-    const int Part = 40000;
+    // Base64 characters a part: with the JSON round them and the message's header, under 4096 bytes.
+    const int Part = 3800;
     const int LayerCanvas = 31;  // ZrLayerCanvas.Layer
 
     readonly HashSet<Renderer> scenery = new HashSet<Renderer>();

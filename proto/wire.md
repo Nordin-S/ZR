@@ -102,7 +102,7 @@ title, summary or body, and nothing of a window or app the policy denies. `sent_
 COMPANION_EVENT with its state (`{"type":"state",...}` as above without `persona` and with `tracking`, the pet's
 `[x,y,z]` in tracking space as VIEW's poses are; every 5 s and on each behaviour change, once it has the host's), each behaviour change `{"type":"behaviour","from","to","at","event"}` and a reaction
 that isn't one `{"type":"reaction","from","to","at","event"}`, a look in order as
-`{"type":"look","id","part","parts","jpg"}` (base64 JPEG, cut into parts under the u16 limit) or `{"type":"look","id","error"}` (an ear for an event while busy or asleep). `at` is host
+`{"type":"look","id","part","parts","jpg"}` (base64 JPEG, in parts of 3800 characters: the host takes no message over 4096 bytes) or `{"type":"look","id","error"}` (an ear for an event while busy or asleep). `at` is host
 time from the clock sync on this connection (0 before it), `event` the id of the desktop event answered (0 for none).
 The host keeps the state when its `updated` is at least that of the one it has, and logs everything else in
 `companions.db`; an answered event gets its outcome and reaction time there. The headset keeps its own copy and
