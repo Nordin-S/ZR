@@ -242,7 +242,7 @@ multi() {
     # From now on only: -T 1 starts at the newest line instead of the whole buffer.
     adb logcat -T 1 -s VrApi:I Unity:I >"$out/vrapi.log" 2>&1 &
     MULTI_BG+=($!)
-    nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.encoder,encoder.stats.sessionCount,encoder.stats.averageFps,encoder.stats.averageLatency \
+    nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.encoder,encoder.stats.sessionCount,encoder.stats.averageFps,encoder.stats.averageLatency,memory.used,memory.total \
         --format=csv,noheader,nounits -l 1 >"$out/gpu.csv" 2>&1 &
     MULTI_BG+=($!)
     reverse || echo "no headset over USB; plug it in and run ./dev.sh reverse" >&2
@@ -359,8 +359,11 @@ multi_summary() {
                     id, median(cap[id]), median(enc[id]), median(lck[id]), median(wr[id]) }' "$out/host.log" | sort -k2
     { grep -E "refused|ended|couldn't|dropped|error" "$out/host.log" || true; } | sort | uniq -c | sort -rn | head -8 |
         sed 's/^/  host: /'
-    awk -F', *' 'NF >= 6 && $3 ~ /^[0-9]+$/ { n++; enc += $3; if ($3 > encmax) encmax = $3; if ($4 > sess) sess = $4; gpu += $2 }
-        END { if (n) printf "GPU: util avg %.0f%%, NVENC avg %.0f%% max %d%%, sessions max %d\n", gpu / n, enc / n, encmax, sess
+    # Memory since 2026-11-10: NVENC sessions failed to open with the 2b LLM loaded, likely out of VRAM.
+    awk -F', *' 'NF >= 6 && $3 ~ /^[0-9]+$/ { n++; enc += $3; if ($3 > encmax) encmax = $3; if ($4 > sess) sess = $4; gpu += $2
+                                           if ($7 > mem) mem = $7; total = $8 }
+        END { if (n) printf "GPU: util avg %.0f%%, NVENC avg %.0f%% max %d%%, sessions max %d%s\n", gpu / n, enc / n, encmax, sess,
+                          total ? sprintf(", memory max %d of %d MiB", mem, total) : ""
               else print "GPU: no nvidia-smi samples" }' "$out/gpu.csv"
     awk '{ n++; s += $1; if ($1 > m) m = $1 } END { if (n) printf "zr-host CPU: avg %.0f%%, max %d%% of one core\n", s / n, m }' "$out/cpu.log"
 }
@@ -793,8 +796,9 @@ router_ab() {
     ) >"$out/host-ts.log" &
     local stamp=$!
     multi 6 "$secs"
-    kill "$bench" "$stamp" 2>/dev/null || true
+    # Its children first: once it's gone they belong to init, and its log loop would keep the caller's pipe open.
     pkill -P "$stamp" 2>/dev/null || true
+    kill "$bench" "$stamp" 2>/dev/null || true
     wait "$bench" 2>/dev/null || true
     router_ab_summary "$out"
 }

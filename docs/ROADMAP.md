@@ -773,8 +773,17 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         states each, the request zr-host sends: 0.8b `look_at user` 14 of 33 and the rest scattered, often unfitting (a
         game window opening: `look_at rail`; resting, a theme change: `behave sleep`); 2b coherent, a game window
         `look_at`/`go_to event` 9 of 9, music `play` whenever awake, `look_at user` 15 of 33, mostly when asleep. So 2b
-        is the better pet, at about 1.7x the latency: its R3/R4 with `multi 6` not yet measured (0.8b's p95 rose from
-        601 to ~1000 ms under streams, so 2b may pass R3 narrowly or miss). Still to measure: R2 after labelling 100+
+        is the better pet, at about 1.7x the latency. With `multi 6` on the headset the same day (`./dev.sh
+        router-ab 240`): 0.8b (`logs/router-ab-20261110-125240`) R1 p95 54.7 ms, R3 55/55, p95 948 ms, R4 13.5% lost
+        (worst window 14.6%); 2b, twice, the second with the app restarted fresh (`logs/router-ab-20261110-131036`):
+        no stream at all, every NVENC session refused (`nvEncOpenEncodeSessionEx` NVENCSTATUS 2, ~160 times per
+        window, sessions max 0), GPU memory up to 5722 of 6144 MiB (multi logs it since). 2b with six test windows and
+        six `zr-host capture` encoders fits (5.5 GB), so it's the stream path's extra memory on top that doesn't; with
+        0.8b it streams. Its R3 there, the LLM alone on the GPU: 55/55, p95 1436 ms, 2 over 1.5 s. So 0.8b stays: 2b
+        doesn't fit on this 6 GB GPU beside six streams. The headset ran 84-87 fps with many stale frames in all three
+        runs, load on or off and even with nothing streamed (2b: 728 stale in 89 s; 106 on 2026-11-08), so something
+        else costs frames since 2026-11-08; not found yet (the 8K sky makes the Quest's cube 2048 a face, where the 4K
+        gave 1024: a suspect). Still to measure: R2 after labelling 100+
         real events (`./dev.sh route-label`, then `route-eval`), and the intents on the headset)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
