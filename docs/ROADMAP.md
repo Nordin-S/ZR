@@ -853,7 +853,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       finished aborts the plan at that step, a gesture cuts it, a newer plan replaces it; the small LLM's intents are
       refused while one runs. On the headset: a 4-step plan (look at the user, play bow, to the rail, wait) done in
       order; starts p50 11.3 ms, p95 13.5 ms over 10 (C2: ≤ 1 s). Outcomes are noted on the plan's event; "in the
-      next digest" waits for digests. Still to see: a cut and an abort on the headset
+      next digest" waits for digests, so the box waits too. Also seen: a cut (stroked mid-look, the plan cut 56 ms
+      later and the fox petted), an abort (the window's panel taken off during a wait: aborted at step 1) and an
+      expiry. Fixed on the way: a frame of the mind's own pick between two steps, and a step counted done while the
+      fox was still greeting (an intent's time now runs only while it is at it)
     - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4)
     - [ ] The orb shows iris's state
     - [ ] Privacy canary (C3)
