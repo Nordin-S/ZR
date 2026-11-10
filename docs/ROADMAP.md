@@ -848,16 +848,25 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       compositor layers no Unity camera draws. Without a headset: "no headset connected". On the headset: 23.6 KB
       in 102 ms, the Hub's pillar and the stars from the fox's head; no panel was in view, so the holes are still to
       be seen in one (C3's canary run). The `persona` message checked too: the scales reached the fox in under 2 s
-    - [ ] `companion_plan` carried out on the headset (C2). Built 2026-11-10 (plan.rs, ZrPet.Plan): up to 5 steps,
+    - [x] `companion_plan` carried out on the headset (C2). Built 2026-11-10 (plan.rs, ZrPet.Plan): up to 5 steps,
       the small LLM's intents plus a window's panel as a target, run in turn, over after 2-15 s; a step refused or not
       finished aborts the plan at that step, a gesture cuts it, a newer plan replaces it; the small LLM's intents are
       refused while one runs. On the headset: a 4-step plan (look at the user, play bow, to the rail, wait) done in
       order; starts p50 11.3 ms, p95 13.5 ms over 10 (C2: ≤ 1 s). Outcomes are noted on the plan's event; "in the
-      next digest" waits for digests, so the box waits too. Also seen: a cut (stroked mid-look, the plan cut 56 ms
+      next digest" seen 2026-11-10 (plan 4371, expired at step 0, in the digest two minutes on). Also seen: a cut (stroked mid-look, the plan cut 56 ms
       later and the fox petted), an abort (the window's panel taken off during a wait: aborted at step 1) and an
       expiry. Fixed on the way: a frame of the mind's own pick between two steps, and a step counted done while the
       fox was still greeting (an intent's time now runs only while it is at it)
-    - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4)
+    - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4). Built 2026-11-10 (digest.rs, the herdr
+      bridge): while something happened beyond the pet's own behaviour, the routes and escalations, what happened (by
+      kind and app), what was meant for Claude and how it reached it, the small LLM's intents, Claude's plans, looks
+      and persona changes with their outcomes, the pet's time per behaviour and its needs now, what failed; event ids
+      throughout. One prompt a tick, an interrupt first; waits while iris works, never goes while it's blocked, a newer
+      one replaces one waiting. Each sent is logged (`host`/`digest`), so the next starts where it ended and the
+      interval holds across a restart (seen: 2 min 2 s apart with a restart between). Size: the first, 424
+      characters as iris got it, about 185 tokens of its context, 2.3 characters a token; capped at 4000 characters
+      (2k tokens at 2 a token), each list at 8. Blocked is unit-tested only. Open: the user's call on whether digests
+      hold what Claude needs
     - [ ] The orb shows iris's state
     - [ ] Privacy canary (C3)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)

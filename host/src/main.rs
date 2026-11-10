@@ -1,6 +1,7 @@
 mod apps;
 mod capture;
 mod companion;
+mod digest;
 mod environment;
 mod gpu;
 mod herdr;

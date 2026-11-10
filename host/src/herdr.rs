@@ -4,6 +4,10 @@
 //! done. Never while it works (the interrupt waits) and never while it is blocked: a permission prompt is the user's.
 //! An interrupt not sent within 5 minutes, or overtaken by a newer one, is left to the next digest.
 //!
+//! Digests (digest.rs) go every `digest_minutes` while something happened, under the same rule: while `iris` works
+//! one waits, and a newer one replaces it, so at most one goes an interval and only the newest. Each sent is logged;
+//! the next starts where it ended, a restart included.
+//!
 //! herdr's CLI is the interface (`herdr agent get`, `herdr agent prompt`), so nothing here links to it, and without
 //! herdr or the agent the bridge does nothing.
 
@@ -16,6 +20,13 @@ use serde_json::{Value, json};
 
 use crate::companion;
 use crate::status;
+
+fn unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 /// The session's name in herdr: Claude's choice (the user's call, 2026-11-10).
 pub const AGENT: &str = "iris";
@@ -112,12 +123,24 @@ pub enum Fate {
     Digest(&'static str),
 }
 
+/// A digest for `iris`: the last event it covers, and when it was built (unix ms), where the next one's stretch
+/// starts though this one may wait to go.
+#[derive(Debug, PartialEq)]
+pub struct Digest {
+    pub upto: i64,
+    pub built: i64,
+    pub text: String,
+}
+
 /// The bridge's state, apart from its thread and clocks, so it can be tested.
 pub struct Bridge<A: Agent> {
     agent: A,
     pub state: State,
     pending: Option<Interrupt>,
     last_sent: Option<Instant>,
+    digest: Option<Digest>,
+    /// The digest sent at the last tick, for the caller to log.
+    pub digested: Option<Digest>,
 }
 
 impl<A: Agent> Bridge<A> {
@@ -127,7 +150,14 @@ impl<A: Agent> Bridge<A> {
             state: State::Absent,
             pending: None,
             last_sent: None,
+            digest: None,
+            digested: None,
         }
+    }
+
+    /// A digest waits to be sent, in place of one still waiting: only the newest matters.
+    pub fn digest(&mut self, d: Digest) {
+        self.digest = Some(d);
     }
 
     /// A new interrupt waits to be sent; one already waiting is overtaken and left to the digest.
@@ -137,23 +167,32 @@ impl<A: Agent> Bridge<A> {
             .map(|old| (old.event, Fate::Digest("overtaken")))
     }
 
-    /// Reads the agent's state and sends what waits if it may go now. The fates of interrupts settled this time.
+    /// Reads the agent's state and sends what waits if it may go now: an interrupt first, else a digest, one prompt a
+    /// tick (the agent is busy with it by the next). The fates of interrupts settled this time.
     pub fn tick(&mut self, now: Instant) -> Vec<(i64, Fate)> {
         self.state = self.agent.state();
+        self.digested = None;
         let mut settled = Vec::new();
-        let Some(p) = &self.pending else {
-            return settled;
-        };
-        if now.duration_since(p.at) > EXPIRES {
+        if let Some(p) = &self.pending
+            && now.duration_since(p.at) > EXPIRES
+        {
             let p = self.pending.take().unwrap();
             settled.push((p.event, Fate::Digest("expired")));
+        }
+        if !self.state.ready() {
             return settled;
         }
         let gap_ok = self.last_sent.is_none_or(|t| now.duration_since(t) >= GAP);
-        if !self.state.ready() || !gap_ok {
+        let Some(p) = self.pending.take_if(|_| gap_ok) else {
+            if let Some(d) = self.digest.take() {
+                match self.agent.prompt(&d.text) {
+                    Ok(()) => self.digested = Some(d),
+                    // Not kept: the next digest covers its stretch too.
+                    Err(e) => println!("claude: digest not sent: {e:#}"),
+                }
+            }
             return settled;
-        }
-        let p = self.pending.take().unwrap();
+        };
         let line = format!(
             "[zr] {} (event {}; companion_events has more)",
             p.text, p.event
@@ -187,6 +226,12 @@ fn run(
 ) {
     let mut was = None;
     let mut next = Instant::now();
+    let every = Duration::from_secs(crate::digest::minutes() * 60);
+    let (mut upto, mut from) = companions.lock().unwrap().digested();
+    // At most one an interval, a restart included: the first is due an interval after the last one went.
+    let since = unix_ms() - from;
+    let mut due = Instant::now() + every.saturating_sub(Duration::from_millis(since.max(0) as u64));
+    println!("claude: digests every {} min", every.as_secs() / 60);
     loop {
         // An interrupt is tried as it comes (C1: within 2 s of the event), not at the next poll.
         match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
@@ -199,8 +244,29 @@ fn run(
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let now = Instant::now();
+        // Not while no one is there to read it; built while it works, to wait for it.
+        if now >= due && bridge.state != State::Absent {
+            due = now + every;
+            if let Some((text, last)) = companions.lock().unwrap().digest(upto, from) {
+                bridge.digest(Digest {
+                    upto: last,
+                    built: unix_ms(),
+                    text,
+                });
+            }
+        }
         for (event, fate) in bridge.tick(now) {
             settle(&companions, event, fate);
+        }
+        if let Some(d) = bridge.digested.take() {
+            println!(
+                "claude: digest to {AGENT}, events to {} ({} chars)",
+                d.upto,
+                d.text.len()
+            );
+            companions.lock().unwrap().digest_sent(&d);
+            upto = d.upto;
+            from = d.built;
         }
         next = now + POLL;
         if was != Some(bridge.state) {
@@ -331,6 +397,49 @@ mod tests {
             b.tick(t0 + Duration::from_secs(301)),
             vec![(4, Fate::Digest("expired"))]
         );
+    }
+
+    fn digest(upto: i64) -> Digest {
+        Digest {
+            upto,
+            built: 0,
+            text: format!("digest to {upto}"),
+        }
+    }
+
+    #[test]
+    fn digests_wait_while_it_works_never_go_blocked_and_only_the_newest() {
+        let t0 = Instant::now();
+        let mut f = fake(State::Working);
+        let mut b = Bridge::new(&mut f);
+        b.digest(digest(10));
+        b.tick(t0);
+        assert!(b.digested.is_none(), "working");
+        b.agent.state = State::Blocked;
+        b.digest(digest(20));
+        b.tick(t0);
+        assert!(b.digested.is_none(), "blocked");
+        b.agent.state = State::Idle;
+        b.tick(t0);
+        assert_eq!(b.digested, Some(digest(20)));
+        b.tick(t0);
+        assert!(b.digested.is_none(), "sent once");
+        drop(b);
+        assert_eq!(f.sent, vec!["digest to 20"]);
+    }
+
+    #[test]
+    fn an_interrupt_goes_before_a_digest() {
+        let t0 = Instant::now();
+        let mut f = fake(State::Idle);
+        let mut b = Bridge::new(&mut f);
+        b.digest(digest(30));
+        b.add(interrupt(31, t0));
+        assert_eq!(b.tick(t0), vec![(31, Fate::Sent)]);
+        assert!(b.digested.is_none());
+        // Within the interrupts' gap, a digest still goes.
+        b.tick(t0 + Duration::from_secs(2));
+        assert_eq!(b.digested, Some(digest(30)));
     }
 
     #[test]

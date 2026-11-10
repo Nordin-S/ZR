@@ -624,6 +624,80 @@ impl Companions {
         Ok((rows, more))
     }
 
+    /// Where the last digest sent ended (an event id) and when it was built (unix ms); with none sent yet, the newest event
+    /// and now, so the first digest starts with this run.
+    pub fn digested(&self) -> (i64, i64) {
+        let now = unix_ms();
+        let Some(db) = &self.db else {
+            return (0, now);
+        };
+        let last: Option<(i64, String)> = db
+            .query_row(
+                "SELECT at, body FROM events WHERE source = 'host' AND kind = 'digest' ORDER BY id DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some((at, body)) = last
+            && let Ok(b) = serde_json::from_str::<Value>(&body)
+            && let Some(upto) = b["upto"].as_i64()
+        {
+            return (upto, b["built"].as_i64().unwrap_or(at));
+        }
+        let newest = db
+            .query_row("SELECT coalesce(max(id), 0) FROM events", [], |r| r.get(0))
+            .unwrap_or(0);
+        (newest, now)
+    }
+
+    /// The digest of the events after `after`, a stretch begun at unix ms `from_ms`, and the last event it covers;
+    /// None if nothing happened in it (or there's no file to read).
+    pub fn digest(&self, after: i64, from_ms: i64) -> Option<(String, i64)> {
+        let db = self.db.as_ref()?;
+        let json = |s: Option<String>| {
+            s.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .unwrap_or(Value::Null)
+        };
+        // A bound, should the pet ever flood the log: the rest go in the next.
+        let rows: Vec<crate::digest::Row> = db
+            .prepare(
+                "SELECT id, at, source, kind, body, route, scores, text, outcome FROM events
+                 WHERE id > ?1 AND NOT (source = 'host' AND kind = 'digest') ORDER BY id LIMIT 20000",
+            )
+            .and_then(|mut q| {
+                q.query_map([after], |r| {
+                    Ok(crate::digest::Row {
+                        id: r.get(0)?,
+                        at: r.get(1)?,
+                        source: r.get(2)?,
+                        kind: r.get(3)?,
+                        body: json(r.get(4)?),
+                        route: r.get(5)?,
+                        scores: json(r.get(6)?),
+                        text: r.get(7)?,
+                        outcome: json(r.get(8)?),
+                    })
+                })?
+                .collect()
+            })
+            .inspect_err(|e| println!("companions: no digest: {e}"))
+            .ok()?;
+        let last = rows.last()?.id;
+        crate::digest::build(&rows, &self.last, from_ms, unix_ms()).map(|t| (t, last))
+    }
+
+    /// A digest sent to `iris`: logged, so the next starts where it ended across restarts, and what went is on record
+    /// (C3 greps it, C4 measures it).
+    pub fn digest_sent(&self, d: &herdr::Digest) {
+        self.log(
+            "host",
+            "digest",
+            &json!({"upto": d.upto, "built": d.built, "chars": d.text.len(), "text": d.text}),
+        );
+    }
+
     /// A logged event's right route, from AI (`route_label`): a router example like the user's, the router picking
     /// it up at its next refresh.
     pub fn label(&self, event: i64, route: Route, by: &str) -> anyhow::Result<()> {
@@ -1150,6 +1224,45 @@ mod tests {
         assert!(
             !log.iter().any(|e| e.to_string().contains("AAAA")),
             "the picture isn't logged"
+        );
+    }
+
+    fn local() -> Decision {
+        Decision {
+            route: Route::Local,
+            nearest: Route::Local,
+            scores: [0.0; 4],
+            margin: 0.5,
+            ms: 1.0,
+            fallback: None,
+        }
+    }
+
+    #[test]
+    fn a_digest_starts_where_the_last_one_sent_ended() {
+        let c = memory();
+        // Nothing yet: the first starts with this run.
+        let (upto, _) = c.digested();
+        assert_eq!(upto, 0);
+        c.log(
+            "headset",
+            "behaviour",
+            &json!({"from": "rest", "to": "play"}),
+        );
+        assert!(c.digest(upto, unix_ms()).is_none(), "the pet alone");
+        let poked = c.log_routed("headset", "poked", &json!({}), Some(("poked", &local())));
+        let (text, last) = c.digest(upto, unix_ms() - 60_000).unwrap();
+        assert_eq!(Some(last), poked);
+        assert!(text.contains("perceived poked"), "{text}");
+        c.digest_sent(&herdr::Digest {
+            upto: last,
+            built: 1234,
+            text,
+        });
+        assert_eq!(c.digested(), (last, 1234));
+        assert!(
+            c.digest(last, 1234).is_none(),
+            "its own log entry is no news"
         );
     }
 
