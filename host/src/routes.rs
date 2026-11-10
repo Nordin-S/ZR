@@ -300,6 +300,7 @@ pub fn eval() -> anyhow::Result<()> {
 /// turn printed with its unix ms, so a stream's numbers can be split by them.
 pub fn bench(secs: u64, ab: Option<u64>) -> anyhow::Result<()> {
     let r = router()?;
+    let character = Companions::open().character();
     let db = Companions::file()?;
     let mut texts: Vec<(String, String)> = db
         .prepare(
@@ -356,7 +357,7 @@ pub fn bench(secs: u64, ab: Option<u64>) -> anyhow::Result<()> {
         if now >= next_small {
             next_small = now + Duration::from_secs(2);
             // A longer deadline than zr-host's, to see the tail: over 1.5 s counts as late.
-            let (intent, ms) = small::ask(kind, text, Duration::from_secs(5));
+            let (intent, ms) = small::ask(kind, text, &character, Duration::from_secs(5));
             asked += 1;
             small_ms.push(ms);
             if ms > small::DEADLINE.as_secs_f64() * 1000.0 {

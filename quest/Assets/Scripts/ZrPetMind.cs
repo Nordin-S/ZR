@@ -46,6 +46,10 @@ public class ZrPetMind
     // 0.99); a gesture cuts it short anyway. It lasts at most IntentMost seconds.
     public const float IntentScore = 0.925f, IntentMost = 15;
 
+    // The persona's scales on the needs' slow drifts (companion_persona, 0.5-2 times): how fast it tires, grows curious,
+    // gets lonely and grows playful by itself, its character. What the user does to it keeps its own rates.
+    public float EnergyScale = 1, CuriosityScale = 1, AffectionScale = 1, PlayScale = 1;
+
     public float Energy = 0.8f, Curiosity = 0.3f, Affection = 0.5f, Play = 0.3f;
     public Behaviour Current { get; private set; } = Behaviour.Rest;
     public float Since { get; private set; }
@@ -190,13 +194,24 @@ public class ZrPetMind
         }
     }
 
+    /// The persona's scales; 0 (not set) is the default, and each is held to 0.5-2 whatever comes.
+    public void Scale(float energy, float curiosity, float affection, float play)
+    {
+        static float Held(float v) => v <= 0 ? 1 : v < 0.5f ? 0.5f : v > 2 ? 2 : v;
+        EnergyScale = Held(energy);
+        CuriosityScale = Held(curiosity);
+        AffectionScale = Held(affection);
+        PlayScale = Held(play);
+    }
+
     void Drift(float dt, Senses s)
     {
         bool asleep = Current == Behaviour.Sleep;
-        Energy += dt * (asleep ? EnergyAsleep : s.Moving || Current == Behaviour.Play ? -EnergyActive : -EnergyStill);
-        Curiosity += dt * (Current == Behaviour.Explore ? -CuriosityExploring : asleep ? 0 : CuriosityQuiet);
-        Affection += dt * (s.Stroked ? AffectionStroked : s.Attending ? AffectionAttended : -AffectionAlone);
-        Play += dt * (Current == Behaviour.Play ? -PlayPlaying : asleep ? 0 : PlayRise);
+        float tiring = (s.Moving || Current == Behaviour.Play ? EnergyActive : EnergyStill) * EnergyScale;
+        Energy += dt * (asleep ? EnergyAsleep : -tiring);
+        Curiosity += dt * (Current == Behaviour.Explore ? -CuriosityExploring : asleep ? 0 : CuriosityQuiet * CuriosityScale);
+        Affection += dt * (s.Stroked ? AffectionStroked : s.Attending ? AffectionAttended : -AffectionAlone * AffectionScale);
+        Play += dt * (Current == Behaviour.Play ? -PlayPlaying : asleep ? 0 : PlayRise * PlayScale);
         Energy = Clamp(Energy);
         Curiosity = Clamp(Curiosity);
         Affection = Clamp(Affection);

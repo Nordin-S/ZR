@@ -198,7 +198,25 @@ fn request(
             let head = windows.lock().unwrap().view().map(|v| v.head);
             let c = companions.lock().unwrap();
             let (recent, _) = c.events(None, None, 5)?;
-            Ok(pet(c.last(), head.as_ref(), recent))
+            let mut state = pet(c.last(), head.as_ref(), recent);
+            state["persona"] = c.persona();
+            Ok(state)
+        }
+        Some("companion_persona") => {
+            let mut patch = serde_json::Map::new();
+            for key in ["text", "rates"] {
+                if let Some(v) = req.get(key) {
+                    patch.insert(key.into(), v.clone());
+                }
+            }
+            if patch.is_empty() {
+                bail!("nothing to set: text, rates or both");
+            }
+            let persona = companions
+                .lock()
+                .unwrap()
+                .set_persona(&Value::Object(patch), "claude")?;
+            Ok(json!({ "persona": persona }))
         }
         Some("companion_events") => {
             let limit = req["limit"].as_u64().unwrap_or(50).clamp(1, 200) as usize;

@@ -831,7 +831,15 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       `added_by` claude. The router now compares the file's examples row by row, not by id: a relabel deletes the
       earlier example and SQLite gives the new row its id, which a router reading new ids missed until restart.
       Live through zr-mcp: the fox 1.1 m behind the user on the left; a relabel refits from the next event
-    - [ ] zr-mcp `companion_persona` and `companion_look`
+    - [x] zr-mcp `companion_persona` (2026-11-10): `text`, the small LLM's character (≤ 800 chars; what it can do
+      is appended, fixed, since the schema holds it to that), and `rates`, each need's slow drift scaled 0.5-2×
+      (tiring, growing curious, getting lonely, growing playful); what the user does to the pet keeps its own rates.
+      No behaviour weights, against the spec: the scores are ordered against each other (the margin, intents, what
+      the user started), and a weight could break that. Saved on the pet's row, logged with who set it, sent on
+      HELLO with the state and as `persona` on change. Live: set and refused out of bounds through zr-mcp; the
+      headset applied it from the state on connect. The `persona` message on the headset is untested live (it had
+      gone to sleep); the C# test covers the scales (80 pass)
+    - [ ] zr-mcp `companion_look`
     - [ ] `companion_plan` carried out on the headset (C2)
     - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4)
     - [ ] The orb shows iris's state

@@ -33,13 +33,21 @@ pub const EMOTES: [&str; 10] = [
     "look_around",
 ];
 
-/// The persona, written by Claude (spec: short). Slice 3's `companion_persona` lets Claude change it.
-pub const PERSONA: &str = "You are a small fox made of light, a pet who lives with your person in their VR space: \
-a deck round a glowing core (the Hub) or an endless floor (the Void). You don't speak. Something just happened; \
-pick the one thing you do next. go_to: walk to the user, to where the event happened (event), or to the deck's \
-edge (rail). look_at: look at one of those for a few seconds. behave: rest, explore, play or sleep for a while. \
-emote: a sound (chirp, query, content, sigh) or a gesture (ears_perk, ears_flat, tail_wag, play_bow, stretch, \
-look_around). wait: stay where you are. Be gentle and brief, and keep out of your person's way while they work.";
+/// Who the pet is: the persona's part Claude writes (spec: short), and may rewrite with `companion_persona`.
+pub const CHARACTER: &str = "You are a small fox made of light, a pet who lives with your person in their VR space: \
+a deck round a glowing core (the Hub) or an endless floor (the Void). You don't speak. Be gentle and brief, and \
+keep out of your person's way while they work.";
+
+/// What it can do: fixed, since the schema holds the answer to these whatever the character says.
+const CHOICES: &str = "Something just happened; pick the one thing you do next. go_to: walk to the user, to where \
+the event happened (event), or to the deck's edge (rail). look_at: look at one of those for a few seconds. behave: \
+rest, explore, play or sleep for a while. emote: a sound (chirp, query, content, sigh) or a gesture (ears_perk, \
+ears_flat, tail_wag, play_bow, stretch, look_around). wait: stay where you are.";
+
+/// The system prompt for a character.
+pub fn persona(character: &str) -> String {
+    format!("{character} {CHOICES}")
+}
 
 /// Whether the event has a place to go to or look at: a window's panel or a notification's toast.
 pub fn has_place(kind: &str) -> bool {
@@ -112,10 +120,16 @@ pub fn parse(answer: &str, place: bool) -> anyhow::Result<Value> {
 }
 
 /// One call: the intent and how long it took.
-pub fn ask(kind: &str, text: &str, deadline: Duration) -> (anyhow::Result<Value>, f64) {
+pub fn ask(
+    kind: &str,
+    text: &str,
+    character: &str,
+    deadline: Duration,
+) -> (anyhow::Result<Value>, f64) {
     let start = Instant::now();
     let place = has_place(kind);
-    let answer = ollama::chat(MODEL, PERSONA, text, &schema(place), TEMPERATURE, deadline);
+    let system = persona(character);
+    let answer = ollama::chat(MODEL, &system, text, &schema(place), TEMPERATURE, deadline);
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     (answer.and_then(|a| parse(&a, place)), ms)
 }
@@ -143,7 +157,8 @@ fn run(companions: Shared, rx: Receiver<Ask>) {
                 .note(a.event, json!({"small": "coalesced", "route": "local"}));
             a = newer;
         }
-        let (intent, ms) = ask(&a.kind, &a.text, DEADLINE);
+        let character = companions.lock().unwrap().character();
+        let (intent, ms) = ask(&a.kind, &a.text, &character, DEADLINE);
         let ms = (ms * 10.0).round() / 10.0;
         let mut c = companions.lock().unwrap();
         match intent {

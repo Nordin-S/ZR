@@ -31,6 +31,12 @@ pub type Shared = Arc<Mutex<Companions>>;
 /// The one pet of slice 1; more kinds and pets get rows of their own later.
 const PET: i64 = 1;
 
+/// The needs whose drift the persona may scale (ZrPetMind.Drift), and by how much at most either way.
+pub const RATES: [&str; 4] = ["energy", "curiosity", "affection", "play"];
+const RATE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+/// The character text's longest: it is the small LLM's prompt on every call (spec: short).
+const CHARACTER_MOST: usize = 800;
+
 pub struct Companions {
     /// None when the file can't be opened: the pet still runs on the headset and keeps its own state there.
     db: Option<Connection>,
@@ -328,6 +334,85 @@ impl Companions {
         &self.last
     }
 
+    /// The persona values set so far (`companion_persona`): `text`, the small LLM's character, and `rates`, each
+    /// need's drift scaled. What isn't set is the default.
+    pub fn persona(&self) -> Value {
+        self.db
+            .as_ref()
+            .and_then(|db| {
+                db.query_row("SELECT persona FROM companions WHERE id = ?1", [PET], |r| {
+                    r.get::<_, String>(0)
+                })
+                .optional()
+                .ok()
+                .flatten()
+            })
+            .and_then(|p| serde_json::from_str(&p).ok())
+            .unwrap_or_else(|| json!({}))
+    }
+
+    /// The small LLM's character: the persona's, else the default.
+    pub fn character(&self) -> String {
+        self.persona()["text"]
+            .as_str()
+            .unwrap_or(crate::small::CHARACTER)
+            .to_string()
+    }
+
+    /// Sets persona values (`companion_persona`), null putting one back to its default: saved, logged with who set
+    /// it, and sent to the headset. The persona as it now is.
+    pub fn set_persona(&mut self, patch: &Value, by: &str) -> anyhow::Result<Value> {
+        let patch = patch
+            .as_object()
+            .context("persona values must be an object")?;
+        let mut persona = self.persona();
+        for (key, v) in patch {
+            match key.as_str() {
+                "text" => match v {
+                    Value::Null => {}
+                    Value::String(t)
+                        if !t.trim().is_empty() && t.chars().count() <= CHARACTER_MOST => {}
+                    _ => {
+                        anyhow::bail!("text: the character, 1-{CHARACTER_MOST} characters, or null")
+                    }
+                },
+                "rates" if v.is_null() => {}
+                "rates" => {
+                    let rates = v
+                        .as_object()
+                        .context("rates: an object of needs, or null")?;
+                    for (need, r) in rates {
+                        if !RATES.contains(&need.as_str()) {
+                            anyhow::bail!("rates: {need:?} isn't a need: {}", RATES.join(", "));
+                        }
+                        if !r.is_null() && !r.as_f64().is_some_and(|r| RATE_RANGE.contains(&r)) {
+                            anyhow::bail!(
+                                "rates.{need}: {}-{} times the default, or null",
+                                RATE_RANGE.start(),
+                                RATE_RANGE.end()
+                            );
+                        }
+                    }
+                }
+                other => anyhow::bail!("{other:?} isn't a persona value: text, rates"),
+            }
+        }
+        json_merge(&mut persona, &Value::Object(patch.clone()));
+        let db = self.db.as_ref().context("no companions database")?;
+        let saved = db.execute(
+            "UPDATE companions SET persona = ?1 WHERE id = ?2",
+            params![persona.to_string(), PET],
+        )?;
+        if saved == 0 {
+            anyhow::bail!("the pet hasn't been saved yet: the headset sends it once it runs");
+        }
+        let mut logged = Value::Object(patch.clone());
+        logged["by"] = json!(by);
+        self.log("claude", "persona", &logged);
+        self.broadcast(json!({"type": "persona", "persona": persona}).to_string());
+        Ok(persona)
+    }
+
     /// Logged events for `companion_events`, oldest first: those after id `after` or from unix ms `since`, the
     /// first `limit` of them; with neither, the newest `limit`. Whether more lie past the ones returned.
     pub fn events(
@@ -559,6 +644,25 @@ impl Companions {
                     params![outcome.to_string(), event],
                 )
                 .inspect_err(|e| println!("companions: outcome not logged: {e}"));
+        }
+    }
+}
+
+/// RFC 7396 merge: objects merge key by key, null removes, anything else replaces.
+fn json_merge(target: &mut Value, patch: &Value) {
+    let Value::Object(p) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = json!({});
+    }
+    let t = target.as_object_mut().unwrap();
+    for (k, v) in p {
+        if v.is_null() {
+            t.remove(k);
+        } else {
+            json_merge(t.entry(k.clone()).or_insert(Value::Null), v);
         }
     }
 }
@@ -848,6 +952,59 @@ mod tests {
         assert!(
             format!("{:#}", c.label(99, Route::Ignore, "claude").unwrap_err())
                 .contains("no event 99")
+        );
+    }
+
+    #[test]
+    fn persona_values_are_bounded_saved_merged_and_sent() {
+        let mut c = memory();
+        assert!(
+            format!(
+                "{:#}",
+                c.set_persona(&json!({"text": "a shy fox"}), "claude")
+                    .unwrap_err()
+            )
+            .contains("hasn't been saved")
+        );
+        c.headset(&state(100, 0.5)).unwrap();
+        let (_, rx) = c.subscribe();
+        for bad in [
+            json!({"rates": {"energy": 3.0}}),
+            json!({"rates": {"hunger": 1.0}}),
+            json!({"text": ""}),
+            json!({"text": "x".repeat(801)}),
+            json!({"mood": 1}),
+        ] {
+            assert!(c.set_persona(&bad, "claude").is_err(), "{bad}");
+        }
+        assert_eq!(c.character(), crate::small::CHARACTER);
+        c.set_persona(
+            &json!({"text": "a shy fox", "rates": {"affection": 2.0}}),
+            "claude",
+        )
+        .unwrap();
+        let p = c
+            .set_persona(
+                &json!({"rates": {"play": 0.5, "affection": null}}),
+                "claude",
+            )
+            .unwrap();
+        assert_eq!(p, json!({"text": "a shy fox", "rates": {"play": 0.5}}));
+        assert_eq!(c.character(), "a shy fox");
+        let sent: Value = serde_json::from_str(&rx.try_iter().last().unwrap()).unwrap();
+        assert_eq!(sent, json!({"type": "persona", "persona": p}));
+        // On the next connection with the state, and kept when the headset saves its state.
+        c.headset(&state(200, 0.4)).unwrap();
+        let m: Value = serde_json::from_str(&c.subscribe().0).unwrap();
+        assert_eq!(m["persona"], p);
+        let (log, _) = c.events(None, None, 1).unwrap();
+        assert_eq!(log[0]["kind"], "persona");
+        assert_eq!(log[0]["body"]["by"], "claude");
+        c.set_persona(&json!({"text": null}), "claude").unwrap();
+        assert_eq!(c.character(), crate::small::CHARACTER);
+        assert_eq!(
+            c.set_persona(&json!({"rates": null}), "claude").unwrap(),
+            json!({})
         );
     }
 

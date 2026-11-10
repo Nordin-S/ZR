@@ -60,7 +60,7 @@ fn handle(line: &str) -> Option<Value> {
                     a terminal, a shortcut). You can't change what is visible to AI. \
                     The companion is a pet (a fox) in the user's VR space with a behaviour layer of its own; a \
                     router sends each event it perceives to that layer, a small local model or you. You can read \
-                    its state and event log and correct the router's routes.",
+                    its state and event log, correct the router's routes and shape its persona.",
             })
         }
         "ping" => json!({}),
@@ -214,6 +214,34 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "companion_persona",
+            "description": "Set who the pet is. text is its character, the start of the small local model's \
+                prompt on every event routed to it (who it is, how it carries itself; at most 800 characters; \
+                what it can do is added after it, fixed). rates scale how fast each need drifts by itself, \
+                0.5-2 times the default: energy (how fast it tires), curiosity (how fast it grows curious and \
+                wanders), affection (how fast it gets lonely alone) and play (how fast it grows playful). What the \
+                user does to it (stroking, attention, play) keeps its own rates. Values not given stay as they \
+                are; null puts one back to its default. The headset applies them at once and they are kept \
+                across restarts. companion_state shows them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": ["string", "null"], "maxLength": 800 },
+                    "rates": {
+                        "type": ["object", "null"],
+                        "properties": {
+                            "energy": { "type": ["number", "null"], "minimum": 0.5, "maximum": 2 },
+                            "curiosity": { "type": ["number", "null"], "minimum": 0.5, "maximum": 2 },
+                            "affection": { "type": ["number", "null"], "minimum": 0.5, "maximum": 2 },
+                            "play": { "type": ["number", "null"], "minimum": 0.5, "maximum": 2 },
+                        },
+                        "additionalProperties": false,
+                    },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "show_window",
             "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
                 window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
@@ -267,6 +295,15 @@ fn call(params: &Value) -> Value {
             "since_unix_ms": args["since_unix_ms"],
             "limit": args["limit"],
         })),
+        Some("companion_persona") => {
+            let mut req = json!({ "op": "companion_persona" });
+            for key in ["text", "rates"] {
+                if let Some(v) = args.get(key) {
+                    req[key] = v.clone();
+                }
+            }
+            ask(req)
+        }
         Some("route_label") => ask(json!({
             "op": "route_label",
             "event": args["event"],
@@ -322,7 +359,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 10);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }

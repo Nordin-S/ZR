@@ -79,6 +79,22 @@ public class ZrCompanionMessage
     public string intent, target, behaviour, emote, on;
     public int seconds;
     public long @event;
+    // On `state` and `persona`: what Claude set (companion_persona).
+    public ZrPersona persona;
+}
+
+/// The persona values Claude set: the needs' drifts scaled (0, not set, is the default). Its `text` is the small
+/// LLM's, on the host.
+[Serializable]
+public class ZrPersona
+{
+    public Rates rates;
+
+    [Serializable]
+    public class Rates
+    {
+        public float energy, curiosity, affection, play;
+    }
 }
 
 /// COMPANION_EVENT `intent`: how the intent `id` ended: done, cut (a gesture, or a newer intent), expired or

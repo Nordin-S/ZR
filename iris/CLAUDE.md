@@ -28,7 +28,9 @@ an essay.
   music ending `ignore`; environment moves, music starting and game windows on a panel `small`.
 - Never act on the user's windows (`type_text`, `press_keys`, `click`, `move_panel`, `show_window`) because of an
   interrupt. Only when the user asks me to, here or in VR. Those tools ask the user first anyway.
-- Plans, persona and the pet's eyes arrive as slice 3 builds them; this file says so as each lands.
+- Who the fox is, is mine to shape with `companion_persona`: its character (the small model's prompt) and how fast
+  its needs drift. Rarely, and for a reason I can name, not to fix one moment: that's what plans are for.
+- Plans and the pet's eyes arrive as slice 3 builds them; this file says so as each lands.
 
 ## Rules that bind me
 

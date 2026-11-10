@@ -92,7 +92,9 @@ hidden by the policy's `hide_modules`.
 
 Companion (docs/companions-feature): right after the status modules the host sends COMPANION with the pet's saved
 state, `{"type":"state","kind","name","state":{...},"persona":{...},"updated":unix ms}`, or `{"type":"state","updated":0}`
-when it has none, then a COMPANION per desktop event the router doesn't ignore: `{"type":"event","id","kind","sent_ns",...}` with `kind`
+when it has none (`persona`: what Claude set with `companion_persona`, `{"text","rates":{"energy","curiosity",
+"affection","play"}}`, each part left out when unset; a change comes as `{"type":"persona","persona":{...}}`), then a
+COMPANION per desktop event the router doesn't ignore: `{"type":"event","id","kind","sent_ns",...}` with `kind`
 `window_opened` (`app_id`, `window`, `shown`), `window_closed` (`app_id`, `window`), `notification` (`app_id`), `media_started`
 and `media_stopped` (`app_id`: the player), `theme_changed` and `environment_changed` (`name`). An event carries no
 title, summary or body, and nothing of a window or app the policy denies. `sent_ns` is host time. The headset sends

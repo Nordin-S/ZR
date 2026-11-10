@@ -36,6 +36,7 @@ static class Tests
         IntentsTakeOver();
         GesturesCutIntents();
         IntentsEnd();
+        PersonaScalesTheSlowDrifts();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -419,6 +420,27 @@ static class Tests
         var r = new ZrPetMind();
         r.Restore(0.5f, 0.3f, 0.5f, 0.3f, B.Intent);
         Check("restored mid-intent, it rests", r.Current == B.Rest);
+    }
+
+    static void PersonaScalesTheSlowDrifts()
+    {
+        ZrPetMind Lonely(float scale)
+        {
+            var m = new ZrPetMind { Affection = 0.5f };
+            m.Scale(0, 0, scale, 0);
+            Run(m, Near(), 60);
+            return m;
+        }
+        float plain = 0.5f - Lonely(0).Affection, twice = 0.5f - Lonely(2).Affection;
+        Check("an unset scale is the default", Math.Abs(plain - 60f / 3600) < 1e-4);
+        Check("affection 2 gets lonely twice as fast", Math.Abs(twice - 2 * plain) < 1e-4);
+        Check("a scale past the bounds is held to them", Math.Abs(0.5f - Lonely(9).Affection - twice) < 1e-4);
+        var stroked = new ZrPetMind { Affection = 0.2f };
+        stroked.Scale(0, 0, 0.5f, 0);
+        var s = Near();
+        s.Stroked = true;
+        stroked.Think(1, s);
+        Check("stroking keeps its own rate", Math.Abs(stroked.Affection - (0.2f + 1f / 8)) < 1e-4);
     }
 
     static void Check(string what, bool ok, string detail = "")

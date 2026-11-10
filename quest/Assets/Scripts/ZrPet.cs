@@ -363,6 +363,8 @@ public class ZrPet : MonoBehaviour
             Debug.LogWarning($"zr: pet: bad COMPANION ({e.Message})");
             return;
         }
+        if (m.type == "state" || m.type == "persona")
+            Persona(m.persona);
         if (m.type == "state")
         {
             bool first = !reconciled;
@@ -384,6 +386,15 @@ public class ZrPet : MonoBehaviour
         }
         else if (m.type == "intent")
             Intend(m);
+    }
+
+    // The host's persona is the one: it comes with the state on every connection and when Claude changes it.
+    void Persona(ZrPersona p)
+    {
+        var r = p?.rates ?? new ZrPersona.Rates();
+        mind.Scale(r.energy, r.curiosity, r.affection, r.play);
+        Debug.Log($"zr: pet persona: energy {mind.EnergyScale}, curiosity {mind.CuriosityScale}, "
+                  + $"affection {mind.AffectionScale}, play {mind.PlayScale}");
     }
 
     // An intent from the host: a behaviour of its own for a while, or a step it holds as Intent. A newer one replaces
