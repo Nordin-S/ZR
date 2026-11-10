@@ -133,7 +133,8 @@ public class ZrPetMind
         s.Attending |= s.Beckoned || s.Stroked || s.Poked;
         if (s.Beckoned || s.Stroked || s.Poked)
             EndIntent("cut");
-        else if (intendLeft > 0)
+        // Only while it is at it: a greeting it won't cut doesn't use up the time, so "done" means it was done.
+        else if (intendLeft > 0 && Current == intended)
         {
             intendLeft -= dt;
             if (intendLeft <= 0)

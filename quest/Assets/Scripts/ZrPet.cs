@@ -908,6 +908,10 @@ public class ZrPet : MonoBehaviour
                 intent = null;
             }
             PlanTick();
+            // A plan's next step takes over in this same think: else what the mind picked when the last step ended
+            // (a nap, with its sigh and its walk to a spot) shows for a frame between the two.
+            if (intentId == PlanStep && b != B.Intent)
+                b = mind.Think(0, s);
             long answered = answering;
             answering = 0;
             if (b != was)

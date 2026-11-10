@@ -375,8 +375,9 @@ static class Tests
         var back = Near();
         back.Returned = true;
         Run(g, back, 0.2f);
-        g.Intend(B.Intent, 5, false);
-        Check("a greeting isn't cut by an intent", Run(g, Near(), 1) == B.Greet);
+        g.Intend(B.Intent, 2, true);
+        Check("a greeting isn't cut by an intent", Run(g, Near(), 3) == B.Greet);
+        Check("and the intent's time waits for it", g.Intending && g.EndedIntent() == null);
     }
 
     static void GesturesCutIntents()
@@ -414,6 +415,8 @@ static class Tests
         var w = new ZrPetMind();
         w.Intend(B.Intent, 2, true);
         Check("a look or a wait is done at its time", Run(w, Near(), 2.6f) == B.Rest && w.EndedIntent() == "done");
+        w.Intend(B.Intent, 2, true);
+        Check("the next step takes over in the same think", w.Think(0, Near()) == B.Intent);
         var l = new ZrPetMind();
         l.Intend(B.Intent, 60, false);
         Check("an intent lasts at most IntentMost", Run(l, Near(), ZrPetMind.IntentMost + 0.5f) == B.Rest);
