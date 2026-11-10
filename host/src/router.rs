@@ -447,6 +447,9 @@ pub fn start(companions: Shared) -> Sender<Pending> {
                     .unwrap_or_else(|| format!(" (margin {:.3})", d.margin)),
                 d.ms
             );
+            if d.route == Route::Claude {
+                companions.lock().unwrap().tell_claude(id, &text);
+            }
             if d.route == Route::Small {
                 let _ = small.send(small::Ask {
                     event: id,

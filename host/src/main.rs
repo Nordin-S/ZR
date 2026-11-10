@@ -3,6 +3,7 @@ mod capture;
 mod companion;
 mod environment;
 mod gpu;
+mod herdr;
 mod hyprland;
 mod input;
 mod keymap;

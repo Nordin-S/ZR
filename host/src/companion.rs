@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::router::{self, Decision, Example, Pending, Route};
 use crate::windows::{self, Change};
 use crate::wl::monotonic_ns;
-use crate::{environment, notifications, status, theme};
+use crate::{environment, herdr, notifications, status, theme};
 
 pub type Shared = Arc<Mutex<Companions>>;
 
@@ -42,6 +42,8 @@ pub struct Companions {
     router: Option<Sender<Pending>>,
     /// The pet's state as last saved, for the router's state line.
     last: Value,
+    /// Where events routed `claude` go to interrupt `iris` (herdr.rs); None until the bridge starts, and in tests.
+    claude: Option<Sender<herdr::Interrupt>>,
 }
 
 /// `$XDG_STATE_HOME/zr/companions.db`, or `~/.local/state/zr/companions.db`.
@@ -77,6 +79,7 @@ impl Companions {
             sent: HashMap::new(),
             router: None,
             last: Value::Null,
+            claude: None,
         };
         c.last = c
             .state_message()
@@ -148,6 +151,23 @@ impl Companions {
 
     fn broadcast(&mut self, message: String) {
         self.subscribers.retain(|s| s.send(message.clone()).is_ok());
+    }
+
+    /// Tells `iris` of events routed `claude` from now on (herdr.rs).
+    pub fn bridge(shared: &Shared, status: crate::status::Shared) {
+        let tx = herdr::start(shared.clone(), status);
+        shared.lock().unwrap().claude = Some(tx);
+    }
+
+    /// An event routed `claude`, for the bridge to interrupt `iris` with.
+    pub fn tell_claude(&mut self, event: i64, text: &str) {
+        if let Some(tx) = &self.claude {
+            let _ = tx.send(herdr::Interrupt {
+                event,
+                text: text.to_string(),
+                at: std::time::Instant::now(),
+            });
+        }
     }
 
     /// Routes every event from now on (router.rs), on threads of the router's own.

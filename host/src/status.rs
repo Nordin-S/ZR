@@ -16,6 +16,7 @@ use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::environment;
+use crate::herdr;
 use crate::notifications;
 use crate::policy::Policy;
 use crate::theme;
@@ -31,6 +32,7 @@ pub const MODULES: &[&str] = &[
     theme::MODULE,
     notifications::MODULE,
     environment::MODULE,
+    herdr::MODULE,
 ];
 /// The modules read by polling; notifications arrive as they happen (notifications.rs), the environment changes
 /// only when the headset sets it.

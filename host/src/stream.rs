@@ -83,6 +83,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     let windows = windows::watch(policy, targets)?;
     let companions: companion::Shared = Arc::new(Mutex::new(companion::Companions::open()));
     companion::Companions::route(&companions);
+    companion::Companions::bridge(&companions, status.clone());
     companion::watch(companions.clone(), &windows, &status);
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
