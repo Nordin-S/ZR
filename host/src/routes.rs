@@ -1,5 +1,5 @@
-//! The router's tools (companions slice 2, R1-R4): `zr-host route-label` (the user labels logged events; each
-//! label becomes a router example), `route-eval` (R2: the labelled events routed with their own text left out) and
+//! The router's tools (companions slice 2, R1-R4): `zr-host route-label` (logged events labelled, by the user or
+//! Claude; each label becomes a router example), `route-eval` (R2: the labelled events routed with their own text left out) and
 //! `route-bench` (R1, R3 and R4's load: the router and the small LLM called in a loop, timed).
 
 use std::io::{BufRead, Write};
@@ -35,42 +35,98 @@ fn router() -> anyhow::Result<Router> {
     Ok(r)
 }
 
-/// Shows unlabelled texts the router routed, newest first, one per text; the label goes on every event with that
-/// text and becomes an example.
-pub fn label(limit: usize) -> anyhow::Result<()> {
+/// What happened in an event, as the router reads it: a text's state line left off.
+fn event_of(text: &str) -> &str {
+    router::event_part(text)
+}
+
+/// Shows the router's unlabelled events, newest first, one per event: the router reads what happened and not the
+/// state line, so an event's texts in different states are one question. The label goes on all of them and becomes
+/// one example. `by` is who labels (`user`, or `claude` since the user handed R2's labels to Claude, 2026-11-10).
+pub fn label(limit: usize, by: &str) -> anyhow::Result<()> {
     let db = Companions::file()?;
     let rows: Vec<(i64, String, String, String, i64)> = db
         .prepare(
             "SELECT max(id), text, route, scores, count(*) FROM events
              WHERE text IS NOT NULL AND label IS NULL AND source IN ('desktop', 'headset')
-             GROUP BY text ORDER BY max(id) DESC LIMIT ?1",
+             GROUP BY text ORDER BY max(id) DESC",
         )?
-        .query_map([limit as i64], |r| {
+        .query_map([], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let done: i64 = db.query_row(
-        "SELECT count(DISTINCT text) FROM events WHERE label IS NOT NULL",
-        [],
-        |r| r.get(0),
-    )?;
+    let labelled: Vec<(String, String)> = db
+        .prepare("SELECT DISTINCT text, label FROM events WHERE label IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut done: Vec<&str> = labelled.iter().map(|(t, _)| event_of(t)).collect();
+    done.sort_unstable();
+    done.dedup();
+
+    struct Event {
+        id: i64,
+        newest: String,
+        route: String,
+        scores: String,
+        count: i64,
+        texts: Vec<String>,
+    }
+    let mut events: Vec<Event> = Vec::new();
+    for (id, text, route, scores, count) in rows {
+        match events
+            .iter_mut()
+            .find(|e| event_of(&e.newest) == event_of(&text))
+        {
+            Some(e) => {
+                e.count += count;
+                e.texts.push(text);
+            }
+            None => events.push(Event {
+                id,
+                newest: text.clone(),
+                route,
+                scores,
+                count,
+                texts: vec![text],
+            }),
+        }
+    }
+    events.truncate(limit);
     println!(
-        "{done} texts labelled so far; {} to go here. Routes: ignore (nothing for the pet), local (its behaviour \
-         layer has it), small (a choice of its own for the small LLM), claude (Claude should hear of it).",
-        rows.len()
+        "{} events labelled so far; {} to go here. Routes: ignore (nothing for the pet), local (its behaviour layer \
+         has it), small (a choice of its own for the small LLM), claude (Claude should hear of it).",
+        done.len(),
+        events.len()
     );
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
-    let mut labelled = 0;
-    for (id, text, route, scores, count) in rows {
-        println!("\n#{id} ({count}x) {text}\n  routed {route}: {scores}");
-        print!("  [i]gnore [l]ocal [s]mall [c]laude, Enter = {route}, n = skip, q = quit: ");
+    let mut count = 0;
+    for e in events {
+        // An event labelled before, seen again in a new state: Enter keeps that label.
+        let before = labelled
+            .iter()
+            .find(|(t, _)| event_of(t) == event_of(&e.newest))
+            .map(|(_, l)| l.clone());
+        let default = before.clone().unwrap_or_else(|| e.route.clone());
+        println!(
+            "\n#{} {} ({}x in {} state{})\n  newest: {}\n  routed {}: {}{}",
+            e.id,
+            event_of(&e.newest),
+            e.count,
+            e.texts.len(),
+            if e.texts.len() == 1 { "" } else { "s" },
+            e.newest,
+            e.route,
+            e.scores,
+            before.map_or(String::new(), |l| format!("\n  labelled {l} before"))
+        );
+        print!("  [i]gnore [l]ocal [s]mall [c]laude, Enter = {default}, n = skip, q = quit: ");
         std::io::stdout().flush()?;
         let Some(answer) = lines.next().transpose()? else {
             break;
         };
         let pick = match answer.trim() {
-            "" => Route::parse(&route),
+            "" => Route::parse(&default),
             "q" => break,
             "n" => continue,
             a => ROUTES.into_iter().find(|r| r.name().starts_with(a)),
@@ -79,48 +135,69 @@ pub fn label(limit: usize) -> anyhow::Result<()> {
             println!("  skipped: {answer:?} isn't a route");
             continue;
         };
-        db.execute(
-            "UPDATE events SET label = ?1 WHERE text = ?2 AND label IS NULL",
-            params![pick.name(), text],
-        )?;
-        companion::label(&db, id, pick)?;
-        labelled += 1;
+        for t in &e.texts {
+            db.execute(
+                "UPDATE events SET label = ?1 WHERE text = ?2 AND label IS NULL",
+                params![pick.name(), t],
+            )?;
+        }
+        companion::label(&db, e.id, pick, by)?;
+        println!("  -> {}", pick.name());
+        count += 1;
     }
-    println!("\n{labelled} labelled; zr-host takes them in at its next event");
+    println!("\n{count} labelled by {by}; zr-host takes them in at its next event");
     Ok(())
 }
 
-/// R2: each labelled text routed by every other example (its own left out), with the fitted margin.
+/// R2: each labelled event routed by every other example (all of its own left out, whatever their state line),
+/// with the fitted margin. Counted per event, not per text: an event's states are one thing to the router.
 pub fn eval() -> anyhow::Result<()> {
     let r = router()?;
     let db = Companions::file()?;
     let rows: Vec<(String, String, String, i64)> = db
         .prepare(
             "SELECT text, label, route, count(*) FROM events WHERE label IS NOT NULL AND text IS NOT NULL
-             GROUP BY text",
+             GROUP BY text ORDER BY max(id) DESC",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<rusqlite::Result<_>>()?;
     if rows.is_empty() {
         anyhow::bail!("no labelled events yet: zr-host route-label");
     }
+    // One per event, its newest text standing for it.
+    let mut groups: Vec<(String, String, String, i64)> = Vec::new();
+    let mut conflicts = 0;
+    for (text, label, routed, count) in rows {
+        match groups
+            .iter_mut()
+            .find(|g| event_of(&g.0) == event_of(&text))
+        {
+            Some(g) => {
+                g.3 += count;
+                if g.1 != label {
+                    conflicts += 1;
+                }
+            }
+            None => groups.push((text, label, routed, count)),
+        }
+    }
     let mut confusion = [[0usize; 4]; 4];
     let (mut right, mut up, mut down, mut events, mut events_right, mut as_routed) =
         (0, 0, 0, 0, 0, 0);
     let mut ms = Vec::new();
-    for (text, label, routed, count) in &rows {
+    for (text, label, routed, count) in &groups {
         let truth = Route::parse(label).context("bad label")?;
         let v = match r
             .examples
             .iter()
-            .find(|e| &e.text == text)
+            .find(|e| event_of(&e.text) == event_of(text))
             .and_then(|e| e.embedding.clone())
         {
             Some(v) => v,
             None => {
+                // As the live router embeds it: the event alone.
                 let start = Instant::now();
-                let v =
-                    ollama::embed(&[format!("classification: {text}")], Duration::from_secs(5))?;
+                let v = ollama::embed(&[router::prefixed(text)], Duration::from_secs(5))?;
                 ms.push(start.elapsed().as_secs_f64() * 1000.0);
                 v.into_iter().next().context("no embedding")?
             }
@@ -140,18 +217,30 @@ pub fn eval() -> anyhow::Result<()> {
             std::cmp::Ordering::Less => down += 1,
         }
     }
-    let n = rows.len();
+    let n = groups.len();
+    let by: Vec<(String, i64)> = db
+        .prepare(
+            "SELECT added_by, count(*) FROM router_examples WHERE added_by != 'seed' GROUP BY added_by",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let by: Vec<String> = by.iter().map(|(w, c)| format!("{c} from {w}")).collect();
     println!(
-        "{} examples ({} from the user), margin {:.3}",
+        "{} examples ({}), margin {:.3}",
         r.examples.len(),
-        db.query_row(
-            "SELECT count(*) FROM router_examples WHERE added_by = 'user'",
-            [],
-            |r| r.get::<_, i64>(0)
-        )?,
+        if by.is_empty() {
+            "seeds only".to_string()
+        } else {
+            by.join(", ")
+        },
         r.threshold
     );
-    println!("labelled (rows) against routed (columns), each text left out of the examples:");
+    if conflicts > 0 {
+        println!(
+            "  {conflicts} texts labelled apart from their event's newest: relabel with route-label"
+        );
+    }
+    println!("labelled (rows) against routed (columns), each event left out of the examples:");
     println!(
         "{:>8} {:>7} {:>7} {:>7} {:>7}",
         "", "ignore", "local", "small", "claude"
@@ -168,9 +257,9 @@ pub fn eval() -> anyhow::Result<()> {
     }
     let misses = up + down;
     println!(
-        "R2: {right}/{n} distinct texts right ({:.0}%; {events_right}/{events} events, {:.0}%); misses {up} up, {down} \
-         down ({}); as routed live at the time: {as_routed}/{n}. Criterion: >= 90% on >= 100 events, misses up at \
-         least half the time",
+        "R2: {right}/{n} distinct events right ({:.0}%; {events_right}/{events} occurrences, {:.0}%); misses {up} up, \
+         {down} down ({}); as routed live at the time: {as_routed}/{n}. Criterion: >= 90% on >= 100 events, misses up \
+         at least half the time",
         100.0 * right as f64 / n as f64,
         100.0 * events_right as f64 / events.max(1) as f64,
         if misses == 0 {
@@ -180,11 +269,11 @@ pub fn eval() -> anyhow::Result<()> {
         }
     );
     println!(
-        "  (the margin is fitted on the same examples, labelled texts among them: a slight leak into this score)"
+        "  (the margin is fitted on the same examples, labelled events among them: a slight leak into this score)"
     );
     if !ms.is_empty() {
         println!(
-            "  embedding the texts without an example: p50 {:.0} ms, p95 {:.0} ms",
+            "  embedding the events without an example: p50 {:.0} ms, p95 {:.0} ms",
             pct(&mut ms.clone(), 0.5),
             pct(&mut ms, 0.95)
         );

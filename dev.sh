@@ -951,8 +951,8 @@ usage: ./dev.sh <command>
                   the line to the working panel, and any by your feet or inside the core's ledge
   pet-way-report <dir>
                   the summary again, from that run's logs
-  route-label [n]  companions R2: label up to n (default 100) texts the router routed, newest first, each label a
-                  router example (zr-host route-label)
+  route-label [n]  companions R2: label up to n (default 100) events the router routed, newest first, one per event
+                  whatever its state line, each label a router example (zr-host route-label; --by claude for Claude's)
   route-eval      companions R2: each labelled text routed with its own left out; accuracy, misses up and down
   router-ab [secs]
                   companions R1, R3, R4: multi 6 for secs (default 240) while the router and the small LLM are

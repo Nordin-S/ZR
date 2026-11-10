@@ -56,15 +56,16 @@ fn main() -> anyhow::Result<()> {
         }
         ["type", target, text] => input::type_into(target, text),
         ["keys", target, combos @ ..] if !combos.is_empty() => input::keys_into(target, combos),
-        ["route-label"] => routes::label(100),
-        ["route-label", n] => routes::label(n.parse()?),
+        ["route-label"] => routes::label(100, "user"),
+        ["route-label", n] => routes::label(n.parse()?, "user"),
+        ["route-label", n, "--by", by @ ("user" | "claude")] => routes::label(n.parse()?, by),
         ["route-eval"] => routes::eval(),
         ["route-bench"] => routes::bench(60, None),
         ["route-bench", secs] => routes::bench(secs.parse()?, None),
         ["route-bench", secs, "--ab", turn] => routes::bench(secs.parse()?, Some(turn.parse()?)),
         _ => {
             eprintln!(
-                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream [<identifier|app_id>...] [--port N]\n       zr-host point <identifier|app_id> <u> <v> [click]\n       zr-host scroll <identifier|app_id> <u> <v> <units>\n       zr-host type <identifier|app_id> <text>\n       zr-host keys <identifier|app_id> <combo>...\n       zr-host pair\n       zr-host route-label [n]\n       zr-host route-eval\n       zr-host route-bench [secs] [--ab secs]"
+                "usage: zr-host probe\n       zr-host capture <identifier|app_id> [frames] [out.hevc]\n       zr-host stream [<identifier|app_id>...] [--port N]\n       zr-host point <identifier|app_id> <u> <v> [click]\n       zr-host scroll <identifier|app_id> <u> <v> <units>\n       zr-host type <identifier|app_id> <text>\n       zr-host keys <identifier|app_id> <combo>...\n       zr-host pair\n       zr-host route-label [n [--by user|claude]]\n       zr-host route-eval\n       zr-host route-bench [secs] [--ab secs]"
             );
             std::process::exit(2);
         }

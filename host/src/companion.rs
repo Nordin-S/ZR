@@ -498,7 +498,9 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
 
 /// The user's label for a logged event: kept on the event and made a router example (the newest label for a text
 /// wins), with who added it.
-pub fn label(db: &Connection, event: i64, route: Route) -> rusqlite::Result<()> {
+/// `event`'s text becomes the one labelled example of what happened in it, whatever its state line; `by` says who
+/// labelled it (spec: each addition logged with who made it).
+pub fn label(db: &Connection, event: i64, route: Route, by: &str) -> rusqlite::Result<()> {
     let text: String = db.query_row("SELECT text FROM events WHERE id = ?1", [event], |r| {
         r.get(0)
     })?;
@@ -506,11 +508,20 @@ pub fn label(db: &Connection, event: i64, route: Route) -> rusqlite::Result<()> 
         "UPDATE events SET label = ?1 WHERE id = ?2",
         params![route.name(), event],
     )?;
-    // A new row rather than an update, so a running router (which reads rows by id) sees the change.
-    db.execute("DELETE FROM router_examples WHERE text = ?1", [&text])?;
+    // Earlier labels of the same event go (seeds stay: they come back from the seed file at every start). A new row
+    // rather than an update, so a running router (which reads rows by id) sees the change.
+    let earlier: Vec<(i64, String)> = db
+        .prepare("SELECT id, text FROM router_examples WHERE added_by != 'seed'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, t) in earlier {
+        if crate::router::event_part(&t) == crate::router::event_part(&text) {
+            db.execute("DELETE FROM router_examples WHERE id = ?1", [id])?;
+        }
+    }
     db.execute(
-        "INSERT INTO router_examples (route, text, added_by, at) VALUES (?1, ?2, 'user', ?3)",
-        params![route.name(), text, unix_ms()],
+        "INSERT INTO router_examples (route, text, added_by, at) VALUES (?1, ?2, ?3, ?4)",
+        params![route.name(), text, by, unix_ms()],
     )?;
     Ok(())
 }

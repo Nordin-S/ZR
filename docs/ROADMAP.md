@@ -788,7 +788,15 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         sky 0.45. In the 2b runs the six windows reconnected every ~2.4 s, a new decoder each time, which may be their
         stale frames; the 0.8b run's 86.7 fps with six streams, against 90 on 2026-11-08, is unexplained. Still to
         measure: R2 after labelling 100+
-        real events (`./dev.sh route-label`, then `route-eval`).
+        real events (`./dev.sh route-label`, then `route-eval`). R2's labels are Claude's since 2026-11-10 (the user's
+        call; the spec had the user's): `zr-host route-label n --by claude`, each example logged with who added it, and
+        `claude` given only to what Claude should hear of. Both tools now go by the event, not its text: the router
+        reads what happened without the state line, so one event in many states was asked again and again and counted
+        many times toward the 100 (and route-eval embedded unseen texts with their state line, unlike the live
+        router). The first 24 events labelled that day (the 67 "texts" were these in their states); 100 distinct
+        events wait on use. The router's live misses among them: an antigravity window and notifications from
+        omarchy-action and zr-pet-test routed `claude` (margins 0.009-0.017), labelled `local`. route-eval not yet run
+        on them (Ollama down).
         The intents on the headset, 2026-11-10, with the user in the Hub (`logs/intents-20261110-*`): each kind of
         `small` event but a theme change (that would change the user's desktop) went through to the pet. Music started
         (a silent mpv) `small` in 32 ms, `emote ears_perk` in 736 ms, done; music ended `ignore`; a game window
