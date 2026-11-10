@@ -818,6 +818,19 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         ends by the user and the Hub's intent is done; the hub stays on the wrist through the switch. The user: all
         as intended. The choices stay bland (all four emotes), as 0.8b's do)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
+    - [x] The bridge (2026-11-10, host/src/herdr.rs): the session `iris` (Claude's name for itself, the user's call)
+      read every 2 s as the `claude` status module; claude-routed events interrupt it, one line each, at most one a
+      minute and only while it is idle or done, otherwise left to the digest (overtaken, expired after 5 min,
+      refused), noted on the event. Its home is `iris/`: CLAUDE.md (who it is, what reaches it, never acting on
+      windows because of an interrupt) and .mcp.json (zr-mcp). C1 live, `notify-send -a claude` with zr-host
+      streaming: routed in 67 ms, interrupt sent at 368 ms, iris working at 583 ms (≤2 s). Sent ~3 s into a 33 s
+      turn, the interrupt waited until the turn ended. Blocked is held by the unit tests only (5 tests with a fake
+      agent). One interrupt costs iris about $0.06-0.18 (Opus, high effort): interrupts stay rare by design
+    - [ ] zr-mcp companion tools: state, events, route labels, persona, the pet's eyes
+    - [ ] `companion_plan` carried out on the headset (C2)
+    - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4)
+    - [ ] The orb shows iris's state
+    - [ ] Privacy canary (C3)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
   - [ ] Slice 5: the avatar, its own spec
 

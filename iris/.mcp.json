@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "zr": {
+      "type": "stdio",
+      "command": "../mcp/target/release/zr-mcp",
+      "args": []
+    }
+  }
+}
