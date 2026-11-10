@@ -39,6 +39,8 @@ public class ZrCoreMotion : MonoBehaviour
     /// The orb's pulses (zr/Orb: _ZrPulse), counted here rather than on the shader's own clock so that ZrHubSound's
     /// tick lands on them: the fraction of the current pulse run, 0 to 1.
     public float Pulse { get; private set; }
+    /// How much faster than the material's rate the pulses run: Claude at work runs them faster (ZrOrbPresence).
+    public float PulseSpeed { get; set; } = 1;
     /// How fast the waves lift the rings, on average over the rings (m/s), for the sound of their machinery.
     public float RingSpeed { get; private set; }
 
@@ -74,7 +76,10 @@ public class ZrCoreMotion : MonoBehaviour
         var glass = transform.Find("CoreGlass");
         Add(glass, OrbSpin, OrbBob, OrbBobPeriod, 0);
         if (glass != null)
+        {
             pulseRate = glass.GetComponent<Renderer>().sharedMaterial.GetFloat("_Pulse");
+            gameObject.AddComponent<ZrOrbPresence>().Init(this, glass.GetComponent<Renderer>());
+        }
     }
 
     void OnDisable()
@@ -131,7 +136,7 @@ public class ZrCoreMotion : MonoBehaviour
         }
         if (rings > 0 && Time.deltaTime > 0)
             RingSpeed = lift / rings / Time.deltaTime;
-        Pulse = Mathf.Repeat(Pulse + Time.deltaTime * pulseRate, 1);
+        Pulse = Mathf.Repeat(Pulse + Time.deltaTime * pulseRate * PulseSpeed, 1);
         Shader.SetGlobalFloat(PulseId, Pulse);
 
         // The centre eye, the same for both eyes, so the board is where both see it.

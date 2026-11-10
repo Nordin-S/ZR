@@ -112,7 +112,10 @@ fn request(
     };
     let number = |key: &str| req[key].as_f64().with_context(|| format!("no {key}"));
     match req["op"].as_str() {
-        Some("windows") => Ok(scene(&windows.lock().unwrap())),
+        Some("windows") => {
+            companions.lock().unwrap().looked_at("user");
+            Ok(scene(&windows.lock().unwrap()))
+        }
         // Moving, sizing or showing a panel reveals nothing of a window, so none needs it visible to AI.
         Some("move") => {
             let (id, az, el, d) = (
@@ -196,7 +199,8 @@ fn request(
         // The event log holds no titles or contents (companion.rs): what it says is AI's to read.
         Some("companion_state") => {
             let head = windows.lock().unwrap().view().map(|v| v.head);
-            let c = companions.lock().unwrap();
+            let mut c = companions.lock().unwrap();
+            c.looked_at("pet");
             let (recent, _) = c.events(None, None, 5)?;
             let mut state = pet(c.last(), head.as_ref(), recent);
             state["persona"] = c.persona();
@@ -229,6 +233,7 @@ fn request(
         }
         // What the pet sees holds no window content and none of the user's own things (ZrPetEyes): it may go out.
         Some("companion_look") => {
+            companions.lock().unwrap().looked_at("pet");
             Ok(json!({ "jpeg_base64": companion::Companions::look(companions)? }))
         }
         Some("companion_plan") => {

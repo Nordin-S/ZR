@@ -40,6 +40,8 @@ const CHARACTER_MOST: usize = 800;
 const LOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long `companion_plan` waits to hear the plan began: twice C2's second.
 const PLAN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long the orb looks after Claude reads the scene or the pet: a read takes milliseconds, too short to see.
+pub const LOOK_HOLD: std::time::Duration = std::time::Duration::from_secs(4);
 
 pub struct Companions {
     /// None when the file can't be opened: the pet still runs on the headset and keeps its own state there.
@@ -60,6 +62,10 @@ pub struct Companions {
     /// Plans sent (`companion_plan`), by their event id: when they went out (host ns), and who waits to hear they
     /// started.
     plans: HashMap<i64, (u64, Option<Sender<Value>>)>,
+    /// The status modules, for the orb's presence (herdr.rs); None until the bridge starts, and in tests.
+    status: Option<status::Shared>,
+    /// Until when the orb looks, and at what (`user` or `pet`): Claude read the scene or the pet just now.
+    looking: Option<(std::time::Instant, &'static str)>,
 }
 
 /// `$XDG_STATE_HOME/zr/companions.db`, or `~/.local/state/zr/companions.db`.
@@ -99,6 +105,8 @@ impl Companions {
             looks: HashMap::new(),
             next_look: 0,
             plans: HashMap::new(),
+            status: None,
+            looking: None,
         };
         c.last = c
             .state_message()
@@ -174,8 +182,34 @@ impl Companions {
 
     /// Tells `iris` of events routed `claude` from now on (herdr.rs).
     pub fn bridge(shared: &Shared, status: crate::status::Shared) {
-        let tx = herdr::start(shared.clone(), status);
-        shared.lock().unwrap().claude = Some(tx);
+        let tx = herdr::start(shared.clone(), status.clone());
+        let mut c = shared.lock().unwrap();
+        c.claude = Some(tx);
+        c.status = Some(status);
+    }
+
+    /// Claude read the scene (`user`: the windows round the user's head) or the pet (`pet`): the orb looks there
+    /// from now, for LOOK_HOLD (spec: the orb as Claude's presence).
+    pub fn looked_at(&mut self, target: &'static str) {
+        self.looking = Some((std::time::Instant::now() + LOOK_HOLD, target));
+        if let Some(s) = &self.status {
+            s.lock()
+                .unwrap()
+                .set(herdr::MODULE, format!("looking\t{target}"));
+        }
+    }
+
+    /// The `claude` module's state: looking while a read is fresh, else the session's own state.
+    pub fn presence(&mut self, session: herdr::State) -> String {
+        match self.looking {
+            Some((until, target)) if std::time::Instant::now() < until => {
+                format!("looking\t{target}")
+            }
+            _ => {
+                self.looking = None;
+                session.name().to_string()
+            }
+        }
     }
 
     /// An event routed `claude`, for the bridge to interrupt `iris` with.
@@ -1236,6 +1270,24 @@ mod tests {
             ms: 1.0,
             fallback: None,
         }
+    }
+
+    #[test]
+    fn the_orb_looks_while_a_read_is_fresh_then_shows_the_session() {
+        let mut c = memory();
+        let status = crate::status::none();
+        let (_, rx) = status.lock().unwrap().subscribe();
+        c.status = Some(status);
+        assert_eq!(c.presence(herdr::State::Idle), "idle");
+        c.looked_at("pet");
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            ("claude".to_string(), "looking\tpet".to_string()),
+            "published at once, not at the bridge's next poll"
+        );
+        assert_eq!(c.presence(herdr::State::Working), "looking\tpet");
+        c.looking = Some((std::time::Instant::now(), "pet"));
+        assert_eq!(c.presence(herdr::State::Working), "working");
     }
 
     #[test]

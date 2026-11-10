@@ -6,6 +6,8 @@
 // The far side shows the board again, turned 45 degrees and fainter, for depth. Pulses of light run out along the
 // traces; the vias glint. Over it: a thin gold fresnel, the room reflected, a cool highlight from above, the glowing
 // plate's light on its underside.
+// Claude's presence (ZrOrbPresence): awake, the board brightens; at work, more so (and the pulses run faster, counted
+// in ZrCoreMotion). Both 0 when unset, as in the editor: the asleep look, as approved in P8.
 // Two passes, far side first (Cull Front), so the layers never depend on the mesh's order. Premultiplied: the light
 // adds, _Smoke darkens what is behind at each side it crosses.
 Shader "zr/Orb"
@@ -64,6 +66,9 @@ Shader "zr/Orb"
         // The pulses' clock, counted by ZrCoreMotion so the tick ZrHubSound plays lands on them: the fraction of the
         // current pulse run (unset, as in the editor, 0: no pulse shows).
         float _ZrPulse;
+        // Claude's presence, 0-1 each, eased (ZrOrbPresence): awake (a session there), and at work.
+        float _ZrAwake;
+        float _ZrWork;
 
         struct Attributes
         {
@@ -118,7 +123,9 @@ Shader "zr/Orb"
             float front = _ZrPulse * 1.4 - 0.2;
             half pulse = exp(-(rho - front) * (rho - front) / 0.004);
             half glint = 0.7 + 0.3 * sin(t * 3 + rho * 47 + q.x * 13);
-            return _Line.rgb * _LineStrength * c.r * (1 + 2.5 * pulse) + _Via.rgb * _ViaStrength * c.g * glint;
+            half lines = 1 + 0.9 * _ZrAwake + 0.6 * _ZrWork;
+            half vias = 1 + 0.8 * _ZrAwake;
+            return _Line.rgb * _LineStrength * lines * c.r * (1 + 2.5 * pulse) + _Via.rgb * _ViaStrength * vias * c.g * glint;
         }
         ENDHLSL
 

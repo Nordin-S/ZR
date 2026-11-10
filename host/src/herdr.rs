@@ -1,5 +1,6 @@
 //! Claude in the loop (companions spec, slice 3): the Claude Code session `iris`, in herdr (ARCHITECTURE decisions,
-//! Companion's Claude). Its state is read every 2 s and published as the `claude` status module, the orb's presence;
+//! Companion's Claude). Its state is read every 2 s and published as the `claude` status module, the orb's presence
+//! (`looking` and what at, for a few seconds after Claude reads the scene or the pet, companion.rs);
 //! events the router sends to `claude` interrupt it, one line each, at most one a minute and only while it is idle or
 //! done. Never while it works (the interrupt waits) and never while it is blocked: a permission prompt is the user's.
 //! An interrupt not sent within 5 minutes, or overtaken by a newer one, is left to the next digest.
@@ -268,15 +269,14 @@ fn run(
             upto = d.upto;
             from = d.built;
         }
+        // While a read is fresh the orb looks; the poll ends it within 2 s of LOOK_HOLD.
+        let presence = companions.lock().unwrap().presence(bridge.state);
         next = now + POLL;
         if was != Some(bridge.state) {
             println!("claude: {AGENT} {}", bridge.state.name());
-            status
-                .lock()
-                .unwrap()
-                .set(MODULE, bridge.state.name().to_string());
             was = Some(bridge.state);
         }
+        status.lock().unwrap().set(MODULE, presence);
     }
 }
 
