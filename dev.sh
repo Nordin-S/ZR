@@ -459,7 +459,11 @@ core_ab() {
     adb logcat -T 1 -s VrApi:I Unity:I >"$out/vrapi.log" 2>&1 &
     local logcat=$!
     adb shell "echo $set > $files/core-ab"
-    echo "core A/B ($set): stand at the ledge looking straight down into the core, still, for ${secs}s"
+    if [[ "$set" == sky ]]; then
+        echo "core A/B (sky): look straight ahead at the horizon over the rail, still, for ${secs}s"
+    else
+        echo "core A/B ($set): stand at the ledge looking straight down into the core, still, for ${secs}s"
+    fi
     sleep "$secs"
     adb shell rm -f "$files/core-ab"
     sleep 2
@@ -470,7 +474,7 @@ core_ab() {
 core_ab_summary() {
     local out="$1"
     echo "== core A/B in $out"
-    { grep -h "zr: core A/B on\|zr: core A/B: no core\|zr: core A/B rings\|zr: core A/B foveation" "$out/vrapi.log" || true; } | sed "s/.*zr: /  /"
+    { grep -h "zr: core A/B on\|zr: core A/B: no \|zr: core A/B rings\|zr: core A/B foveation\|zr: core A/B sky" "$out/vrapi.log" || true; } | sed "s/.*zr: /  /"
     awk '
         function secs(t,   a) { split(t, a, ":"); return a[1] * 3600 + a[2] * 60 + a[3] }
         function pct(list, q,   a, k, i, j, t) {
@@ -961,10 +965,11 @@ usage: ./dev.sh <command>
                   each; its cost in app GPU time per GPU clock level, draws, triangles, stale frames and stalls
   hub-ab-report <dir>
                   the summary again, from that run's logs
-  core-ab [secs] [parts|foveation]
+  core-ab [secs] [parts|foveation|sky]
                   P8: nothing streamed, for secs (default 300) while the view into the Hub's core loses one part at
-                  a time, or (foveation) foveated rendering steps up by Meta's and Unity's APIs; 5 s each with all
-                  on between; each step's app GPU time per GPU clock. Look straight down into the core, still
+                  a time, or (foveation) foveated rendering steps up by Meta's and Unity's APIs, or (sky) the sky's
+                  cube is sampled one mip down and then not drawn; 5 s each with all on between; each step's app GPU
+                  time per GPU clock. Look straight down into the core, still (sky: ahead at the horizon)
   core-ab-report <dir>
                   the summary again, from that run's logs
   hub-bake [draft] [Object=size]...

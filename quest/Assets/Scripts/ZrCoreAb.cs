@@ -11,8 +11,9 @@ using UnityEngine.XR;
 /// Two sets of steps, named in the file: "parts" (the default) switches off the view's parts one at a time, and the
 /// rings' cheaper paths back to the old ones ("no plain tile" costs more if the plain tile saves); "foveation" turns
 /// fixed foveated rendering up by Meta's API and by Unity's XR display, to see which reaches this app's rendering and
-/// what each level saves (VrApi's Fov= says the level the system applies). The rings' switches are logged at the
-/// start, so a run says what it measured.
+/// what each level saves (VrApi's Fov= says the level the system applies); "sky" samples the sky's cube one mip down,
+/// which is what the 4K panorama's 1024 faces gave before the 8K one's 2048 (2026-11-10), and then none. The rings'
+/// switches are logged at the start, so a run says what it measured.
 public class ZrCoreAb : MonoBehaviour
 {
     const string AbFile = "core-ab";
@@ -107,15 +108,35 @@ public class ZrCoreAb : MonoBehaviour
             $"_Grooves {m.GetVector("_Grooves")}, keywords {string.Join(" ", m.shaderKeywords)}");
         if (set == "foveation")
             Foveation();
+        else if (set == "sky")
+            Sky();
         else
             Parts(m, groups, lightSets);
-        Debug.Log($"zr: core A/B on ({(set == "foveation" ? set : "parts")}): {rings.Count} rings, {lightSets.Count} light sets; " +
+        string named = set == "foveation" || set == "sky" ? set : "parts";
+        Debug.Log($"zr: core A/B on ({named}): {rings.Count} rings, {lightSets.Count} light sets; " +
             $"steps of {AbSeconds:F0} s: {string.Join(", ", steps.ConvertAll(s => s.label))}");
         step = -1;
         last = steps.Count - 1;
         next = Time.time + AbSeconds;
         Debug.Log("zr: core A/B all");
         return true;
+    }
+
+    void Sky()
+    {
+        var sky = RenderSettings.skybox;
+        var cube = sky != null ? sky.GetTexture("_Tex") : null;
+        if (cube == null)
+        {
+            Debug.Log("zr: core A/B: no sky cube");
+            return;
+        }
+        Debug.Log($"zr: core A/B sky: {cube.name} {cube.width}x{cube.height} a face, {cube.mipmapCount} mips, " +
+            $"{cube.graphicsFormat}");
+        float bias = cube.mipMapBias;
+        steps.Add(new Step { label = "sky one mip down", on = o => cube.mipMapBias = o ? bias + 1 : bias });
+        steps.Add(new Step { label = "no sky", on = o => RenderSettings.skybox = o ? null : sky });
+        restore.Add(() => { cube.mipMapBias = bias; RenderSettings.skybox = sky; });
     }
 
     void Parts(Material m, Dictionary<string, List<Renderer>> groups, List<Transform> lightSets)

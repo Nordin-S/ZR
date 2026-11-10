@@ -782,8 +782,12 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         0.8b it streams. Its R3 there, the LLM alone on the GPU: 55/55, p95 1436 ms, 2 over 1.5 s. So 0.8b stays: 2b
         doesn't fit on this 6 GB GPU beside six streams. The headset ran 84-87 fps with many stale frames in all three
         runs, load on or off and even with nothing streamed (2b: 728 stale in 89 s; 106 on 2026-11-08), so something
-        else costs frames since 2026-11-08; not found yet (the 8K sky makes the Quest's cube 2048 a face, where the 4K
-        gave 1024: a suspect). Still to measure: R2 after labelling 100+
+        else costs frames since 2026-11-08; not found yet. Not the 8K sky (its cube 2048 a face where the 4K gave 1024):
+        `./dev.sh core-ab 150 sky` (`logs/core-ab-20261110-132424`, the user looking at the horizon, nothing streamed,
+        441 MHz) all on 5.65 ms app GPU at 90 fps, the cube one mip down (the 1024 faces' sampling) saves 0.00 ms, no
+        sky 0.45. In the 2b runs the six windows reconnected every ~2.4 s, a new decoder each time, which may be their
+        stale frames; the 0.8b run's 86.7 fps with six streams, against 90 on 2026-11-08, is unexplained. Still to
+        measure: R2 after labelling 100+
         real events (`./dev.sh route-label`, then `route-eval`), and the intents on the headset)
   - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
