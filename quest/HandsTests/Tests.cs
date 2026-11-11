@@ -37,6 +37,10 @@ static class Tests
         PokeSlides();
         FlickScrolls();
         FlickNotDrift();
+        MoveTeleport();
+        MoveFistNeverAims();
+        MoveTurns();
+        MoveBroken();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -541,6 +545,72 @@ static class Tests
     }
 
     static int Count(List<HandStep> steps, Predicate<HandStep> p) => steps.FindAll(p).Count;
+    static int Count(List<MoveStep> steps, Predicate<MoveStep> p) => steps.FindAll(p).Count;
+
+    // The right hand as a stick: `steps` frames of one pose from `t`, every step returned.
+    static List<MoveStep> Move(HandLocomotion m, ref float t, int steps, float thumb, float roll = 0, float curl = 220,
+                               bool tracked = true)
+    {
+        var all = new List<MoveStep>();
+        for (int i = 0; i < steps; i++, t += Dt)
+            all.Add(m.Update(new MoveFrame { Tracked = tracked, Curl = curl, Roll = roll, Ahead = true, Thumb = thumb, Time = t }));
+        return all;
+    }
+
+    /// Upright, thumb raised, then pressed and raised again: the arc while pressed, one jump.
+    static void MoveTeleport()
+    {
+        var m = new HandLocomotion();
+        float t = 0;
+        var up = Move(m, ref t, 30, 0.06f);
+        Check("move: ready once held", up[^1].Ready && !up[0].Ready);
+        var down = Move(m, ref t, 30, 0.015f);
+        Check("move: thumb down aims", down.TrueForAll(s => s.Aiming) && Count(down, s => s.Jump) == 0);
+        var mid = Move(m, ref t, 10, 0.03f);
+        Check("move: halfway up still aims", mid.TrueForAll(s => s.Aiming));
+        var lift = Move(m, ref t, 10, 0.06f);
+        Check("move: raised, one jump", Count(lift, s => s.Jump) == 1 && !lift[^1].Aiming);
+    }
+
+    /// A plain fist, the thumb down from the start: never ready, never aims.
+    static void MoveFistNeverAims()
+    {
+        var m = new HandLocomotion();
+        float t = 0;
+        var steps = Move(m, ref t, 90, 0.015f);
+        Check("move: a plain fist never aims", !steps.Exists(s => s.Ready || s.Aiming));
+    }
+
+    /// Rolled left past the turn: one turn left, held there no more; back upright and right: one turn right.
+    static void MoveTurns()
+    {
+        var m = new HandLocomotion();
+        float t = 0;
+        Move(m, ref t, 30, 0.06f);
+        var left = Move(m, ref t, 60, 0.06f, roll: 55);
+        Check("move: rolled left, one turn left", Count(left, s => s.Turn == -1) == 1 && Count(left, s => s.Turn == 1) == 0);
+        Move(m, ref t, 10, 0.06f);
+        var right = Move(m, ref t, 60, 0.06f, roll: -55);
+        Check("move: rolled right, one turn right", Count(right, s => s.Turn == 1) == 1);
+        var turned = Move(m, ref t, 30, 0.015f, roll: -55);
+        Check("move: rolled, the thumb down doesn't aim", !turned.Exists(s => s.Aiming));
+    }
+
+    /// Aiming, the fist opening for good cancels without a jump; tracking lost a moment doesn't.
+    static void MoveBroken()
+    {
+        var m = new HandLocomotion();
+        float t = 0;
+        Move(m, ref t, 30, 0.06f);
+        Move(m, ref t, 10, 0.015f);
+        var blip = Move(m, ref t, 9, 0.015f, tracked: false);
+        Check("move: a blip keeps the aim", blip.TrueForAll(s => s.Aiming));
+        Move(m, ref t, 5, 0.015f);
+        var open = Move(m, ref t, 40, 0.015f, curl: 40);
+        Check("move: the fist opened cancels", !open[^1].Aiming && !open[^1].Ready);
+        var after = Move(m, ref t, 10, 0.06f);
+        Check("move: and no jump after", Count(after, s => s.Jump) == 0);
+    }
 
     static void Check(string name, bool ok)
     {

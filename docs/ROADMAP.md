@@ -969,6 +969,48 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     **Exit:** each behaviour is seen on the headset when cued, its log line checked against its signal; the user can
     tell which situation it is from the orb alone; each effect's app GPU cost is measured at the same view and clock
     (the fracture is the one likely to cost); the user's OK on the look.
+  - [ ] Slice 3c: fetch (the user's idea, 2026-11-11: "a virtual hologram looking ball as big as a tennis ball we
+    can throw and have the fox fetch. Fox can also on own accord at times play with the ball or also bring the ball
+    to user to play fetch"). `ZrBall`: a hologram ball 6.6 cm across (`zr/Ball`: a grid on its own space that turns
+    as it rolls, a rim, a glow round it and its light on the floor under it), its own few lines of physics (falls,
+    bounces, skids, rolls to a stop; the Hub's parapet and the core's ledge as walls; off the Void's deck, back by the
+    user); held in either hand (a controller's grip, a tracked hand closed round it or pinching), thrown with the
+    hand's velocity over its last 0.1 s, called into the right hand from afar with the ray and the grip, taken from
+    the fox's mouth. The fox: a throw is the user's game (`Fetch`, over all but a stroke or a greeting): after it to
+    where it will be, in its mouth, back to the user, held up 1.5 s to take, dropped at their feet, a bow; it gives up
+    25 s after the last throw. Playful (`Play`): with the user watching, it brings the ball over to throw; alone,
+    with the ball loose, it bows, bats it off and runs after it, and after a few swipes brings it over anyway. A
+    throw is an event (`threw_ball`, routed `local`, at most one a minute).
+    After the first look on the headset (the user, 2026-11-11: "works as expected", but held in a hand the ball sat
+    inside it, showing through the back, and thrown by hand it went badly; with a controller better):
+    - Held in a tracked hand, the ball sits against the palm, out from its joint by 1.5 cm and the radius on the
+      palm's side; thrown by hand, the fastest 0.06 s of the last 0.2 s (×1.2), as the hand lets go only once open,
+      late and slowing. Unmeasured: the light was too dim to track hands.
+    - No invisible walls (the user's pick of three): the ball meets what the eye sees, the Hub's own meshes as
+      colliders (41, 54k triangles, on a layer of their own, cooked at build: `zr/Ball Solids`) and sphere casts. It
+      drops over the ledge into the core's well and bounces down its rings, off the orb's glass, off the deck's edge
+      down the tiers, off the force field, which ripples from where it is hit. In the editor: thrown at the core it
+      settles on the centre plate; at the field, hit 1.55 m up at 8.2 m and back on the deck. Lying still a second
+      where the fox can't reach it, it dissolves top down and is rebuilt bottom up on the nearest deck.
+    - The fox runs (the user's ask): a canter cut from the same dog capture (`D1_010_KAN01_003`, straight, 0.45 s
+      strides; planted paws at a canter creep at ~0.37 m/s, so `mocap.STILL` lets them), 2.78 m/s at speed 1, the
+      third gait above ~1.8 m/s. It runs at 80% of that after the ball, and coming, greeting or bringing the ball
+      back from over 4 m.
+    - Moving by hand (the user's ask, after Meta's): see ARCHITECTURE, Moving in environments. 80 hand tests pass.
+    - Calling it from afar by hand was hard to judge (the user's design, 2026-11-11): at rest it is dim, no glow;
+      the right ray within 1 m of it, it glows and pulses, 0.6 to 4 times a second and brighter as the ray nears;
+      within 10 cm (never under 3° of view; let go at 1.5 times that) the pointer's dot snaps onto it and it glows
+      full and still, and the grip, a fist or a pinch calls it (a grab up to 0.3 s after the snap is lost counts).
+      The user: "works quite well". Seen in the log: called by grip and by pinch from 0.7 m; two hand throws, the
+      fastest stretch 5.4 and 4.9 m/s against 1.1 and 1.6 at the release, landing 6.4 and 8.5 m out; the second off
+      the deck's edge onto the tiers (0.57 m down), rezzed back and fetched from 7.9 m. Moving by hand not tried yet.
+
+    **Exit:** on the headset, cued: a throw fetched and brought back from the deck's far side and from by the core's
+    ledge; the ball taken from its mouth; a catch; called from afar; the fox playing with it alone and bringing it
+    over by itself; holding the ball never grabs a panel; the ball into the well and against the field, rezzed back
+    and fetched; the fox running. By hand: a throw that goes where it was thrown, a teleport and a turn each way.
+    Throw speeds and grab and move thresholds tuned from the log. Its app GPU and CPU cost (the casts) at the same
+    view and clock. The user's OK on the look and the feel.
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
   - [ ] Slice 5: the avatar, its own spec
 

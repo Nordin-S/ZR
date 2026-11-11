@@ -68,15 +68,16 @@ public static class ZrPetImport
         var clips = AssetDatabase.LoadAllAssetsAtPath(Dir + "Fox.fbx").OfType<AnimationClip>()
             .Where(c => !c.name.StartsWith("__preview__")).ToArray();
         // The showcase's order: standing, moving, settling down and up again, then the accents.
-        string[] order = { "idle", "look_around", "walk", "trot", "sit_down", "sit", "sit_to_lie", "lie", "sleep",
+        string[] order = { "idle", "look_around", "walk", "trot", "canter", "sit_down", "sit", "sit_to_lie", "lie", "sleep",
                            "lie_to_sit", "stand_up", "lie_down", "get_up", "stretch", "play_bow", "tail_wag",
                            "ears_perk", "ears_flat" };
         kind.clips = clips.OrderBy(c => System.Array.IndexOf(order, c.name) is var i && i < 0 ? 99 : i)
             .Select(c => new ZrPetKind.Clip { name = c.name, clip = c }).ToArray();
-        // The walk's and trot's speeds at speed 1, as fox.py mocap prints them. Its size: 0.19 m wide, 0.53 m to the
+        // The walk's, trot's and canter's speeds at speed 1, as fox.py mocap prints them. Its size: 0.19 m wide, 0.53 m to the
         // ears' tips.
         kind.walkSpeed = 0.409f;
         kind.trotSpeed = 0.846f;
+        kind.runSpeed = 2.777f;
         kind.radius = 0.15f;
         kind.height = 0.5f;
         // The toe bones' lengths, from fox.py FRONT and HIND: the ball of the foot to the toes' tip.
@@ -109,6 +110,45 @@ public static class ZrPetImport
                       $"size {skin.sharedMesh.bounds.size}; head from hips in the pet's frame {nose}";
         PlaceIn(Void, VoidPlace, Quaternion.LookRotation(-VoidPlace), kind, material, out _, out _);
         return done;
+    }
+
+    // What the ball (ZrBall) meets in the Hub, as the eye sees it: the deck with the core's well and the tiers past
+    // its edge, the rings in the well, the orb's glass, the pillars and roof, the force field.
+    static readonly string[] Solid = { "PlatformDeck", "PlatformCanopy", "PlatformCeiling", "PlatformField", "CoreGlass" };
+
+    [MenuItem("zr/Ball Solids")]
+    static void SolidsMenu() => Debug.Log(Solids());
+
+    /// Each of those meshes a collider on ZrBall.SolidLayer, in a child of its own so the layer doesn't touch how it's
+    /// drawn; the build cooks them (bakeCollisionMeshes), the meshes being unreadable at runtime. Rerunnable.
+    public static string Solids()
+    {
+        var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(Hub);
+        bool opened = !scene.isLoaded;
+        if (opened)
+            scene = EditorSceneManager.OpenScene(Hub, OpenSceneMode.Additive);
+        int n = 0, triangles = 0;
+        foreach (var root in scene.GetRootGameObjects())
+            foreach (var f in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (!Solid.Contains(f.name) && !System.Text.RegularExpressions.Regex.IsMatch(f.name, @"^CoreRing\d+$"))
+                    continue;
+                string name = f.name == "PlatformField" ? ZrBall.FieldSolid : "Ball solid";
+                var old = f.transform.Cast<Transform>().FirstOrDefault(t => t.GetComponent<MeshCollider>() != null);
+                if (old != null)
+                    Object.DestroyImmediate(old.gameObject);
+                var go = new GameObject(name) { layer = ZrBall.SolidLayer };
+                go.transform.SetParent(f.transform, false);
+                go.AddComponent<MeshCollider>().sharedMesh = f.sharedMesh;
+                n++;
+                triangles += f.sharedMesh.triangles.Length / 3;
+            }
+        PlayerSettings.bakeCollisionMeshes = true;
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene);
+        if (opened)
+            EditorSceneManager.CloseScene(scene, true);
+        return $"ball: {n} solids in the Hub, {triangles} triangles";
     }
 
     // The fox in that environment's scene, at `at`, made afresh from the model; the Void gets its walk area.

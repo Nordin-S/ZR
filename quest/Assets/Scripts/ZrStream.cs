@@ -207,7 +207,8 @@ public class ZrStream : MonoBehaviour
             // The open hand menu is in front of every panel and takes the ray from them.
             // So does the keyboard while the right tip is on one of its keys: a press there isn't a click behind it.
             // And the hand menu while a fingertip is poking it: the pointing hand's curled fingers aren't a fist.
-            onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1 && !ZrHandMenu.Covers(ray) && !ZrHandMenu.TakesRight && !ZrKeyboard.TakesRight;
+            // And the ball (ZrBall) while the right hand holds it or reaches for it: its grip isn't the panel's.
+            onPanel = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1 && !ZrHandMenu.Covers(ray) && !ZrHandMenu.TakesRight && !ZrKeyboard.TakesRight && !ZrBall.TakesRight;
         }
 
         // H1: the spec's 24 px target is ~1.5 cm at 1 m; how far the panel really is.

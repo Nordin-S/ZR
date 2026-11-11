@@ -37,6 +37,11 @@ static class Tests
         GesturesCutIntents();
         IntentsEnd();
         PersonaScalesTheSlowDrifts();
+        FetchesAThrow();
+        FetchComesBeforeAllButStrokesAndGreetings();
+        AThrowCutsAnIntent();
+        FetchGivesUp();
+        PlaysWithTheBallAlone();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -402,6 +407,84 @@ static class Tests
         var s = Near();
         s.Stroked = true;
         Check("stroked mid-intent, it is petted", Run(p, s, 0.4f) == B.Petted && p.EndedIntent() == "cut");
+    }
+
+    static void FetchesAThrow()
+    {
+        var m = new ZrPetMind();
+        float play = m.Play;
+        var t = Near();
+        t.Thrown = true;
+        Check("a throw sends it after the ball", Run(m, t, 0.2f) == B.Fetch);
+        Check("a throw adds play", m.Play >= play + ZrPetMind.ThrowPlay - 0.01f);
+        Check("it fetches on with no more throws", Run(m, Near(), 10) == B.Fetch);
+        m.Finished(B.Fetch);
+        Check("brought back, it's done", Run(m, Near(), 0.4f) != B.Fetch);
+    }
+
+    static void FetchComesBeforeAllButStrokesAndGreetings()
+    {
+        var t = Near();
+        t.Thrown = true;
+        var asleep = new ZrPetMind { Energy = 0.1f };
+        Run(asleep, Near(), 1);
+        Check("a throw wakes it to fetch", Run(asleep, t, 0.2f) == B.Fetch, $"{asleep.Current}");
+        var exploring = new ZrPetMind { Curiosity = 1 };
+        Run(exploring, Near(), 1);
+        Check("exploring, it fetches", Run(exploring, t, 0.2f) == B.Fetch);
+        var far = new ZrPetMind();
+        var f = t;
+        f.UserDistance = 5;
+        Check("far from the user, it fetches rather than follows", Run(far, f, 0.2f) == B.Fetch);
+        var s = Near();
+        s.Stroked = true;
+        Check("stroked while fetching, it's petted", Run(far, s, 0.2f) == B.Petted);
+        var after = Near();
+        after.UserDistance = 5;
+        Check("and fetches on after the stroke", Run(far, after, ZrPetMind.PettedLinger + 0.4f) == B.Fetch, $"{far.Current}");
+        var greeted = new ZrPetMind();
+        var g = t;
+        g.Returned = true;
+        Check("the user just back, the greeting first", Run(greeted, g, 0.2f) == B.Greet);
+    }
+
+    static void AThrowCutsAnIntent()
+    {
+        var m = new ZrPetMind();
+        m.Intend(B.Intent, 10, false);
+        Run(m, Near(), 1);
+        var t = Near();
+        t.Thrown = true;
+        Check("a throw mid-intent, it fetches", Run(m, t, 0.2f) == B.Fetch);
+        Check("the intent was cut", m.EndedIntent() == "cut");
+    }
+
+    static void FetchGivesUp()
+    {
+        var m = new ZrPetMind();
+        var t = Near();
+        t.Thrown = true;
+        Run(m, t, 0.2f);
+        Check("a ball it can't get, it gives up", Run(m, Near(), ZrPetMind.FetchGiveUp + 1) != B.Fetch);
+        var again = new ZrPetMind();
+        Run(again, t, 0.2f);
+        Run(again, Near(), ZrPetMind.FetchGiveUp - 5);
+        Run(again, t, 0.2f);
+        Check("thrown again, it fetches afresh", Run(again, Near(), 10) == B.Fetch, $"{again.Current}");
+    }
+
+    static void PlaysWithTheBallAlone()
+    {
+        var m = new ZrPetMind { Play = 0.9f, Curiosity = 0 };
+        Check("playful but no ball and nobody there, it rests", Run(m, Near(), 1) == B.Rest);
+        var s = Near();
+        s.BallLoose = true;
+        Check("with the ball lying loose, it plays with it", Run(m, s, 0.4f) == B.Play);
+        Check("until play runs low", Run(m, s, 30) != B.Play && m.Play <= ZrPetMind.PlayAloneUntil + 0.05f, $"{m.Current} {m.Play:F2}");
+        var w = new ZrPetMind { Play = 0.9f, Curiosity = 0 };
+        var busy = s;
+        busy.Working = true;
+        Check("not while the user works", Run(w, busy, 1) == B.Watch);
     }
 
     static void IntentsEnd()

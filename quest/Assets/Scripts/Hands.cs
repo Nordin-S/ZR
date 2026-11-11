@@ -29,6 +29,17 @@ public static class Hands
     // Fingers curling this far are a fist on its way: a pinch that closes meanwhile isn't a click.
     public const float FistFormingCurl = 120f;
 
+    // Moving with the right hand (HandLocomotion; the user's ask, 2026-11-11, after Meta's hand locomotion): held as
+    // round a controller's stick. An upright fist (middle, ring and little finger curled at least MoveCurl; loosened
+    // by MoveLoosen once ready, so a stick held a while doesn't slip), the thumb on top and raised (its tip at least
+    // ThumbLift from the index finger's middle joint), rolled at most MoveUpright, the knuckles ahead: held
+    // MovePoseSeconds, it is ready. The thumb pressed down onto the index finger (within ThumbPress) aims a teleport
+    // arc; raised again past ThumbLift, it jumps. Rolled so the thumb points left or right past TurnRoll degrees, it
+    // turns once, and again only after coming back within TurnRearm. A pose broken MoveBreakSeconds (tracking, the
+    // fist opening, the hand turned away) cancels it all. First guesses: ZrLocomotion logs what it measures.
+    public const float MoveCurl = 150f, MoveLoosen = 30f, MoveUpright = 30f, MovePoseSeconds = 0.2f;
+    public const float ThumbPress = 0.025f, ThumbLift = 0.04f, TurnRoll = 40f, TurnRearm = 20f, MoveBreakSeconds = 0.2f;
+
     // A button down when tracking goes is let up after this long without a valid pose.
     public const float LostSeconds = 0.15f;
 
@@ -499,4 +510,85 @@ public class OneEuro
     }
 
     static float Alpha(float cutoff, float dt) => 1f / (1f + 1f / (2f * (float)Math.PI * cutoff * dt));
+}
+
+/// The right hand's pose for moving, each frame (HandLocomotion).
+public struct MoveFrame
+{
+    public bool Tracked;
+    /// The least curl of middle, ring and little finger, in degrees (Hands.FistCurl).
+    public float Curl;
+    /// Degrees the fist is rolled from upright: positive with the thumb to the left (palm turning down).
+    public float Roll;
+    /// The knuckles point ahead, the way the head looks, not up, down or back.
+    public bool Ahead;
+    /// Metres from the thumb's tip to the index finger's middle joint.
+    public float Thumb;
+    public float Time;
+}
+
+/// What moving with the hand does this frame: ready (the pose held), aiming the arc, jumping to it, turning (-1 left,
+/// 1 right).
+public struct MoveStep
+{
+    public bool Ready, Aiming, Jump;
+    public int Turn;
+}
+
+/// The right hand held as round a controller's stick moves the user: the thumb pressed down aims a teleport and
+/// raised jumps; the fist rolled left or right turns (Hands.MoveCurl and the rest). Plain C# (HandsTests/).
+public class HandLocomotion
+{
+    bool ready, aiming, turnArmed = true;
+    float poseSince = -1, brokenSince = -1;
+
+    public MoveStep Update(MoveFrame f)
+    {
+        bool fist = f.Tracked && f.Ahead && f.Curl >= (ready ? Hands.MoveCurl - Hands.MoveLoosen : Hands.MoveCurl);
+        if (!fist)
+        {
+            if (brokenSince < 0)
+                brokenSince = f.Time;
+            if (f.Time - brokenSince >= Hands.MoveBreakSeconds)
+            {
+                ready = aiming = false;
+                turnArmed = true;
+                poseSince = -1;
+            }
+            return new MoveStep { Ready = ready, Aiming = aiming };
+        }
+        brokenSince = -1;
+        var step = new MoveStep();
+        float roll = Math.Abs(f.Roll);
+        if (!ready)
+        {
+            // Upright with the thumb raised, held a moment: a fist made with the thumb already down never aims.
+            if (roll > Hands.MoveUpright || f.Thumb < Hands.ThumbLift)
+                poseSince = -1;
+            else if (poseSince < 0)
+                poseSince = f.Time;
+            else if (f.Time - poseSince >= Hands.MovePoseSeconds)
+                ready = true;
+        }
+        else if (aiming)
+        {
+            if (f.Thumb >= Hands.ThumbLift)
+            {
+                aiming = false;
+                step.Jump = true;
+            }
+        }
+        else if (!turnArmed)
+            turnArmed = roll <= Hands.TurnRearm;
+        else if (roll >= Hands.TurnRoll)
+        {
+            step.Turn = f.Roll > 0 ? -1 : 1;
+            turnArmed = false;
+        }
+        else if (roll <= Hands.MoveUpright && f.Thumb <= Hands.ThumbPress)
+            aiming = true;
+        step.Ready = ready;
+        step.Aiming = aiming;
+        return step;
+    }
 }

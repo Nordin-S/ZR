@@ -172,6 +172,86 @@ public class ZrInput : MonoBehaviour
         return true;
     }
 
+    // Holding the ball (ZrBall): a controller's grip past the first to close, open again under the second; a tracked
+    // hand's three outer fingers curled round it (Curl, less than a fist's FistCurl) or a firm pinch, and let go once
+    // both are open. First guesses: what each measured is logged as the ball is grabbed and let go.
+    const float GripClose = 0.6f, GripOpen = 0.35f, HoldCurl = 120f, LetGoCurl = 80f, HoldPinch = 0.9f, LetGoPinch = 0.5f;
+    // Metres from the palm joint to the palm's skin.
+    const float PalmHalf = 0.015f;
+
+    /// A hand closed to hold something, and where the centre of a ball `radius` across sits in it (`at`: in front of
+    /// the controller's grip, or against the tracked hand's palm), with `held` whether it held a moment ago, so a grip
+    /// that opens a little doesn't drop it. False with no hand there (`at` default). `how` says what closed it, for
+    /// the log; `controller` whether a controller holds it rather than a hand.
+    public static bool Grabbing(bool left, bool held, float radius, out Vector3 at, out string how, out bool controller)
+    {
+        at = default;
+        how = null;
+        controller = false;
+        if (instance == null || instance.rig == null)
+            return false;
+        var c = left ? OVRInput.Controller.LTouch : OVRInput.Controller.RTouch;
+        controller = OVRInput.IsControllerConnected(c);
+        if (controller)
+        {
+            Transform a = left ? instance.rig.leftControllerAnchor : instance.rig.rightControllerAnchor;
+            at = a.position + a.forward * 0.03f - a.up * 0.03f;
+            float grip = OVRInput.Get(OVRInput.Axis1D.PrimaryHandTrigger, c);
+            how = $"grip {grip:F2}";
+            return grip >= (held ? GripOpen : GripClose);
+        }
+        var hand = instance.hands[left ? 0 : 1];
+        var skeleton = left ? instance.leftSkeleton : instance.rightSkeleton;
+        if (hand == null || !hand.IsTracked)
+            return false;
+        Transform palm = Bone(skeleton, OVRSkeleton.BoneId.XRHand_Palm);
+        Transform w = Bone(skeleton, OVRSkeleton.BoneId.XRHand_Wrist);
+        Transform index = Bone(skeleton, OVRSkeleton.BoneId.XRHand_IndexProximal);
+        Transform little = Bone(skeleton, OVRSkeleton.BoneId.XRHand_LittleProximal);
+        if (palm == null || w == null || index == null || little == null)
+            return false;
+        // The palm joint is inside the hand: on it, the ball showed through the back. Out of the palm's side by the
+        // hand's half thickness and the radius; the back's normal as LeftWrist finds it, mirrored for the right.
+        Vector3 back = left ? Vector3.Cross(little.position - w.position, index.position - w.position)
+                            : Vector3.Cross(index.position - w.position, little.position - w.position);
+        at = palm.position - back.normalized * (PalmHalf + radius);
+        float curl = Curl(skeleton), pinch = hand.GetFingerPinchStrength(OVRHand.HandFinger.Index);
+        how = $"curl {curl:F0} pinch {pinch:F2}";
+        return held ? curl >= LetGoCurl || pinch >= LetGoPinch : curl >= HoldCurl || pinch >= HoldPinch;
+    }
+
+    /// The right hand's pose for moving (HandLocomotion), and where a teleport arc leaves it: from the knuckles, along
+    /// them from the wrist. False without a tracked right hand (or a controller in it).
+    public static bool RightMove(out MoveFrame frame, out Pose aim)
+    {
+        frame = new MoveFrame { Time = Time.time };
+        aim = default;
+        var hand = instance != null ? instance.hands[1] : null;
+        if (hand == null || !hand.IsTracked || OVRInput.IsControllerConnected(OVRInput.Controller.RTouch))
+            return false;
+        var skeleton = instance.rightSkeleton;
+        Transform w = Bone(skeleton, OVRSkeleton.BoneId.XRHand_Wrist);
+        Transform index = Bone(skeleton, OVRSkeleton.BoneId.XRHand_IndexProximal);
+        Transform little = Bone(skeleton, OVRSkeleton.BoneId.XRHand_LittleProximal);
+        Transform tip = Bone(skeleton, OVRSkeleton.BoneId.XRHand_ThumbTip);
+        Transform joint = Bone(skeleton, OVRSkeleton.BoneId.XRHand_IndexIntermediate);
+        if (w == null || index == null || little == null || tip == null || joint == null)
+            return false;
+        Vector3 knuckles = (index.position + little.position) / 2, along = (knuckles - w.position).normalized;
+        // Out of the back of the hand (LeftWrist's, mirrored): level when the fist is upright, up as the palm turns
+        // down and the thumb to the left.
+        Vector3 back = Vector3.Cross(index.position - w.position, little.position - w.position).normalized;
+        Vector3 look = Vector3.ProjectOnPlane(instance.rig.centerEyeAnchor.forward, Vector3.up);
+        Vector3 flat = Vector3.ProjectOnPlane(along, Vector3.up);
+        frame.Tracked = true;
+        frame.Curl = Curl(skeleton);
+        frame.Roll = Mathf.Asin(Mathf.Clamp(back.y, -1, 1)) * Mathf.Rad2Deg;
+        frame.Ahead = Mathf.Abs(along.y) < 0.7f && flat.sqrMagnitude > 1e-4f && Vector3.Angle(flat, look) < 60;
+        frame.Thumb = Vector3.Distance(tip.position, joint.position);
+        aim = new Pose(knuckles, Quaternion.LookRotation(along));
+        return true;
+    }
+
     /// The tracked left hand, for the watch pose and the menu above it: its wrist, the back of the hand's outward
     /// normal, its curl (Curl) and whether it is tracked with High confidence. False while it isn't tracked at all.
     /// Any confidence will do to follow: held up in the watch pose, the hand is often only Low to the cameras, and

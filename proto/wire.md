@@ -114,7 +114,8 @@ takes the host's only when it is newer.
 
 Since slice 2 (same version: new `type`s inside the same JSON, which each side ignores until it knows them): the
 headset also sends what it perceives, `{"type":"perceived","kind","at"}` with `kind` `beckoned`, `stroked`, `poked`,
-`attended` (looked at a second or more) or `returned`, each kind at most once per 5 s, which the host routes and
+`attended` (looked at a second or more), `returned` or `threw_ball` (the fetch game, slice 3c), each kind at most once
+per 5 s (`threw_ball` once a minute), which the host routes and
 logs like a desktop event. For an event routed to the small LLM the host may send an intent,
 `{"type":"intent","id","event","on","intent",...}`: `event` the event it answers, `on` its kind, `window` its window
 if it has one, and `intent` one of `go_to` (`target`: `user`, `event` or `rail`), `look_at` (`target`, `seconds`),

@@ -655,6 +655,7 @@ def mocap(blend, folder, out=None, only=None):
         if only and name not in only.split(","):
             continue
         take = takes.get(take_name) or takes.setdefault(take_name, mc.Take(os.path.join(folder, take_name + ".bvh")))
+        take.still = mc.STILL.get(name, mc.Take.still)
         loops = kind != "once"
         if kind == "stride":
             period = mc.stride_period(take, t0, t1)

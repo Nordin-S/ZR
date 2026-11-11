@@ -99,6 +99,7 @@ pub fn describe(kind: &str, body: &Value) -> String {
         "beckoned" => "the user held a hand out low to call the fox over".into(),
         "stroked" => "the user is stroking the fox's back".into(),
         "poked" => "the user poked the fox with the ray".into(),
+        "threw_ball" => "the user threw the ball for the fox".into(),
         "attended" => "the user has been looking at the fox for a while".into(),
         "returned" => "the user came back after being away".into(),
         other => other.replace('_', " "),
@@ -120,6 +121,7 @@ pub fn state_line(state: &Value) -> String {
         "come" => "coming to the user's hand",
         "petted" => "being petted",
         "intent" => "busy with something it chose",
+        "fetch" => "fetching the ball the user threw",
         _ => "resting by the user",
     };
     let need = |k: &str| s[k].as_f64().unwrap_or(0.5);

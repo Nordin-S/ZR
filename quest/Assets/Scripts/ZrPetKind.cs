@@ -28,6 +28,8 @@ public class ZrPetKind : ScriptableObject
     public float walkSpeed = 0.409f;
     [Tooltip("Metres a second the trot covers at speed 1")]
     public float trotSpeed = 0.846f;
+    [Tooltip("Metres a second the canter (its run) covers at speed 1")]
+    public float runSpeed = 2.777f;
     [Tooltip("Its body's radius on the ground, metres, for navigation")]
     public float radius = 0.15f;
     [Tooltip("Its height, metres, for navigation and for keeping out of the user's view of a panel")]
@@ -35,6 +37,9 @@ public class ZrPetKind : ScriptableObject
     [Tooltip("Metres from the ball of the front foot to the toes' tip, and of the hind: the toe bones are the rig's last, "
              + "with no bone after them to say where they end")]
     public float frontToes = 0.041f, hindToes = 0.048f;
+    [Tooltip("Where it holds a ball (ZrBall) in its mouth, in its head bone's space: just behind the snout's tip and "
+             + "under it")]
+    public Vector3 mouth = new Vector3(0, 0.115f, -0.025f);
 
     public AnimationClip Find(string name)
     {

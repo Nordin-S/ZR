@@ -27,6 +27,10 @@ using B = ZrPetMind.Behaviour;
 /// It senses gestures at it (Gestures): a hand held out low toward it calls it over (Come), a fingertip stroking its
 /// back holds it there content (Petted), the ray on it with a pinch is a poke. It makes a few soft sounds from its
 /// head (Say), none while the user works a panel or media plays.
+///
+/// The ball (ZrBall, made here): thrown, it runs after it, takes it in its mouth, brings it back and drops it at the
+/// user's feet with a bow (Fetch). Playful, it plays with the ball by itself, a bow and a swipe at it and after it
+/// again, and now and then brings it over; with the user watching, it brings it to them to throw (Play).
 public class ZrPet : MonoBehaviour
 {
     public ZrPetKind kind;
@@ -53,7 +57,10 @@ public class ZrPet : MonoBehaviour
     // Steering: degrees a second it turns walking, trotting and on the spot, as the dog in the capture does scaled to
     // the fox's size (80-110 at 0.2 m/s there, art/pets/mocap.py's time scale on top); metres a second per second it
     // speeds up and slows.
-    const float TurnWalking = 120, TurnTrotting = 80, TurnOnSpot = 90, Accel = 1.5f, Decel = 2f;
+    const float TurnWalking = 120, TurnTrotting = 80, TurnOnSpot = 90, Accel = 2.5f, Decel = 2f;
+    // Further than RunFrom to go when it hurries (coming, greeting, after the ball and back with it), it runs, at
+    // RunShare of the canter's speed; nearer, it trots, and under 2 m walks.
+    const float RunFrom = 4, RunShare = 0.8f;
     // Its turning speeds up and slows at this many degrees a second per second, and eases into the heading at this
     // rate per second: no turn starts or stops dead.
     const float TurnAccel = 400, TurnEase = 4;
@@ -297,6 +304,7 @@ public class ZrPet : MonoBehaviour
         startedAt = Time.time;
         petName = kind.name;
         Restore(ZrPetState.Load(), true);
+        ball = ZrBall.Make(area, rig, gameObject.scene, transform.position + transform.forward * 0.5f);
         if (desktop != null)
         {
             desktop.Companion += FromHost;
@@ -561,9 +569,9 @@ public class ZrPet : MonoBehaviour
     }
 
     // Something it perceived, to the host's router.
-    void Perceive(string what)
+    void Perceive(string what, float every = PerceiveEvery)
     {
-        if (perceivedAt.TryGetValue(what, out float at) && Time.time - at < PerceiveEvery)
+        if (perceivedAt.TryGetValue(what, out float at) && Time.time - at < every)
             return;
         perceivedAt[what] = Time.time;
         desktop?.SendCompanion(JsonUtility.ToJson(new ZrPetReport
@@ -727,6 +735,23 @@ public class ZrPet : MonoBehaviour
         voice.PlayOneShot(clip);
     }
 
+    // The ball game. Chasing, at its run, to where the ball will be when it gets there, planned
+    // afresh every ChaseEvery; it takes the ball once its mouth is within PickUp of it, the ball under PickUpLow above
+    // the floor and slower than PickUpSlower. It brings it to OfferAt from the user, holds it up OfferFor, then drops
+    // it. Lying within BringBack of the user, the ball is theirs to throw.
+    const float ChaseEvery = 0.25f, PickUp = 0.22f, PickUpLow = 0.3f, PickUpSlower = 2.5f;
+    const float OfferAt = 0.7f, OfferFor = 1.5f, BringBack = 1.3f, WithUser = 5;
+    // Lying still out of its reach this long (in the core's well, on the tiers past the deck's edge), the ball is
+    // rebuilt on the deck (ZrBall.Rez).
+    const float RezAfter = 1;
+    enum Game { None, Chase, Carry, Offer, Bow, Bat, Done }
+    ZrBall ball;
+    Game game;
+    bool bring;
+    int bats, batsLeft, throwsSeen;
+    float gameAt, chaseAt, attendedAt = -99, outOfReach;
+    Vector3? giveAt;
+
     // Tail stiffer at its root than its tip, swinging a little past and back; ears stiffer still.
     void AddSprings()
     {
@@ -873,6 +898,9 @@ public class ZrPet : MonoBehaviour
         {
             thinkAt = Time.time + ThinkSeconds;
             var was = mind.Current;
+            bool thrown = ball != null && ball.Throws != throwsSeen;
+            if (ball != null)
+                throwsSeen = ball.Throws;
             var s = new ZrPetMind.Senses
             {
                 UserDistance = Vector3.Distance(user, transform.position),
@@ -884,7 +912,11 @@ public class ZrPet : MonoBehaviour
                 Beckoned = beckoned,
                 Stroked = Time.time < strokedUntil,
                 Poked = poked,
+                Thrown = thrown,
+                BallLoose = BallLoose(),
             };
+            if (thrown)
+                Perceive("threw_ball", 60);
             if (beckoned)
                 Perceive("beckoned");
             if (poked)
@@ -900,6 +932,14 @@ public class ZrPet : MonoBehaviour
             returned = false;
             beckoned = poked = false;
             var b = mind.Think(ThinkSeconds, s);
+            // Thrown again while it fetches: after it afresh.
+            if (thrown && b == B.Fetch && b == was)
+            {
+                game = Game.Chase;
+                giveAt = null;
+                if (ball.Held == ZrBall.Holder.Pet)
+                    ball.Drop(Vector3.zero);
+            }
             string ended = mind.EndedIntent();
             if (ended != null && intentId != 0)
             {
@@ -929,14 +969,20 @@ public class ZrPet : MonoBehaviour
                 sniffedFor = 0;
                 // A fresh spot by the user after it has been off doing something of its own; called over, it stays
                 // where it came to.
-                if (was == B.Explore || was == B.Play || was == B.Greet || was == B.Intent)
+                if (was == B.Explore || was == B.Play || was == B.Greet || was == B.Intent || was == B.Fetch)
                     restAt = null;
                 if (was == B.Come)
                     restAt = transform.position;
                 // Those walk paths of their own (Go), not to the spot: whatever settles next plans afresh, or it walks on
                 // along the old path while it thinks itself headed for the spot.
-                if (was == B.Explore || was == B.Play || was == B.Investigate || was == B.Intent)
+                if (was == B.Explore || was == B.Play || was == B.Investigate || was == B.Intent || was == B.Fetch)
                     spot = Vector3.positiveInfinity;
+                // Whatever it does next, it does without the ball in its mouth.
+                if (ball != null && ball.Held == ZrBall.Holder.Pet)
+                    ball.Drop(transform.forward * 0.3f);
+                game = b == B.Fetch ? Game.Chase : Game.None;
+                bring = true;
+                giveAt = null;
                 Say(b == B.Come ? "query" : b == B.Petted ? "content" : b == B.Greet ? "chirp" : b == B.Sleep ? "sigh" : null);
                 Debug.Log($"zr: pet {b.ToString().ToLowerInvariant()} (energy {mind.Energy:F2}, curiosity {mind.Curiosity:F2}, " +
                           $"affection {mind.Affection:F2}, play {mind.Play:F2})");
@@ -963,6 +1009,16 @@ public class ZrPet : MonoBehaviour
             Save();
         if (!Reflexes(eye, user))
             Behave(user, eye);
+        if (ball != null && ball.Grounded && ball.Speed < 0.05f && !Reachable(ball.Position))
+        {
+            if ((outOfReach += Time.deltaTime) > RezAfter)
+            {
+                outOfReach = 0;
+                ball.Rez(area.Clamp(new Vector3(ball.Position.x, area.Floor, ball.Position.z), DeckOuter - 0.1f, DeckInner + 0.1f));
+            }
+        }
+        else
+            outOfReach = 0;
         Move();
         if (!turned)
             turnSpeed = turnLeft = 0;
@@ -976,6 +1032,8 @@ public class ZrPet : MonoBehaviour
         Vector3 chest = transform.position + Vector3.up * kind.height * 0.6f;
         float angle = Vector3.Angle(rig.centerEyeAnchor.forward, chest - eye);
         attended = angle < AttendDegrees ? attended + Time.deltaTime : 0;
+        if (attended >= AttendSeconds)
+            attendedAt = Time.time;
         bool busy = attended > 0 || WorkingPanel() != null;
         quiet = busy ? 0 : quiet + Time.deltaTime;
     }
@@ -1040,7 +1098,9 @@ public class ZrPet : MonoBehaviour
                 strokedUntil = Time.time + StrokeHold;
         }
 
-        if (ZrInput.Pressed && ZrInput.HasRay && WorkingPanel() == null && !ZrHandMenu.TakesRight && !ZrKeyboard.TakesRight)
+        // The ray snapped to the ball (ZrBall), a press calls the ball rather than pokes.
+        if (ZrInput.Pressed && ZrInput.HasRay && WorkingPanel() == null && !ZrHandMenu.TakesRight && !ZrKeyboard.TakesRight &&
+            !ZrBall.TakesRight)
         {
             var ray = ZrInput.Ray;
             if (!ZrHandMenu.Covers(ray) && Hit(ray, out float d) && !PanelBefore(ray, d))
@@ -1167,7 +1227,8 @@ public class ZrPet : MonoBehaviour
         Episode(ref wayStart, inWay, "in the line to the working panel");
         // Being stroked, the user leans over it: their head near it then isn't their feet, and it stays under the hand.
         float toUser = Vector3.Distance(user, transform.position);
-        bool atFeet = toUser < Feet && mind.Current != B.Petted;
+        // Nor after the ball at their feet.
+        bool atFeet = toUser < Feet && mind.Current != B.Petted && mind.Current != B.Fetch && game == Game.None;
         Episode(ref feetStart, atFeet, "by the user's feet");
         // N2: inside the core's ledge (the NavMesh keeps it out: this checks it does), and how long the user worked.
         Episode(ref ledgeStart, area.inner > 0 && area.Distance(transform.position) < area.inner, "inside the core's ledge");
@@ -1231,7 +1292,7 @@ public class ZrPet : MonoBehaviour
             case B.Sleep:
             case B.Follow:
                 Settle(RestSpot(user), user, mind.Current == B.Follow && Vector3.Distance(user, transform.position) > 3
-                    ? kind.trotSpeed : kind.walkSpeed);
+                    ? Mathf.Max(kind.trotSpeed, Hurry(Vector3.Distance(user, transform.position) - 1)) : kind.walkSpeed);
                 if (settled)
                     pose = !Faced(user) ? null
                         : mind.Current == B.Sleep ? "sleep" : mind.Current == B.Watch || mind.Energy > 0.45f ? "sit" : "lie";
@@ -1249,7 +1310,7 @@ public class ZrPet : MonoBehaviour
             case B.Greet:
                 // Up to the user from where it is.
                 greetAt ??= user + fromUser * 0.7f;
-                Settle(greetAt.Value, user, kind.trotSpeed);
+                Settle(greetAt.Value, user, Mathf.Max(kind.trotSpeed, Hurry(Vector3.Distance(user, transform.position))));
                 lookAt = eye;
                 wag = true;
                 Ears("ears_perk");
@@ -1317,7 +1378,7 @@ public class ZrPet : MonoBehaviour
                 Vector3 toHand = beckonHand - user;
                 toHand.y = 0;
                 comeAt ??= user + (toHand.sqrMagnitude > 1e-4f ? toHand.normalized : fromUser) * ComeTo;
-                Settle(comeAt.Value, user, Vector3.Distance(user, transform.position) > 2 ? kind.trotSpeed : kind.walkSpeed);
+                Settle(comeAt.Value, user, Hurry(Vector3.Distance(user, transform.position)));
                 wag = true;
                 Ears("ears_perk");
                 if (settled && Faced(new Vector3(beckonHand.x, transform.position.y, beckonHand.z)))
@@ -1343,10 +1404,21 @@ public class ZrPet : MonoBehaviour
                 wag = true;
                 Ears("ears_flat");
                 break;
+            case B.Fetch:
+                wag = true;
+                Ears("ears_perk");
+                if (ball != null)
+                    Ball(user, eye, fromUser);
+                else
+                    mind.Finished(B.Fetch);
+                break;
             case B.Play:
                 wag = true;
-                lookAt = eye;
                 Ears("ears_perk");
+                if (PlayBall(user, eye, fromUser))
+                    break;
+                // The ball in the user's hand, its eyes on it.
+                lookAt = ball != null && ball.InHand ? ball.Position : eye;
                 if (!Moving)
                 {
                     // Round the user a quarter at a time from where it is, a bow at each stop; first over to them.
@@ -1458,6 +1530,178 @@ public class ZrPet : MonoBehaviour
                     lookAt = eye;
                 return false;
         }
+    }
+
+    // The ball lies or rolls on its deck where it can get it, nobody holding it; or it has it in its mouth already.
+    bool BallLoose()
+    {
+        return ball != null && (ball.Held == ZrBall.Holder.Pet || (ball.Grounded && Reachable(ball.Position)));
+    }
+
+    // Within its mouth's reach from the deck, on the deck's floor: not down in the core's well or on the tiers.
+    bool Reachable(Vector3 p)
+    {
+        float r = area.Distance(p);
+        return r >= DeckInner - 0.45f && r <= DeckOuter + 0.35f && Mathf.Abs(p.y - area.Floor - ZrBall.Radius) < 0.06f;
+    }
+
+    // Playing with the ball while there is one to play with: brought to the user when they watch, else batted about,
+    // and after a few swipes brought over anyway, the user near. Lying by the user already, it is theirs to throw, and
+    // it plays round them (Behave). True while it plays with the ball.
+    bool PlayBall(Vector3 user, Vector3 eye, Vector3 fromUser)
+    {
+        if (ball == null)
+            return false;
+        if (game == Game.None)
+        {
+            bool withUser = Time.time - attendedAt < WithUser;
+            if (ball.InHand || !BallLoose() || (withUser && Across(ball.Position - user) < BringBack))
+                return false;
+            game = Game.Chase;
+            bring = withUser;
+            bats = 0;
+            batsLeft = Random.Range(2, 5);
+            Debug.Log(bring ? "zr: pet brings the ball over to play" : "zr: pet plays with the ball");
+        }
+        Ball(user, eye, fromUser);
+        return true;
+    }
+
+    // The ball game's steps: after it, then back to the user with it (bring) or a bow and a swipe at it; dropped at
+    // their feet, a bow. The user taking it, or catching it, ends it with the bow.
+    void Ball(Vector3 user, Vector3 eye, Vector3 fromUser)
+    {
+        if (ball.InHand && game != Game.Bow && game != Game.Done)
+        {
+            game = Game.Bow;
+            pose = null;
+            if (agent.hasPath)
+                agent.ResetPath();
+            Debug.Log("zr: pet the user has the ball");
+        }
+        switch (game)
+        {
+            case Game.Chase:
+                if (!Chase())
+                    break;
+                if (bring)
+                {
+                    ball.Take(head, kind.mouth);
+                    game = Game.Carry;
+                    Debug.Log($"zr: pet has the ball, {Vector3.Distance(user, transform.position):F1} m from the user");
+                }
+                else
+                {
+                    game = Game.Bat;
+                    pose = null;
+                }
+                break;
+            case Game.Carry:
+            {
+                float far = Vector3.Distance(user, transform.position);
+                if (far < 2)
+                    lookAt = eye;
+                giveAt ??= user + fromUser * OfferAt;
+                Settle(giveAt.Value, user, Hurry(far));
+                if (settled && Faced(user))
+                {
+                    game = Game.Offer;
+                    gameAt = Time.time;
+                }
+                break;
+            }
+            case Game.Offer:
+                // Held up to them a moment, to take from its mouth; else dropped at their feet.
+                lookAt = eye;
+                if (Time.time - gameAt > OfferFor)
+                {
+                    ball.Drop(-fromUser * 0.4f);
+                    game = Game.Bow;
+                    pose = null;
+                    Debug.Log("zr: pet dropped the ball at the user's feet");
+                }
+                break;
+            case Game.Bow:
+                lookAt = eye;
+                if (agent.hasPath)
+                    agent.ResetPath();
+                if (pose == "play_bow" && posedFor > kind.Find("play_bow").length)
+                {
+                    pose = null;
+                    game = mind.Current == B.Fetch ? Game.Done : Game.None;
+                    if (mind.Current == B.Fetch)
+                        mind.Finished(B.Fetch);
+                }
+                else if (pose != "play_bow" && Faced(user))
+                    pose = "play_bow";
+                break;
+            case Game.Bat:
+            {
+                // A bow at it, then a swipe that sends it off ahead, a little aside; and after it again.
+                Vector3 b = ball.Position, ground = new Vector3(b.x, transform.position.y, b.z);
+                lookAt = b;
+                if (!ball.Free)
+                {
+                    game = Game.Chase;
+                    break;
+                }
+                if (pose != "play_bow")
+                {
+                    if (Faced(ground))
+                        pose = "play_bow";
+                    break;
+                }
+                if (posedFor < kind.Find("play_bow").length * 0.6f)
+                    break;
+                Vector3 dir = Quaternion.Euler(0, Random.Range(-35f, 35f), 0) * Flat(ground - transform.position);
+                ball.Nudge(dir * Random.Range(1.2f, 2.4f) + Vector3.up * Random.Range(0.5f, 1.5f));
+                pose = null;
+                game = Game.Chase;
+                bats++;
+                if (bats >= batsLeft && Vector3.Distance(user, transform.position) < 4)
+                    bring = true;
+                Debug.Log($"zr: pet bats the ball ({bats}){(bring ? ", then brings it over" : "")}");
+                break;
+            }
+            case Game.Done:
+                lookAt = eye;
+                break;
+        }
+    }
+
+    // After the ball: to where it will be by the time it gets there, its mouth to it, planned afresh every
+    // ChaseEvery. True once it can take it.
+    bool Chase()
+    {
+        Vector3 b = ball.Position, ground = new Vector3(b.x, transform.position.y, b.z);
+        lookAt = b;
+        Vector3 d = ground - transform.position;
+        Vector3 mouth = head != null ? head.TransformPoint(kind.mouth) : transform.position + transform.forward * 0.3f;
+        float reach = Mathf.Clamp(Vector3.Dot(mouth - transform.position, transform.forward), 0.15f, 0.5f);
+        float off = Across(b - mouth);
+        bool low = ball.Free && b.y < area.Floor + PickUpLow && ball.Speed < PickUpSlower;
+        if (low && (off < PickUp || (!Moving && d.magnitude < reach + 0.2f && Vector3.Angle(transform.forward, d) < 25)))
+        {
+            if (agent.hasPath)
+                agent.ResetPath();
+            return true;
+        }
+        if (Time.time >= chaseAt)
+        {
+            chaseAt = Time.time + ChaseEvery;
+            float speed = Hurry(float.MaxValue);
+            Vector3 p = ball.Ahead(d.magnitude / speed);
+            p = ball.Ahead(Across(p - transform.position) / speed);
+            Vector3 to = p - transform.position;
+            to.y = 0;
+            if (to.magnitude > reach + 0.1f)
+                Go(p - to.normalized * reach, speed, "after the ball");
+            else if (agent.hasPath)
+                agent.ResetPath();
+        }
+        if (!Moving)
+            Faced(ground);
+        return false;
     }
 
     // Whether it glances at the user now: for a few seconds every so often, at random, so its head isn't on a beat.
@@ -1652,10 +1896,11 @@ public class ZrPet : MonoBehaviour
                 pace = 0;
             if (pace > 0.03f)
             {
-                // Between the two gaits' speeds, a little either way so it doesn't flicker.
-                float mid = (kind.walkSpeed + kind.trotSpeed) / 2;
-                bool trot = pace > (playing == "trot" ? mid - 0.05f : mid + 0.05f);
-                Play(trot ? "trot" : "walk", pace / (trot ? kind.trotSpeed : kind.walkSpeed));
+                // Between two gaits' speeds, a little either way so it doesn't flicker.
+                float walkTrot = (kind.walkSpeed + kind.trotSpeed) / 2, trotRun = (kind.trotSpeed + kind.runSpeed) / 2;
+                bool run = pace > (playing == "canter" ? trotRun - 0.1f : trotRun + 0.1f);
+                bool trot = !run && pace > (playing == "trot" || playing == "canter" ? walkTrot - 0.05f : walkTrot + 0.05f);
+                Play(run ? "canter" : trot ? "trot" : "walk", pace / (run ? kind.runSpeed : trot ? kind.trotSpeed : kind.walkSpeed));
             }
             else if (posture == Posture.Stand)
                 Play(pose != null && PostureOf(pose) == Posture.Stand ? pose : "idle");
@@ -2005,6 +2250,11 @@ public class ZrPet : MonoBehaviour
         neck.rotation = Quaternion.Slerp(Quaternion.identity, all, 0.4f) * neck.rotation;
         head.rotation = Quaternion.FromToRotation(head.rotation * gazeLocal, aim) * head.rotation;
     }
+
+    static float Across(Vector3 v) => new Vector2(v.x, v.z).magnitude;
+
+    // How fast it goes somewhere `far` metres off when it hurries: runs, trots or walks.
+    float Hurry(float far) => far > RunFrom ? kind.runSpeed * RunShare : far > 2 ? kind.trotSpeed : kind.walkSpeed;
 
     static Vector3 Flat(Vector3 v)
     {

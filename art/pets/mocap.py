@@ -60,6 +60,9 @@ CLIPS = {
     "idle": ("D1_001_KAN01_001", 13.0, 19.5, "loop"),
     "walk": ("D1_ex03_KAN02_012", 23.3, 26.4, "stride"),
     "trot": ("D1_ex03_KAN02_013", 2.6, 7.2, "stride"),
+    # The run (2026-11-11, the user's ask: "can we make it possible for the fox to also be able to run?"): a canter,
+    # straight within 5 degrees, 0.45 s strides at 3.2 m/s.
+    "canter": ("D1_010_KAN01_003", 0.5, 2.9, "stride"),
     "sit_down": ("D1_013_KAN01_001", 8.0, 9.4, "once"),
     "sit": ("D1_013_KAN01_001", 9.4, 13.6, "loop"),
     "sit_to_lie": ("D1_013_KAN01_001", 13.5, 15.0, "once"),
@@ -69,6 +72,9 @@ CLIPS = {
     "lie_down": ("D1_013_KAN01_001", 31.6, 33.4, "once"),
     "get_up": ("D1_006_KAN01_001", 9.5, 13.3, "once"),
 }
+# A cantering paw creeps on at ~0.37 m/s through its stance (8-11 frames low): under the walk's and trot's 0.25 m/s it
+# counted as planted for 3-5 frames only, too short for lock, and the clip came out with no speed.
+STILL = {"canter": 0.6}
 
 
 def read(path):
@@ -154,12 +160,15 @@ class Take:
         r, p = self.j[name]
         return r[i] * (1 - u) + r[i + 1] * u, p[i] * (1 - u) + p[i + 1] * u
 
+    # How slow a low paw must be to count as planted (m/s): the clip's own, from STILL, set before its poses are taken.
+    still = 0.25
+
     def planted(self, toe, t):
-        """Whether the paw is on the floor and still: low, and slower than 0.25 m/s."""
+        """Whether the paw is on the floor and still: low, and slower than `still`."""
         f = min(max(int(round(t / self.dt)), 1), self.n - 2)
         p = self.j[toe][1]
         v = np.linalg.norm((p[f + 1] - p[f - 1])[[0, 2]]) / (2 * self.dt)
-        return bool(p[f, 1] < 0.045 and v < 0.25)
+        return bool(p[f, 1] < 0.045 and v < self.still)
 
     def frame(self, yaw, origin):
         """The pet's axes (x forward, y left, z up) in the capture's as rows, and its origin: M @ (p - origin)."""

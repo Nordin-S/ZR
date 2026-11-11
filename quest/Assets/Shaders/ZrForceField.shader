@@ -6,6 +6,8 @@
 // anti-aliased by their own screen size and never drawn thinner than a pixel and a half (fainter instead), so at the
 // far side of the deck they don't shimmer.
 // UV0: the field's plane in metres (along the side, height); UV1: metres to its left and right ends.
+// Hit by the ball (ZrBall: _ZrFieldHit, where and how long ago), a ring of light runs out through the cells from the
+// point and the cells there flare, gone within a second and a half.
 Shader "zr/ForceField"
 {
     Properties
@@ -65,6 +67,8 @@ Shader "zr/ForceField"
                 float _Bottom;
                 float _Top;
             CBUFFER_END
+            // The ball's last hit: where (xyz) and seconds since (w); unset, 0, so set it far off when there is none.
+            float4 _ZrFieldHit;
 
             struct Attributes
             {
@@ -79,6 +83,7 @@ Shader "zr/ForceField"
                 float4 positionCS : SV_POSITION;
                 float2 uv : TEXCOORD0;
                 float2 ends : TEXCOORD1;
+                float3 positionWS : TEXCOORD2;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -87,7 +92,8 @@ Shader "zr/ForceField"
                 Varyings o;
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.uv = v.uv;
                 o.ends = v.ends;
                 return o;
@@ -170,6 +176,16 @@ Shader "zr/ForceField"
                 // Toward the edges the cells fill, each a little differently, until they're a solid wall of light.
                 half inside = smoothstep(0, 0.12, e);
                 c += _Bright.rgb * inside * (near * near * _Fill * (0.55 + 0.45 * rnd) + flare * 0.15);
+
+                // The ball's hit: a ring out through the cells at 1.2 m/s, and the cells round the point flaring.
+                float age = _ZrFieldHit.w;
+                [branch] if (age > 0 && age < 1.5)
+                {
+                    float d = distance(i.positionWS, _ZrFieldHit.xyz);
+                    half ring = exp(-(d - age * 1.2) * (d - age * 1.2) / 0.006) * (1 - age / 1.5);
+                    half spot = exp(-d / 0.15) * exp(-age * 5);
+                    c += _Bright.rgb * (stroke * 4 + inside * 0.6) * ring + _Hot.rgb * (stroke + inside) * spot * 1.5;
+                }
 
                 // The edge itself, white-hot, in its violet glow.
                 c += _Hot.rgb * exp(-edge / 0.035) * _Edge + _Violet.rgb * exp(-edge / 0.3) * _Glow;

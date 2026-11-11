@@ -9,9 +9,12 @@ using System;
 /// out calls it over (Come), stroking holds it there content (Petted), a poke on it makes it playful. An intent from
 /// above (the small LLM, slice 2; Claude's plans later) takes over for a while (Intend): a step of its own (Intent:
 /// go to, look at, an emote, wait) or one of its behaviours. Any gesture at it cuts an intent short: the user first.
+/// The ball (ZrBall): the user throwing it is a game they started, so the pet fetches it (Fetch: after it, back to
+/// the user with it, dropped at their feet) over all but a stroke or a greeting, until ZrPet says it's done or it gives
+/// up; playful enough and on its own, with the ball lying loose, it plays with that (Play; ZrPet bats it about).
 public class ZrPetMind
 {
-    public enum Behaviour { Rest, Follow, Watch, Greet, Explore, Play, Sleep, Investigate, Come, Petted, Intent }
+    public enum Behaviour { Rest, Follow, Watch, Greet, Explore, Play, Sleep, Investigate, Come, Petted, Intent, Fetch }
 
     // Rates per second, tuned on the headset (spec: constants in one file).
     public const float EnergyActive = 1f / 600, EnergyStill = 1f / 2400, EnergyAsleep = 1f / 240;
@@ -45,6 +48,12 @@ public class ZrPetMind
     // event it answers, 0.88; asleep, 0.92 at most), not from what the user started (Come 0.93, Greet 0.95, Petted
     // 0.99); a gesture cuts it short anyway. It lasts at most IntentMost seconds.
     public const float IntentScore = 0.925f, IntentMost = 15;
+    // Fetching a throw is the user's game: over coming (0.93) and an intent, under a greeting (0.95) and a stroke
+    // (0.99). It gives up after FetchGiveUp seconds (a ball it can't reach); a throw adds ThrowPlay to play, and
+    // fetching spends play at FetchPlaying of playing's rate.
+    public const float FetchScore = 0.94f, FetchGiveUp = 25, ThrowPlay = 0.15f, FetchPlaying = 0.5f;
+    // On its own with the ball lying loose, it plays with it once this playful, until play falls to the second.
+    public const float PlayAlone = 0.7f, PlayAloneUntil = 0.3f;
 
     // The persona's scales on the needs' slow drifts (companion_persona, 0.5-2 times): how fast it tires, grows curious,
     // gets lonely and grows playful by itself, its character. What the user does to it keeps its own rates.
@@ -66,13 +75,15 @@ public class ZrPetMind
         public bool Beckoned;       // a hand held out low toward it, still for a moment
         public bool Stroked;        // a finger stroking along its back
         public bool Poked;          // the ray on it with a pinch, this tick
+        public bool Thrown;         // the user threw the ball, this tick
+        public bool BallLoose;      // the ball lies (or rolls) free where it can get it, nobody holding it
     }
 
     bool greeting;
     float sinceAttended = float.MaxValue;
     float noticed;  // seconds a desktop event stays worth investigating
-    float beckoned, sinceStroked = float.MaxValue;
-    bool coming;
+    float beckoned, sinceStroked = float.MaxValue, fetchFor;
+    bool coming, fetching;
     Behaviour intended;
     float intendLeft;
     bool timed;
@@ -120,7 +131,7 @@ public class ZrPetMind
         Affection = Clamp(affection);
         Play = Clamp(play);
         Current = b == Behaviour.Greet || b == Behaviour.Investigate || b == Behaviour.Come || b == Behaviour.Petted ||
-                  b == Behaviour.Intent ? Behaviour.Rest : b;
+                  b == Behaviour.Intent || b == Behaviour.Fetch ? Behaviour.Rest : b;
         Since = 0;
     }
 
@@ -130,8 +141,14 @@ public class ZrPetMind
         if (s.Returned)
             greeting = true;
         // Every gesture at it is attention, and the user's over whatever it was told.
-        s.Attending |= s.Beckoned || s.Stroked || s.Poked;
-        if (s.Beckoned || s.Stroked || s.Poked)
+        s.Attending |= s.Beckoned || s.Stroked || s.Poked || s.Thrown;
+        if (s.Thrown)
+        {
+            fetching = true;
+            fetchFor = 0;
+            Play = Clamp(Play + ThrowPlay);
+        }
+        if (s.Beckoned || s.Stroked || s.Poked || s.Thrown)
             EndIntent("cut");
         // Only while it is at it: a greeting it won't cut doesn't use up the time, so "done" means it was done.
         else if (intendLeft > 0 && Current == intended)
@@ -157,6 +174,9 @@ public class ZrPetMind
             greeting = false;
         if (Current == Behaviour.Come && Since > ComeGiveUp)
             coming = false;
+        // From the last throw: a throw while it fetches starts it afresh.
+        if (Current == Behaviour.Fetch && (fetchFor += dt) > FetchGiveUp)
+            fetching = false;
         noticed = Current == Behaviour.Investigate ? (Since > InvestigateGiveUp ? 0 : noticed) : noticed - dt;
 
         var best = Current;
@@ -186,6 +206,8 @@ public class ZrPetMind
             greeting = false;
         if (b == Behaviour.Come)
             coming = false;
+        if (b == Behaviour.Fetch)
+            fetching = false;
         if (b == Behaviour.Intent)
             EndIntent("done");
         if (b == Behaviour.Investigate && Current == Behaviour.Investigate)
@@ -208,11 +230,13 @@ public class ZrPetMind
     void Drift(float dt, Senses s)
     {
         bool asleep = Current == Behaviour.Sleep;
-        float tiring = (s.Moving || Current == Behaviour.Play ? EnergyActive : EnergyStill) * EnergyScale;
+        bool playing = Current == Behaviour.Play || Current == Behaviour.Fetch;
+        float tiring = (s.Moving || playing ? EnergyActive : EnergyStill) * EnergyScale;
         Energy += dt * (asleep ? EnergyAsleep : -tiring);
         Curiosity += dt * (Current == Behaviour.Explore ? -CuriosityExploring : asleep ? 0 : CuriosityQuiet * CuriosityScale);
         Affection += dt * (s.Stroked ? AffectionStroked : s.Attending ? AffectionAttended : -AffectionAlone * AffectionScale);
-        Play += dt * (Current == Behaviour.Play ? -PlayPlaying : asleep ? 0 : PlayRise * PlayScale);
+        Play += dt * (Current == Behaviour.Play ? -PlayPlaying : Current == Behaviour.Fetch ? -PlayPlaying * FetchPlaying
+            : asleep ? 0 : PlayRise * PlayScale);
         Energy = Clamp(Energy);
         Curiosity = Clamp(Curiosity);
         Affection = Clamp(Affection);
@@ -240,7 +264,15 @@ public class ZrPetMind
                 return !s.Working && Curiosity > from ? 0.4f + 0.35f * (Curiosity - Curious + 0.25f) / 0.7f : 0;
             case Behaviour.Play:
                 bool attended = s.Attending || (Current == Behaviour.Play && sinceAttended < PlayAttention);
-                return attended && !s.Working && !s.Stroked && !s.Beckoned && Play > (Current == Behaviour.Play ? 0.1f : Playful) ? 0.6f + 0.3f * Play : 0;
+                if (s.Working || s.Stroked || s.Beckoned)
+                    return 0;
+                if (attended && Play > (Current == Behaviour.Play ? 0.1f : Playful))
+                    return 0.6f + 0.3f * Play;
+                // Alone, with the ball to bat about: a little under exploring when curious too, over resting.
+                return s.BallLoose && Play > (Current == Behaviour.Play ? PlayAloneUntil : PlayAlone) ? 0.45f + 0.3f * Play : 0;
+            case Behaviour.Fetch:
+                // A stroke pauses it, as it does coming; it fetches on after.
+                return fetching && !s.Stroked ? FetchScore : 0;
             case Behaviour.Sleep:
                 // Attention wakes it; asleep it stays down until rested, or while the room stays idle: else, rested
                 // in an idle room, it fell asleep and woke on every other think.

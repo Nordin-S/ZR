@@ -4,7 +4,8 @@ using UnityEngine.SceneManagement;
 /// Moving around an environment that has a ZrWalkArea. The left stick glides the user toward where the right
 /// controller points; the right stick pushed forward aims a teleport arc and jumps on release, and left or right
 /// snap-turns. The sticks belong to the panels while one is pointed at or held (scroll, resize, push and pull), so
-/// this waits until none is.
+/// this waits until none is. Without a controller the right hand is the stick (HandLocomotion): an upright fist, the
+/// thumb pressed down aims the arc and raised jumps, the fist rolled left or right turns.
 ///
 /// It moves the camera rig, and the panels are children of the rig, so windows travel with the user and their
 /// poses in tracking space, which the host keeps (ZrDesktop), stay valid. The sky is infinitely far, so it and its
@@ -38,6 +39,9 @@ public class ZrLocomotion : MonoBehaviour
     Vector3 target;
     LineRenderer arc, ring;
     readonly Vector3[] arcPoints = new Vector3[ArcPoints];
+    readonly HandLocomotion handMove = new HandLocomotion();
+    bool handReady;
+    float handLogAt;
 
     void Start()
     {
@@ -94,6 +98,11 @@ public class ZrLocomotion : MonoBehaviour
             ShowArc(false);
             return;
         }
+        if (ZrInput.IsHand)
+        {
+            ByHand();
+            return;
+        }
         const OVRInput.Controller left = OVRInput.Controller.LTouch, right = OVRInput.Controller.RTouch;
         Transform aim = rig.rightControllerAnchor;
 
@@ -127,7 +136,42 @@ public class ZrLocomotion : MonoBehaviour
             turnArmed = true;
 
         if (aiming)
-            Aim(aim);
+            Aim(aim.position, aim.forward);
+        ShowArc(aiming);
+    }
+
+    // The right hand as the stick: turning, aiming and jumping as the controller's right stick does.
+    void ByHand()
+    {
+        bool tracked = ZrInput.RightMove(out var f, out var aim);
+        var step = handMove.Update(f);
+        // While the hand is anywhere near the pose, what it measured, once a second, to tune the thresholds.
+        if (tracked && f.Curl >= Hands.MoveCurl - Hands.MoveLoosen && Time.time >= handLogAt)
+        {
+            handLogAt = Time.time + 1;
+            Debug.Log($"zr: hand move: curl {f.Curl:F0}, roll {f.Roll:F0} deg, thumb {f.Thumb * 100:F1} cm, ahead {f.Ahead}, " +
+                      $"ready {step.Ready}, aiming {step.Aiming}");
+        }
+        if (step.Ready != handReady)
+            Debug.Log($"zr: hand move {(step.Ready ? "ready" : "off")}");
+        handReady = step.Ready;
+        Vector3 head = rig.centerEyeAnchor.position;
+        if (step.Turn != 0)
+        {
+            rig.transform.RotateAround(head, Vector3.up, step.Turn * turnDegrees);
+            ZrInput.Tick();
+            Debug.Log($"zr: hand turn {(step.Turn < 0 ? "left" : "right")} (roll {f.Roll:F0} deg)");
+        }
+        if (step.Aiming)
+            Aim(aim.position, aim.forward);
+        else if (aiming && step.Jump)
+        {
+            Debug.Log(targetValid ? $"zr: hand teleport {Vector3.Distance(new Vector3(head.x, target.y, head.z), target):F1} m"
+                                  : "zr: hand teleport off the walk area, not taken");
+            if (targetValid)
+                MoveHeadTo(target);
+        }
+        aiming = step.Aiming;
         ShowArc(aiming);
     }
 
@@ -155,10 +199,10 @@ public class ZrLocomotion : MonoBehaviour
         rig.transform.position += new Vector3(p.x - head.x, 0, p.z - head.z);
     }
 
-    /// A ballistic arc from the controller to the floor; the target is valid only inside the walk area.
-    void Aim(Transform aim)
+    /// A ballistic arc from the controller (or the hand) to the floor; the target is valid only inside the walk area.
+    void Aim(Vector3 p, Vector3 forward)
     {
-        Vector3 p = aim.position, v = aim.forward * arcSpeed;
+        Vector3 v = forward * arcSpeed;
         int n = 0;
         targetValid = false;
         arcPoints[n++] = p;
