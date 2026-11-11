@@ -301,7 +301,7 @@ fn request(
                 (None, None, Some(k)) => Forget::Commitment(k),
                 _ => bail!("forget one thing: a claim, an episode or a commitment id"),
             };
-            let gone = memory()?.lock().unwrap().forget(what)?;
+            let gone = memory::forget(memory()?, what)?;
             let ids = |p: &str, v: &[i64]| v.iter().map(|i| format!("{p}{i}")).collect::<Vec<_>>();
             Ok(json!({
                 "claims": ids("c", &gone.claims),

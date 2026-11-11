@@ -1047,9 +1047,15 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       (2026-11-11: through the live zr-host, a test episode with two near-identical claims: each answered with the
       other as similar at 0.98; recalled by topic; forgotten, the episode took both claims, their evidence and FTS
       rows with it, nothing left. The SessionStart hook's `zr-mcp recall` prints the compact model.)
-    - [ ] Step 4: the vault, `~/.local/state/zr/vault/`, rewritten after each change: a note per subject with its
+    - [x] Step 4: the vault, `~/.local/state/zr/vault/`, rewritten after each change: a note per subject with its
       claims as lines and `[[links]]` to episodes and other subjects, one per episode, read-only. Exit: M3's vault
       test; M5 the user's.
+      (2026-11-11: `memory/vault.rs`. Notes named for Obsidian (`pet:fox` is `pet-fox.md`); each claim line ends
+      in a block id (`^c12`) so episodes and appraisals link to the line itself; an object naming another subject
+      links to it; superseded and retracted claims struck through under History; `Memory.md` for the summary,
+      subjects, commitments and appraisals. Notes 0444, written by rename, only changed ones; `.obsidian/` and
+      non-notes left alone. The test: forgetting the episode removed its note, the subject note whose only claim
+      it bore, and the name from `Memory.md`. M5 waits for real memories.)
     - [ ] Step 5: drafts. Stretches in VR while iris isn't running, and the event log past 30 days, become draft
       episodes the small LLM summarises from the events, for Claude to accept, edit or drop.
     - [ ] Step 6: M1 with the user: three facts told to iris in one session, in the next session's compact model.

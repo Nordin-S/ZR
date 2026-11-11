@@ -18,6 +18,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod vault;
+
 /// Migration 3 (companion.rs runs it). Ids are never reused: a forgotten claim's id, still named in an old
 /// transcript or summary, mustn't come to mean another. `contradicts` links a claim to the one it is in dispute with, so a statement
 /// that later settles the dispute knows what it settles. FTS5 tables are keyed by the row's id.
@@ -359,11 +361,20 @@ pub fn open() -> Option<Shared> {
     // What was written while Ollama was away gets its vectors now.
     let s = shared.clone();
     std::thread::spawn(move || {
+        s.lock().unwrap().write_vault();
         if let Err(e) = embed_pending(&s) {
             println!("memory: not embedded: {e:#}");
         }
     });
     Some(shared)
+}
+
+/// `forget`, and the vault rewritten without it.
+pub fn forget(shared: &Shared, what: Forget) -> anyhow::Result<Forgotten> {
+    let mut m = shared.lock().unwrap();
+    let gone = m.forget(what)?;
+    m.write_vault();
+    Ok(gone)
 }
 
 /// Embed what isn't yet, Ollama called with the lock released.
@@ -413,6 +424,7 @@ pub fn remember(shared: &Shared, process: &str, write: RememberIn) -> anyhow::Re
         .remember(process, unix_ms(), &write)?;
     let embedded = embed_pending(shared);
     let m = shared.lock().unwrap();
+    m.write_vault();
     if let Some(claims) = answer["claims"].as_array_mut() {
         for c in claims {
             let id = c["id"]
@@ -802,7 +814,7 @@ impl Memory {
     /// other evidence; appraisals left with no reasons go.
     pub fn forget(&mut self, what: Forget) -> anyhow::Result<Forgotten> {
         let tx = self.db.unchecked_transaction()?;
-        let out = forget(&tx, what)?;
+        let out = forget_rows(&tx, what)?;
         tx.commit()?;
         self.claim_vectors
             .retain(|(id, _)| !out.claims.contains(id));
@@ -935,7 +947,8 @@ impl Memory {
                 "SELECT id, subject, predicate, object, scope, polarity, source, confidence, half_life_days,
                      last_confirmed, status, pinned, intensity,
                      (SELECT group_concat(episode) FROM (SELECT episode FROM claim_evidence WHERE claim = id
-                      ORDER BY episode DESC))
+                      ORDER BY episode DESC)),
+                     sensitivity
                  FROM claims WHERE {filter}"
             ))?
             .query_map(args, |r| {
@@ -944,6 +957,10 @@ impl Memory {
                     id: r.get(0)?,
                     subject: r.get(1)?,
                     predicate: r.get(2)?,
+                    object: r.get(3)?,
+                    scope: r.get(4)?,
+                    polarity: r.get(5)?,
+                    sensitive: r.get::<_, String>(14)? == "sensitive",
                     text: claim_text(
                         &r.get::<_, String>(1)?,
                         &r.get::<_, String>(2)?,
@@ -1135,6 +1152,10 @@ struct Claim {
     id: i64,
     subject: String,
     predicate: String,
+    object: String,
+    scope: String,
+    polarity: i64,
+    sensitive: bool,
     text: String,
     source: String,
     confidence: f64,
@@ -1535,7 +1556,7 @@ fn promote(db: &Connection, id: i64) -> anyhow::Result<String> {
     )
 }
 
-fn forget(db: &Connection, what: Forget) -> anyhow::Result<Forgotten> {
+fn forget_rows(db: &Connection, what: Forget) -> anyhow::Result<Forgotten> {
     let mut gone = Forgotten::default();
     let mut claims = Vec::new();
     let mut episodes = Vec::new();
@@ -1682,15 +1703,15 @@ fn forget(db: &Connection, what: Forget) -> anyhow::Result<Forgotten> {
 mod tests {
     use super::*;
 
-    const T0: i64 = 1_800_000_000_000;
+    pub(crate) const T0: i64 = 1_800_000_000_000;
 
-    fn store() -> Memory {
+    pub(crate) fn store() -> Memory {
         let db = Connection::open_in_memory().unwrap();
         crate::companion::migrate(&db).unwrap();
         Memory::with(db)
     }
 
-    fn ep(m: &Memory, session: &str, summary: &str) -> i64 {
+    pub(crate) fn ep(m: &Memory, session: &str, summary: &str) -> i64 {
         m.episode(
             session,
             T0,
@@ -1703,7 +1724,7 @@ mod tests {
         .unwrap()
     }
 
-    fn c(
+    pub(crate) fn c(
         subject: &str,
         predicate: &str,
         object: &str,
