@@ -9,6 +9,7 @@ mod hyprland;
 mod input;
 mod keymap;
 mod layout;
+mod memory;
 mod notifications;
 mod nvenc;
 mod ollama;

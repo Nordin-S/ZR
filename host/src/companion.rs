@@ -1018,7 +1018,7 @@ fn json_merge(target: &mut Value, patch: &Value) {
     }
 }
 
-fn migrate(db: &Connection) -> rusqlite::Result<()> {
+pub fn migrate(db: &Connection) -> rusqlite::Result<()> {
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 1 {
         db.execute_batch(
@@ -1048,6 +1048,13 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
              PRAGMA user_version = 2;
              COMMIT;",
         )?;
+    }
+    if version < 3 {
+        // Slice 4: memory (memory.rs).
+        db.execute_batch(&format!(
+            "BEGIN; {} PRAGMA user_version = 3; COMMIT;",
+            crate::memory::SCHEMA
+        ))?;
     }
     // The seed is the code's: seeds since dropped from it leave, ones added reach the file, and a text the user
     // labelled keeps the user's route.

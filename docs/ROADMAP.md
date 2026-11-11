@@ -1016,6 +1016,37 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     Throw speeds and grab and move thresholds tuned from the log. Its app GPU and CPU cost (the casts) at the same
     view and clock. The user's OK on the look and the feel.
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
+    Memory lives in zr-host (`memory.rs`), in companions.db on a connection of its own, so a recall waiting on Ollama
+    never holds up the pet or the router. Claude writes it through `zr-mcp` (`remember`, `forget`) and reads it
+    (`recall`); scene.rs serves them, as the companion tools. Each Claude Code session runs its own `zr-mcp`, which
+    names the session, so "independent episodes" (promotion after 3) means episodes from 3 sessions.
+    - [x] Step 1: the store. Migration 3: episodes, claims, claim_evidence, commitments, appraisals, summaries (the
+      rolling summary: now, this week, this month, milestones), FTS5 over episodes and claims. Reconcile in code:
+      the same subject, predicate, object and scope reinforces; the opposite polarity (or a claim Claude names as
+      contradicted) in another scope is a scope split, both kept; in the same scope a stronger source supersedes
+      (stated > observed > inferred; a newer statement supersedes an older one), an equal one disputes both, a
+      weaker one is kept disputed; observed and inferred claims start as hypotheses, active once their evidence
+      spans 3 sessions; confidence decays from the last confirmation with a half-life per predicate class
+      (identity years, values two years, preferences and tendencies half a year, goals a month), pinned claims
+      don't. Sensitive claims only stated. Forget cascades: the claim and the versions it superseded, its evidence
+      where nothing else uses it, claims left with no evidence. Exit: M2's and M3's tests (vault aside).
+      (2026-11-11: 11 tests in `memory.rs`, all pass; FTS5 is in rusqlite's bundled SQLite.)
+    - [ ] Step 2: recall. With no query, the compact model (≤ 2k tokens, ~4 characters a token): identity, values
+      and their tensions, preferences, tendencies, goals, boundaries, the relationship (`us`, `claude`, the pet),
+      open commitments, the dispositions the appraisals map to, the rolling summary, open questions (hypotheses);
+      claims under 0.2 and sensitive ones left out; each claim with its confidence and evidence. With a query,
+      claims and episodes by `nomic-embed-text` (brute-force cosine over vectors kept in memory) and FTS5, merged by
+      reciprocal rank. Exit: M4 measured over 10k claims and 5k episodes.
+    - [ ] Step 3: the tools. `remember` (an episode, claims with it as evidence, commitments, kept or dropped ones,
+      retractions, appraisals, the rolling summary; answers what each claim became and its nearest neighbours, for
+      Claude to reconcile), `recall`, `forget`. iris loads the compact model at a session's start (a `SessionStart`
+      hook) and its CLAUDE.md says when to write.
+    - [ ] Step 4: the vault, `~/.local/state/zr/vault/`, rewritten after each change: a note per subject with its
+      claims as lines and `[[links]]` to episodes and other subjects, one per episode, read-only. Exit: M3's vault
+      test; M5 the user's.
+    - [ ] Step 5: drafts. Stretches in VR while iris isn't running, and the event log past 30 days, become draft
+      episodes the small LLM summarises from the events, for Claude to accept, edit or drop.
+    - [ ] Step 6: M1 with the user: three facts told to iris in one session, in the next session's compact model.
   - [ ] Slice 5: the avatar, its own spec
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
