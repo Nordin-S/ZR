@@ -819,7 +819,7 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         holding the hub there for a minute (ZrHandMenu). After them, on the headset: arriving on the deck, the greeting
         ends by the user and the Hub's intent is done; the hub stays on the wrist through the switch. The user: all
         as intended. The choices stay bland (all four emotes), as 0.8b's do)
-  - [ ] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
+  - [x] Slice 3: Claude in the loop through herdr: interrupts, digests, plans, the orb's presence (C1-C4)
     - [x] The bridge (2026-11-10, host/src/herdr.rs): the session `iris` (Claude's name for itself, the user's call)
       read every 2 s as the `claude` status module; claude-routed events interrupt it, one line each, at most one a
       minute and only while it is idle or done, otherwise left to the digest (overtaken, expired after 5 min,
