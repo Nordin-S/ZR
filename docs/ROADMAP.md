@@ -1031,12 +1031,15 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       don't. Sensitive claims only stated. Forget cascades: the claim and the versions it superseded, its evidence
       where nothing else uses it, claims left with no evidence. Exit: M2's and M3's tests (vault aside).
       (2026-11-11: 11 tests in `memory.rs`, all pass; FTS5 is in rusqlite's bundled SQLite.)
-    - [ ] Step 2: recall. With no query, the compact model (≤ 2k tokens, ~4 characters a token): identity, values
+    - [x] Step 2: recall. With no query, the compact model (≤ 2k tokens, ~4 characters a token): identity, values
       and their tensions, preferences, tendencies, goals, boundaries, the relationship (`us`, `claude`, the pet),
       open commitments, the dispositions the appraisals map to, the rolling summary, open questions (hypotheses);
       claims under 0.2 and sensitive ones left out; each claim with its confidence and evidence. With a query,
       claims and episodes by `nomic-embed-text` (brute-force cosine over vectors kept in memory) and FTS5, merged by
       reciprocal rank. Exit: M4 measured over 10k claims and 5k episodes.
+      (2026-11-11: M4 met, `memory_bench` in memory.rs, a file DB of 10k claims and 5k episodes with lexicon words
+      and 768-d vectors, 200 queries of 2-4 words: recall p50 24.8 ms, p95 31.4 ms (the query's embedding p95
+      12.4 ms, the search p95 20.8 ms), nothing streaming. The vectors load in 33 ms; the compact model takes 34 ms.)
     - [ ] Step 3: the tools. `remember` (an episode, claims with it as evidence, commitments, kept or dropped ones,
       retractions, appraisals, the rolling summary; answers what each claim became and its nearest neighbours, for
       Claude to reconcile), `recall`, `forget`. iris loads the compact model at a session's start (a `SessionStart`

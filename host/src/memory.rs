@@ -15,6 +15,7 @@
 use anyhow::{Context, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
+use std::sync::{Arc, Mutex};
 
 /// Migration 3 (companion.rs runs it). `contradicts` links a claim to the one it is in dispute with, so a statement
 /// that later settles the dispute knows what it settles. FTS5 tables are keyed by the row's id.
@@ -284,13 +285,106 @@ pub enum Forget {
     Commitment(i64),
 }
 
+pub type Shared = Arc<Mutex<Memory>>;
+
 pub struct Memory {
     db: Connection,
+    /// Every embedded claim's and episode's vector, kept here: read from the file at each recall, 15k of them
+    /// would take longer than M4's 50 ms by themselves.
+    claim_vectors: Vec<(i64, Vec<f32>)>,
+    episode_vectors: Vec<(i64, Vec<f32>)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    Claim,
+    Episode,
 }
 
 impl Memory {
+    /// Memory in companions.db, on a connection of its own.
+    pub fn open() -> anyhow::Result<Self> {
+        Self::load(crate::companion::Companions::file()?)
+    }
+
     pub fn with(db: Connection) -> Self {
-        Self { db }
+        Self {
+            db,
+            claim_vectors: Vec::new(),
+            episode_vectors: Vec::new(),
+        }
+    }
+
+    fn load(db: Connection) -> anyhow::Result<Self> {
+        let mut m = Self::with(db);
+        for (table, kind) in [("claims", Kind::Claim), ("episodes", Kind::Episode)] {
+            let rows: Vec<(i64, Vec<u8>)> =
+                m.db.prepare(&format!(
+                    "SELECT id, embedding FROM {table} WHERE embedding IS NOT NULL"
+                ))?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            *m.vectors(kind) = rows.into_iter().map(|(id, b)| (id, unblob(&b))).collect();
+        }
+        Ok(m)
+    }
+
+    fn vectors(&mut self, kind: Kind) -> &mut Vec<(i64, Vec<f32>)> {
+        match kind {
+            Kind::Claim => &mut self.claim_vectors,
+            Kind::Episode => &mut self.episode_vectors,
+        }
+    }
+
+    /// Claims and episodes not embedded yet (written while Ollama was away, or just now), with the text to embed.
+    pub fn unembedded(&self, most: usize) -> anyhow::Result<Vec<(Kind, i64, String)>> {
+        let mut out = Vec::new();
+        let mut q = self.db.prepare(
+            "SELECT id, subject, predicate, object, scope, polarity FROM claims WHERE embedding IS NULL LIMIT ?1",
+        )?;
+        let claims = q.query_map([most as i64], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                claim_text(
+                    &r.get::<_, String>(1)?,
+                    &r.get::<_, String>(2)?,
+                    &r.get::<_, String>(3)?,
+                    &r.get::<_, String>(4)?,
+                    r.get(5)?,
+                ),
+            ))
+        })?;
+        for c in claims {
+            let (id, text) = c?;
+            out.push((Kind::Claim, id, text));
+        }
+        let mut q = self
+            .db
+            .prepare("SELECT id, summary FROM episodes WHERE embedding IS NULL LIMIT ?1")?;
+        for e in q.query_map([(most - out.len().min(most)) as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })? {
+            let (id, text) = e?;
+            out.push((Kind::Episode, id, text));
+        }
+        Ok(out)
+    }
+
+    pub fn set_embedding(&mut self, kind: Kind, id: i64, v: Vec<f32>) -> anyhow::Result<()> {
+        let table = match kind {
+            Kind::Claim => "claims",
+            Kind::Episode => "episodes",
+        };
+        let n = self.db.execute(
+            &format!("UPDATE {table} SET embedding = ?1 WHERE id = ?2"),
+            params![blob(&v), id],
+        )?;
+        if n == 1 {
+            let vs = self.vectors(kind);
+            vs.retain(|(i, _)| *i != id);
+            vs.push((id, v));
+        }
+        Ok(())
     }
 
     pub fn db(&self) -> &Connection {
@@ -441,12 +535,471 @@ impl Memory {
     /// Remove what the user wants forgotten, and what existed only because of it: a claim takes the earlier versions
     /// it superseded and its evidence that nothing else uses; an episode takes the claims and commitments that had no
     /// other evidence; appraisals left with no reasons go.
-    pub fn forget(&self, what: Forget) -> anyhow::Result<Forgotten> {
+    pub fn forget(&mut self, what: Forget) -> anyhow::Result<Forgotten> {
         let tx = self.db.unchecked_transaction()?;
         let out = forget(&tx, what)?;
         tx.commit()?;
+        self.claim_vectors
+            .retain(|(id, _)| !out.claims.contains(id));
+        self.episode_vectors
+            .retain(|(id, _)| !out.episodes.contains(id));
         Ok(out)
     }
+
+    /// The compact model Claude loads at a session's start: who the user is to Claude and Claude to them, at most
+    /// `COMPACT_CHARS`. Only claims believed (active) at 0.2 or more and not sensitive; hypotheses and disputes under
+    /// open questions; each claim with its id, confidence, source and evidence.
+    pub fn compact(&self, now: i64) -> anyhow::Result<String> {
+        let claims = self.claims(now, &format!("{LIVE} AND sensitivity != 'sensitive'"), &[])?;
+        let mut out = Budget::new(COMPACT_CHARS);
+        let date: String = self.db.query_row(
+            "SELECT date(?1 / 1000, 'unixepoch', 'localtime')",
+            [now],
+            |r| r.get(0),
+        )?;
+        out.line(&format!(
+            "# Memory, {date}\n(c = claim, e = episode; [confidence, source]; `recall <topic>` for more, `forget <id>` \
+             when the user asks)"
+        ));
+
+        let summaries: Vec<(String, String)> = self
+            .db
+            .prepare(
+                "SELECT period, text FROM summaries ORDER BY CASE period WHEN 'now' THEN 0 WHEN 'week' THEN 1 \
+                 WHEN 'month' THEN 2 ELSE 3 END",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        if !summaries.is_empty() {
+            out.section("Lately");
+            for (period, text) in summaries {
+                out.line(&format!("{period}: {text}"));
+            }
+        }
+
+        let commitments: Vec<(i64, String, String, Option<String>)> = self
+            .db
+            .prepare(
+                "SELECT id, who, what, date(due / 1000, 'unixepoch', 'localtime') FROM commitments
+                 WHERE status = 'open' ORDER BY coalesce(due, made_at)",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        if !commitments.is_empty() {
+            out.section("Open commitments");
+            for (id, who, what, due) in commitments.iter().take(SECTION_MOST) {
+                let due = due
+                    .as_ref()
+                    .map(|d| format!(" (by {d})"))
+                    .unwrap_or_default();
+                out.line(&format!("k{id} {who}: {what}{due}"));
+            }
+            out.more(commitments.len().saturating_sub(SECTION_MOST));
+        }
+
+        let dispositions = self.dispositions()?;
+        if !dispositions.is_empty() {
+            out.section("How I work with the user (style, never effort or honesty)");
+            for d in dispositions {
+                out.line(&d);
+            }
+        }
+
+        let believed: Vec<&Claim> = claims
+            .iter()
+            .filter(|c| c.status == "active" && c.confidence >= LOADED_LEAST)
+            .collect();
+        let user: Vec<&Claim> = believed
+            .iter()
+            .copied()
+            .filter(|c| c.subject == "user")
+            .collect();
+        for (class, title) in [
+            (Class::Identity, "The user: who they are"),
+            (Class::Value, "The user: values and tensions"),
+            (Class::Preference, "The user: preferences"),
+            (Class::Tendency, "The user: tendencies"),
+            (Class::Goal, "The user: goals"),
+            (Class::Boundary, "The user: boundaries"),
+            (Class::Other, "The user: other"),
+        ] {
+            out.claims(
+                title,
+                user.iter()
+                    .copied()
+                    .filter(|c| Class::of(&c.predicate) == class),
+            );
+        }
+        out.claims("Us", believed.iter().copied().filter(|c| c.subject == "us"));
+        out.claims(
+            "Claude",
+            believed.iter().copied().filter(|c| c.subject == "claude"),
+        );
+        let mut others: Vec<&str> = believed
+            .iter()
+            .map(|c| c.subject.as_str())
+            .filter(|s| !matches!(*s, "user" | "us" | "claude"))
+            .collect();
+        others.sort();
+        others.dedup();
+        for subject in others {
+            out.claims(
+                subject,
+                believed.iter().copied().filter(|c| c.subject == subject),
+            );
+        }
+        out.claims(
+            "Open questions (ask, don't assume)",
+            claims
+                .iter()
+                .filter(|c| c.status != "active" && c.confidence >= LOADED_LEAST),
+        );
+        Ok(out.done())
+    }
+
+    /// Claims matching `filter`, with their confidence decayed to `now`, surest first (pinned before all).
+    fn claims(
+        &self,
+        now: i64,
+        filter: &str,
+        args: &[&dyn rusqlite::ToSql],
+    ) -> anyhow::Result<Vec<Claim>> {
+        let mut claims: Vec<Claim> = self
+            .db
+            .prepare(&format!(
+                "SELECT id, subject, predicate, object, scope, polarity, source, confidence, half_life_days,
+                     last_confirmed, status, pinned, intensity,
+                     (SELECT group_concat(episode) FROM (SELECT episode FROM claim_evidence WHERE claim = id
+                      ORDER BY episode DESC))
+                 FROM claims WHERE {filter}"
+            ))?
+            .query_map(args, |r| {
+                let pinned: bool = r.get(11)?;
+                Ok(Claim {
+                    id: r.get(0)?,
+                    subject: r.get(1)?,
+                    predicate: r.get(2)?,
+                    text: claim_text(
+                        &r.get::<_, String>(1)?,
+                        &r.get::<_, String>(2)?,
+                        &r.get::<_, String>(3)?,
+                        &r.get::<_, String>(4)?,
+                        r.get(5)?,
+                    ),
+                    source: r.get(6)?,
+                    confidence: decayed(r.get(7)?, r.get(9)?, r.get(8)?, pinned, now),
+                    status: r.get(10)?,
+                    pinned,
+                    weight: r.get::<_, Option<f64>>(12)?.unwrap_or(1.0),
+                    evidence: r
+                        .get::<_, Option<String>>(13)?
+                        .unwrap_or_default()
+                        .split(',')
+                        .filter_map(|e| e.parse().ok())
+                        .collect(),
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        claims.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then((b.confidence * b.weight).total_cmp(&(a.confidence * a.weight)))
+        });
+        Ok(claims)
+    }
+
+    /// Each appraisal dimension's latest value and how it moved, and the dispositions they map to.
+    fn dispositions(&self) -> anyhow::Result<Vec<String>> {
+        let mut latest = std::collections::HashMap::new();
+        let mut lines = Vec::new();
+        for dim in DIMENSIONS {
+            let history: Vec<(f64, String)> = self
+                .db
+                .prepare("SELECT value, reasons FROM appraisals WHERE dimension = ?1 ORDER BY at DESC, id DESC LIMIT ?2")?
+                .query_map(params![dim, TREND_OVER as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let Some((value, reasons)) = history.first() else {
+                continue;
+            };
+            let trend = value - history.last().map_or(*value, |h| h.0);
+            let reasons: Vec<String> = serde_json::from_str(reasons).unwrap_or_default();
+            lines.push(format!(
+                "{dim} {value:+.1} ({trend:+.1} over the last {}; {})",
+                history.len(),
+                reasons.join(" ")
+            ));
+            latest.insert(dim, *value);
+        }
+        if latest.is_empty() {
+            return Ok(lines);
+        }
+        let get = |d: &str| latest.get(d).copied().unwrap_or(0.0);
+        let mut said = Vec::new();
+        for (key, value, from) in [
+            ("autonomy", get("trust"), "trust"),
+            (
+                "check-ins",
+                (get("friction") - get("predictability")) / 2.0,
+                "friction, predictability",
+            ),
+            ("verbosity", get("friction") / 2.0, "friction"),
+            (
+                "challenge",
+                (get("trust") + get("engagement")) / 2.0,
+                "trust, engagement",
+            ),
+            ("humour", get("rapport"), "rapport"),
+        ] {
+            // Only what some appraisal bears on: an unappraised dimension isn't a neutral one.
+            if from.split(", ").any(|d| latest.contains_key(d)) {
+                said.push(format!("{key} {value:+.1} (from {from})"));
+            }
+        }
+        lines.push(format!("dispositions: {}", said.join("; ")));
+        Ok(lines)
+    }
+
+    /// Claims and episodes about `query`, by meaning (`query_vector`, when Ollama gave one) and by words (FTS5),
+    /// merged by reciprocal rank. Sensitive claims come up here, asked for, never in the compact model.
+    pub fn recall(
+        &self,
+        now: i64,
+        query: &str,
+        query_vector: Option<&[f32]>,
+        limit: usize,
+    ) -> anyhow::Result<String> {
+        let mut score: std::collections::HashMap<(Kind, i64), f64> =
+            std::collections::HashMap::new();
+        let mut add = |kind: Kind, ranked: Vec<i64>| {
+            for (rank, id) in ranked.into_iter().enumerate() {
+                *score.entry((kind, id)).or_default() += 1.0 / (RRF_K + rank as f64 + 1.0);
+            }
+        };
+        if let Some(q) = query_vector {
+            add(Kind::Claim, nearest(&self.claim_vectors, q, CANDIDATES));
+            add(Kind::Episode, nearest(&self.episode_vectors, q, CANDIDATES));
+        }
+        if let Some(words) = fts_query(query) {
+            for (kind, table) in [(Kind::Claim, "claims_fts"), (Kind::Episode, "episodes_fts")] {
+                let ids: Vec<i64> = self
+                    .db
+                    .prepare(&format!(
+                        "SELECT rowid FROM {table} WHERE {table} MATCH ?1 ORDER BY bm25({table}) LIMIT ?2"
+                    ))?
+                    .query_map(params![words, CANDIDATES as i64], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                add(kind, ids);
+            }
+        }
+        // Claims before episodes at equal scores (beliefs are what episodes were distilled into), then the older.
+        // Only claims still believed or in question; superseded and retracted ones are history.
+        let mut ranked: Vec<((Kind, i64), f64)> = score.into_iter().collect();
+        ranked.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then((a.0.0 == Kind::Episode).cmp(&(b.0.0 == Kind::Episode)))
+                .then(a.0.1.cmp(&b.0.1))
+        });
+        let ids = |kind: Kind| -> String {
+            ranked
+                .iter()
+                .filter(|r| r.0.0 == kind)
+                .map(|r| r.0.1.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let claims = self.claims(
+            now,
+            &format!("id IN ({}) AND {LIVE}", ids(Kind::Claim)),
+            &[],
+        )?;
+        let episodes: Vec<(i64, String, String, String, bool)> = self
+            .db
+            .prepare(&format!(
+                "SELECT id, date(at / 1000, 'unixepoch', 'localtime'), summary, tags, draft FROM episodes
+                 WHERE id IN ({})",
+                ids(Kind::Episode)
+            ))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut lines = Vec::new();
+        for ((kind, id), _) in &ranked {
+            if lines.len() == limit {
+                break;
+            }
+            match kind {
+                Kind::Claim => {
+                    if let Some(c) = claims.iter().find(|c| c.id == *id) {
+                        lines.push(c.line());
+                    }
+                }
+                Kind::Episode => {
+                    if let Some((id, date, summary, tags, draft)) =
+                        episodes.iter().find(|e| e.0 == *id)
+                    {
+                        let tags: Vec<String> = serde_json::from_str(tags).unwrap_or_default();
+                        let draft = if *draft { " (draft)" } else { "" };
+                        lines.push(format!(
+                            "e{id} {date}{draft} [{}] {summary}",
+                            tags.join(", ")
+                        ));
+                    }
+                }
+            }
+        }
+        if lines.is_empty() {
+            return Ok(format!("Nothing remembered about {query:?}."));
+        }
+        Ok(lines.join("\n"))
+    }
+}
+
+/// The compact model's size: the spec's 2k tokens at ~4 characters a token.
+const COMPACT_CHARS: usize = 8000;
+/// Lines per section of the compact model, so no one section crowds out the rest.
+const SECTION_MOST: usize = 8;
+/// Below this a claim leaves the loaded model; it stays in storage and comes up in a recall by topic.
+const LOADED_LEAST: f64 = 0.2;
+/// Appraisals a trend is read over.
+const TREND_OVER: usize = 5;
+/// Reciprocal rank fusion's constant, as in its paper.
+const RRF_K: f64 = 60.0;
+/// How many each of the four rankings contributes.
+const CANDIDATES: usize = 50;
+
+struct Claim {
+    id: i64,
+    subject: String,
+    predicate: String,
+    text: String,
+    source: String,
+    confidence: f64,
+    status: String,
+    pinned: bool,
+    weight: f64,
+    evidence: Vec<i64>,
+}
+
+impl Claim {
+    fn line(&self) -> String {
+        let mut tags = format!("{:.2} {}", self.confidence, self.source);
+        if self.pinned {
+            tags += ", pinned";
+        }
+        if self.status != "active" {
+            tags += &format!(", {}", self.status);
+        }
+        let mut evidence: Vec<String> = self
+            .evidence
+            .iter()
+            .take(4)
+            .map(|e| format!("e{e}"))
+            .collect();
+        if self.evidence.len() > 4 {
+            evidence.push(format!("+{}", self.evidence.len() - 4));
+        }
+        format!(
+            "c{} [{tags}] {} ({})",
+            self.id,
+            self.text,
+            evidence.join(" ")
+        )
+    }
+}
+
+/// The compact model as it's written, held to its size: what doesn't fit is counted, not cut mid-line.
+struct Budget {
+    text: String,
+    most: usize,
+    left_out: usize,
+}
+
+impl Budget {
+    fn new(most: usize) -> Self {
+        Self {
+            text: String::new(),
+            most,
+            left_out: 0,
+        }
+    }
+
+    fn line(&mut self, line: &str) {
+        if self.text.len() + line.len() + 1 > self.most {
+            self.left_out += 1;
+            return;
+        }
+        self.text.push_str(line);
+        self.text.push('\n');
+    }
+
+    fn section(&mut self, title: &str) {
+        self.line(&format!("\n## {title}"));
+    }
+
+    fn more(&mut self, n: usize) {
+        if n > 0 {
+            self.line(&format!("(+{n} more)"));
+        }
+    }
+
+    fn claims<'a>(&mut self, title: &str, claims: impl Iterator<Item = &'a Claim>) {
+        let claims: Vec<&Claim> = claims.collect();
+        if claims.is_empty() {
+            return;
+        }
+        self.section(title);
+        for c in claims.iter().take(SECTION_MOST) {
+            self.line(&c.line());
+        }
+        self.more(claims.len().saturating_sub(SECTION_MOST));
+    }
+
+    fn done(mut self) -> String {
+        if self.left_out > 0 {
+            // Room was kept for this line: it's short, and the budget's last line is never that close.
+            self.text += &format!(
+                "({} lines left out for size; recall by topic)\n",
+                self.left_out
+            );
+        }
+        self.text
+    }
+}
+
+/// The `n` nearest by cosine (the vectors are unit length), nearest first. Brute force: thousands need no index.
+fn nearest(vectors: &[(i64, Vec<f32>)], q: &[f32], n: usize) -> Vec<i64> {
+    let mut scored: Vec<(f32, i64)> = vectors
+        .iter()
+        .filter(|(_, v)| v.len() == q.len())
+        .map(|(id, v)| (v.iter().zip(q).map(|(a, b)| a * b).sum(), *id))
+        .collect();
+    let n = n.min(scored.len());
+    if n == 0 {
+        return Vec::new();
+    }
+    scored.select_nth_unstable_by(n - 1, |a, b| b.0.total_cmp(&a.0));
+    scored.truncate(n);
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored.into_iter().map(|(_, id)| id).collect()
+}
+
+/// The query's words, each quoted (so FTS5's syntax can't be typed by accident), any of them matching.
+fn fts_query(query: &str) -> Option<String> {
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 1)
+        .map(|w| format!("\"{w}\""))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" OR "))
+}
+
+fn blob(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn unblob(b: &[u8]) -> Vec<f32> {
+    b.chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
 }
 
 fn episode_exists(db: &Connection, id: i64) -> anyhow::Result<()> {
@@ -945,7 +1498,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!((more.became, more.id), ("reinforced", first.id));
-        let before = decayed(first.confidence, T0, Class::of("prefers").half_life_days(), false, later);
+        let before = decayed(
+            first.confidence,
+            T0,
+            Class::of("prefers").half_life_days(),
+            false,
+            later,
+        );
         assert!(more.confidence > before, "{more:?} against {before}");
         let (last, source, evidence): (i64, String, i64) = m
             .db
@@ -1171,7 +1730,7 @@ mod tests {
 
     #[test]
     fn forgetting_a_claim_takes_its_versions_and_evidence_nothing_else_uses() {
-        let m = store();
+        let mut m = store();
         let (e1, e2, shared) = (
             ep(&m, "a", "old job"),
             ep(&m, "b", "new job"),
@@ -1240,7 +1799,7 @@ mod tests {
 
     #[test]
     fn forgetting_an_episode_takes_what_only_it_bore_out() {
-        let m = store();
+        let mut m = store();
         let (gone_ep, kept_ep) = (ep(&m, "a", "the evening"), ep(&m, "b", "the morning"));
         let only = m
             .claim(
@@ -1286,7 +1845,7 @@ mod tests {
 
     #[test]
     fn a_dispute_whose_other_side_is_forgotten_reopens() {
-        let m = store();
+        let mut m = store();
         let (e1, e2) = (ep(&m, "a", "x"), ep(&m, "b", "y"));
         let yes = m
             .claim(
@@ -1299,5 +1858,271 @@ mod tests {
         let no = m.claim(T0, &no).unwrap();
         m.forget(Forget::Claim(no.id)).unwrap();
         assert_eq!(status(&m, yes.id), "hypothesis");
+    }
+
+    #[test]
+    fn the_compact_model_holds_beliefs_with_evidence_and_leaves_out_the_faded_and_the_sensitive() {
+        let mut m = store();
+        let (e1, e2) = (ep(&m, "a", "first evening"), ep(&m, "b", "second"));
+        let name = m
+            .claim(T0, &c("user", "named", "Sam", Source::Stated, &[e1]))
+            .unwrap();
+        let mut pinned = c(
+            "us",
+            "agreed",
+            "windows hidden from AI by default",
+            Source::Stated,
+            &[e2],
+        );
+        pinned.pinned = true;
+        let pinned = m.claim(T0, &pinned).unwrap();
+        let mut faded = c("user", "wants", "a quiet week", Source::Stated, &[e1]);
+        faded.half_life_days = Some(1.0);
+        m.claim(T0, &faded).unwrap();
+        let mut health = c("user", "has", "a bad knee", Source::Stated, &[e2]);
+        health.sensitivity = Sensitivity::Sensitive;
+        m.claim(T0, &health).unwrap();
+        let guess = m
+            .claim(
+                T0,
+                &c("user", "tends_to", "work late", Source::Inferred, &[e2]),
+            )
+            .unwrap();
+        m.commit(T0, "claude", "look at the router's misses", None, Some(e2))
+            .unwrap();
+        m.appraise(T0, "trust", 0.6, &[format!("e{e1}")]).unwrap();
+        m.summarise(T0, "week", "built fetch with the fox").unwrap();
+
+        let now = T0 + 10 * DAY_MS as i64;
+        let model = m.compact(now).unwrap();
+        assert!(
+            model.contains(&format!(
+                "c{} [0.95 stated] user named Sam (e{e1})",
+                name.id
+            )),
+            "{model}"
+        );
+        assert!(
+            model.contains(&format!(
+                "c{} [0.95 stated, pinned] us agreed windows hidden",
+                pinned.id
+            )),
+            "{model}"
+        );
+        assert!(
+            !model.contains("quiet week"),
+            "under 0.2 after ten half-lives"
+        );
+        assert!(!model.contains("knee"), "sensitive");
+        assert!(
+            model.contains(&format!("c{} [0.38 inferred, hypothesis]", guess.id)),
+            "{model}"
+        );
+        assert!(model.contains("claude: look at the router's misses"));
+        assert!(model.contains("autonomy +0.6 (from trust)"), "{model}");
+        assert!(model.contains("week: built fetch with the fox"));
+
+        // Asked for by topic, the sensitive claim comes up.
+        let found = m.recall(now, "knee", None, 10).unwrap();
+        assert!(found.contains("user has a bad knee"), "{found}");
+        m.forget(Forget::Claim(name.id)).unwrap();
+        assert!(!m.compact(now).unwrap().contains("Sam"));
+    }
+
+    #[test]
+    fn the_compact_model_keeps_to_its_size() {
+        let m = store();
+        let e = ep(&m, "a", "x");
+        for i in 0..400 {
+            let subject = format!("project:p{i}");
+            m.claim(
+                T0,
+                &c(
+                    &subject,
+                    "is",
+                    &format!("a long-running project number {i} with a long description"),
+                    Source::Stated,
+                    &[e],
+                ),
+            )
+            .unwrap();
+        }
+        let model = m.compact(T0).unwrap();
+        assert!(model.len() <= COMPACT_CHARS + 80, "{}", model.len());
+        assert!(model.contains("lines left out for size"));
+    }
+
+    #[test]
+    fn recall_merges_meaning_and_words_by_rank() {
+        let mut m = store();
+        let (e1, e2) = (
+            ep(&m, "a", "talked about the fox chasing the ball"),
+            ep(&m, "b", "set up the keyboard"),
+        );
+        let fox = m
+            .claim(T0, &c("pet:fox", "likes", "fetch", Source::Observed, &[e1]))
+            .unwrap();
+        let keys = m
+            .claim(
+                T0,
+                &c("user", "prefers", "a split keyboard", Source::Stated, &[e2]),
+            )
+            .unwrap();
+        // Two dimensions stand in for meaning: the query is near the fox claim, nowhere near the keyboard.
+        m.set_embedding(Kind::Claim, fox.id, vec![1.0, 0.0])
+            .unwrap();
+        m.set_embedding(Kind::Claim, keys.id, vec![0.0, 1.0])
+            .unwrap();
+        m.set_embedding(Kind::Episode, e1, vec![0.9, 0.1]).unwrap();
+        let found = m.recall(T0, "playing", Some(&[1.0, 0.0]), 2).unwrap();
+        let lines: Vec<&str> = found.lines().collect();
+        assert!(lines[0].starts_with(&format!("c{}", fox.id)), "{found}");
+        assert!(lines[1].starts_with(&format!("e{e1}")), "{found}");
+        let found = m.recall(T0, "keyboard", None, 5).unwrap();
+        assert!(
+            found
+                .lines()
+                .any(|l| l.starts_with(&format!("c{}", keys.id))),
+            "{found}"
+        );
+        assert!(
+            found.lines().any(|l| l.starts_with(&format!("e{e2}"))),
+            "{found}"
+        );
+        assert!(
+            m.recall(T0, "\"OR NEAR(", None, 5).is_ok(),
+            "FTS5 syntax is quoted away"
+        );
+        m.forget(Forget::Claim(fox.id)).unwrap();
+        assert!(m.claim_vectors.iter().all(|(id, _)| *id != fox.id));
+        assert_eq!(m.unembedded(10).unwrap().len(), 1, "the keyboard episode");
+    }
+
+    /// M4: recall over 10k claims and 5k episodes, the query embedded by Ollama as in use. Words from the keyboard's
+    /// lexicon, drawn about as often as they're used (log-uniform by rank); vectors random, since a cosine costs the
+    /// same whatever it holds. Run with `MEMORY_BENCH_DB=<file> cargo test --release memory_bench -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn memory_bench() {
+        let path = std::env::var("MEMORY_BENCH_DB").expect("MEMORY_BENCH_DB");
+        let _ = std::fs::remove_file(&path);
+        let lexicon: Vec<(String, f64)> = serde_json::from_str(
+            &std::fs::read_to_string("../quest/Assets/Resources/Keyboard/en-v1/en_lexicon.json")
+                .unwrap(),
+        )
+        .unwrap();
+        let words: Vec<&str> = lexicon.iter().map(|w| w.0.as_str()).take(20_000).collect();
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut rand = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let phrase = |n: usize, rand: &mut dyn FnMut() -> f64| -> String {
+            (0..n)
+                .map(|_| words[((words.len() as f64).powf(rand()) as usize).min(words.len() - 1)])
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let vector = |rand: &mut dyn FnMut() -> f64| -> Vec<f32> {
+            let v: Vec<f32> = (0..768).map(|_| rand() as f32 - 0.5).collect();
+            let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            v.into_iter().map(|x| x / n).collect()
+        };
+        {
+            let db = Connection::open(&path).unwrap();
+            db.pragma_update(None, "journal_mode", "WAL").unwrap();
+            crate::companion::migrate(&db).unwrap();
+            let mut m = Memory::with(db);
+            let tx = m.db.unchecked_transaction().unwrap();
+            let mut eps = Vec::new();
+            for i in 0..5000 {
+                let summary = phrase(25, &mut rand);
+                let e = EpisodeIn {
+                    summary,
+                    tags: vec![phrase(1, &mut rand)],
+                    ..Default::default()
+                };
+                eps.push(m.episode(&format!("s{}", i / 5), T0, &e, false).unwrap());
+            }
+            let subjects = ["user", "us", "claude", "pet:fox", "project:zr", "place:hub"];
+            let predicates = [
+                "prefers", "likes", "tends_to", "values", "wants", "is", "uses", "avoids",
+            ];
+            let mut ids = Vec::new();
+            for i in 0..10_000 {
+                let mut claim = c(
+                    subjects[i % subjects.len()],
+                    predicates[(i / 6) % predicates.len()],
+                    &format!("{} {i}", phrase(3, &mut rand)),
+                    [Source::Stated, Source::Observed, Source::Inferred][i % 3],
+                    &[eps[(rand() * eps.len() as f64) as usize]],
+                );
+                claim.scope = (i % 4 == 0).then(|| phrase(2, &mut rand));
+                ids.push(claim_in_tx(&m, &claim));
+            }
+            drop(tx.commit());
+            for e in eps {
+                m.set_embedding(Kind::Episode, e, vector(&mut rand))
+                    .unwrap();
+            }
+            for c in ids {
+                m.set_embedding(Kind::Claim, c, vector(&mut rand)).unwrap();
+            }
+        }
+        let load = std::time::Instant::now();
+        let m = Memory::load(Connection::open(&path).unwrap()).unwrap();
+        println!(
+            "loaded 15k vectors in {:.1} ms",
+            load.elapsed().as_secs_f64() * 1e3
+        );
+        let compact = std::time::Instant::now();
+        let model = m.compact(T0).unwrap();
+        println!(
+            "compact model: {:.1} ms, {} characters",
+            compact.elapsed().as_secs_f64() * 1e3,
+            model.len()
+        );
+        let (mut embed, mut search, mut total) = (Vec::new(), Vec::new(), Vec::new());
+        for i in 0..220 {
+            let query = phrase(2 + i % 3, &mut rand);
+            let t = std::time::Instant::now();
+            let q = crate::ollama::embed(
+                &[format!("search_query: {query}")],
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap()
+            .remove(0);
+            let t1 = std::time::Instant::now();
+            let found = m.recall(T0, &query, Some(&q), 10).unwrap();
+            let t2 = std::time::Instant::now();
+            assert!(!found.is_empty());
+            // The first few warm the model and the page cache.
+            if i >= 20 {
+                embed.push((t1 - t).as_secs_f64() * 1e3);
+                search.push((t2 - t1).as_secs_f64() * 1e3);
+                total.push((t2 - t).as_secs_f64() * 1e3);
+            }
+        }
+        for (name, v) in [
+            ("embed", &mut embed),
+            ("search", &mut search),
+            ("recall", &mut total),
+        ] {
+            v.sort_by(f64::total_cmp);
+            println!(
+                "{name}: p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms (n {})",
+                v[v.len() / 2],
+                v[v.len() * 95 / 100],
+                v[v.len() - 1],
+                v.len()
+            );
+        }
+    }
+
+    fn claim_in_tx(m: &Memory, c: &ClaimIn) -> i64 {
+        claim(&m.db, T0, c).unwrap().id
     }
 }
