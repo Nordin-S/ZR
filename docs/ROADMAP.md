@@ -909,7 +909,7 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     | Situation | Signal | The orb |
     |---|---|---|
     | The user approaches | the head steps in from mid-deck (5.2 m, where they arrive) toward the core's edge (3.6 m; the walk area keeps them 3.5 m out) | the board turns to them quicker, a little brighter, its chip's glow too |
-    | The user leaves | the headset is taken off (`away`, at least 3 s) | dimmer the longer they were gone (1 − e^(−s/10)), shown on their return since nothing draws while the headset is off, then wakes over 1.5 s; still present, not the asleep look. Walking off in VR has no meaning while the walk area keeps them on the deck |
+    | The user leaves | the headset off: the app paused (Oculus sends its unmount only on resume, a moment before the mount), or a head stiller than any worn one for 15 s (within 1 cm and 1°; a headset on a table can run on for minutes with neither) | dimmer the longer they were gone (1 − e^(−s/10)): live while it still draws, else shown on their return; then wakes over 1.5 s. Still present, not the asleep look. Walking off in VR has no meaning while the walk area keeps them on the deck |
     | The user interrupts | Esc while iris works: herdr shows it as a finish (working → done 0.4 s after Esc, as a finished turn does; checked 2026-11-11), so it comes with step 2's hooks: done without Claude Code's `Stop` hook first, which doesn't fire on an interrupt | pulses and spin stop at once, without easing |
     | A task completes | iris working → done | pulses slow with one overshoot, the spin comes true, then rest |
     | Claude is uncertain | iris `blocked`, waiting on the user's answer or permission | the board goes asymmetric, the beat slower and uneven |
@@ -928,7 +928,12 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       roll comes true the same way. The chip's flares (ChipFlare, CoreFlare) follow near (+35%) and dimmed (−70%):
       in editor renders the board alone moved the orb's brightness by 1-2%. Logged: `zr: orb settles`, `attends, the
       user near` / `the user back out` (with the distance), `wakes after N s away, dimmed d`; unsure is the state's
-      own line, `zr: orb blocked`. Editor renders: unsure reads plainly. Still to see on the headset.
+      own line, `zr: orb blocked`. Editor renders: unsure reads plainly. On the headset 2026-11-11, each cued: near
+      at 3.6 m and back out at 5.9 m; blocked 20 s (an AskUserQuestion in iris, answered for the user); 8 s working,
+      then settles. Away missed twice: paused 21 s but timed from the unmount, 1 s (now from the pause); then minutes
+      off the head with the headset running on, no pause and no unmount (now stillness). Then: still 15 s (within
+      1.2 mm, 0.00°), woke when picked up after 55 s, dimmed 1.00. Settling now only on a finish: working to blocked
+      had logged it. Still to come: the user's call on the look; the cost.
     - [ ] Step 2, errors and interrupts: hooks in iris (a failed tool call; `Stop`, whose absence before done marks
       an interrupt) and zr-host's failures as short events in the `claude` status module; the fracture in the
       shader; the interrupt's instant stop.

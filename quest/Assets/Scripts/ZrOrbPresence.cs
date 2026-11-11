@@ -35,6 +35,9 @@ public class ZrOrbPresence : MonoBehaviour
     // Away: dimmer the longer, most of the way in this many seconds; not for a moment's lift of the headset; and the
     // wake on return.
     const float AwayDim = 10, AwayMin = 3, WakeEase = 1.5f;
+    // Off the head the headset may run on (2026-11-11: minutes on a table, no pause, no unmount), so a head stiller
+    // than any worn one for this long is away too, from when it went still; moving again, it is back.
+    const float StillAway = 15, StillMove = 0.01f, StillTurn = 1f;
     const float SlowestBeat = 0.2f;
     // The chip's glow (zr/Halo quads, art/hub/platform.py) is most of the orb's light, so near and dimmed show there
     // too: the board alone moved the orb's brightness 1-2% (editor renders, 2026-11-11).
@@ -57,7 +60,13 @@ public class ZrOrbPresence : MonoBehaviour
     float[] flareStrength = new float[0];
     float awake, work, workVel, look, near, unsure, roll, rollVel, dim;
     bool wasNear, settling;
-    float unmountedAt = -1;
+    // When the user went, on the wall clock: the app pauses as the headset comes off, and Oculus sends its unmount
+    // only on resume, a moment before the mount (seen 2026-11-11: paused 21 s, unmounted to mounted 1 s).
+    System.DateTime? awayFrom;
+    bool stillAway;
+    Vector3 stillAt;
+    Quaternion stillTurn;
+    float stillSince, stillMoved, stillTurned;
     string state = "", target = "user";
 
     public void Init(ZrCoreMotion motion, Renderer glass)
@@ -72,17 +81,53 @@ public class ZrOrbPresence : MonoBehaviour
         OVRManager.HMDMounted += Mounted;
     }
 
-    void Unmounted() => unmountedAt = Time.realtimeSinceStartup;
+    void Unmounted() => awayFrom ??= System.DateTime.UtcNow;
 
-    // Update may not run while the headset is off, so the dimming is worked out on return from how long it was.
-    void Mounted()
+    void OnApplicationPause(bool paused)
     {
-        float away = unmountedAt >= 0 ? Time.realtimeSinceStartup - unmountedAt : 0;
-        unmountedAt = -1;
+        if (paused)
+            awayFrom ??= System.DateTime.UtcNow;
+    }
+
+    // Nothing draws while the headset is off, so the dimming is worked out on return from how long it was.
+    void Mounted() => Back("on the head again");
+
+    float AwayFor() => awayFrom.HasValue ? (float)(System.DateTime.UtcNow - awayFrom.Value).TotalSeconds : 0;
+
+    void Back(string how)
+    {
+        float away = AwayFor();
+        awayFrom = null;
+        stillAway = false;
         if (away < AwayMin)
             return;
         dim = Mathf.Max(dim, 1 - Mathf.Exp(-away / AwayDim));
-        Debug.Log($"zr: orb wakes after {away:F0} s away, dimmed {dim:F2}");
+        Debug.Log($"zr: orb wakes after {away:F0} s away ({how}), dimmed {dim:F2}");
+    }
+
+    // The head's stillness: an anchor pose, moved on whenever the head leaves it by more than a worn head's least.
+    void Stillness(Transform head)
+    {
+        float moved = Vector3.Distance(head.position, stillAt), turned = Quaternion.Angle(head.rotation, stillTurn);
+        if (moved > StillMove || turned > StillTurn)
+        {
+            float still = Time.time - stillSince;
+            if (stillAway)
+                Back($"moved after {still:F0} s still");
+            stillAt = head.position;
+            stillTurn = head.rotation;
+            stillSince = Time.time;
+            stillMoved = stillTurned = 0;
+            return;
+        }
+        stillMoved = Mathf.Max(stillMoved, moved);
+        stillTurned = Mathf.Max(stillTurned, turned);
+        if (!stillAway && Time.time - stillSince > StillAway)
+        {
+            stillAway = true;
+            awayFrom ??= System.DateTime.UtcNow.AddSeconds(-StillAway);
+            Debug.Log($"zr: orb the user away: still {StillAway:F0} s (within {stillMoved * 1000:F1} mm, {stillTurned:F2} deg)");
+        }
     }
 
     void Start()
@@ -157,15 +202,19 @@ public class ZrOrbPresence : MonoBehaviour
         awake = Mathf.Lerp(awake, up ? 1 : 0, k);
         look = Mathf.Lerp(look, state == "looking" ? 1 : 0, kl);
         unsure = Mathf.Lerp(unsure, state == "blocked" ? 1 : 0, k);
-        dim = Mathf.Lerp(dim, 0, 1 - Mathf.Exp(-dt / WakeEase));
+        // Away and still drawing (the headset on a table), it dims as it goes; back, it wakes.
+        float dimTo = stillAway ? 1 - Mathf.Exp(-AwayFor() / AwayDim) : 0;
+        dim = Mathf.Lerp(dim, dimTo, 1 - Mathf.Exp(-dt / (stillAway ? 1 : WakeEase)));
 
-        // Work comes on eased and goes on the spring: the settle shows as the beat slowing past its rest once.
-        bool working = state == "working";
-        if (working)
-        {
-            work = Mathf.Lerp(work, 1, k);
-            workVel = 0;
+        // Work comes on eased and goes on the spring when the task is over (done, or idle): the settle shows as the
+        // beat slowing past its rest once. Blocked or looking, it isn't over, so it eases off without settling.
+        bool working = state == "working", over = state == "done" || state == "idle" || state == "";
+        if (!over)
             settling = false;
+        if (working || !over && !settling)
+        {
+            work = Mathf.Lerp(work, working ? 1 : 0, k);
+            workVel = 0;
         }
         else
         {
@@ -181,6 +230,8 @@ public class ZrOrbPresence : MonoBehaviour
         Spring(ref roll, ref rollVel, rollTo, dt);
 
         var cam = Camera.main;
+        if (cam != null)
+            Stillness(cam.transform);
         if (cam != null && orb != null)
         {
             var d = cam.transform.position - orb.bounds.center;
