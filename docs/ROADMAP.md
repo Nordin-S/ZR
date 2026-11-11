@@ -1015,7 +1015,7 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     and fetched; the fox running. By hand: a throw that goes where it was thrown, a teleport and a turn each way.
     Throw speeds and grab and move thresholds tuned from the log. Its app GPU and CPU cost (the casts) at the same
     view and clock. The user's OK on the look and the feel.
-  - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
+  - [x] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
     Memory lives in zr-host (`memory.rs`), in companions.db on a connection of its own, so a recall waiting on Ollama
     never holds up the pet or the router. Claude writes it through `zr-mcp` (`remember`, `forget`) and reads it
     (`recall`); scene.rs serves them, as the companion tools. Each Claude Code session runs its own `zr-mcp`, which
@@ -1069,7 +1069,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       (2026-11-11: M1 met. The user told iris who they are and what the companions and the space mean to them;
       iris wrote two episodes and four stated claims (a name, pinned; a value; a goal; one of `us`), each with its
       episode. After `/clear` the new session's `SessionStart:clear` hook put all four in its context, with
-      confidence, source and evidence, before its first turn. M5 is next: the vault in Obsidian.)
+      confidence, source and evidence, before its first turn. M5 met the same evening: the user opened the
+      vault in Obsidian, "reads right".)
+    M1-M5 met: M2 and M3 by tests, M4 measured (p95 31.4 ms against 50), M1 and M5 with the user. Left open: drafts
+    not yet seen live, and the event log's 30-day roll-up, waiting for a log that old.
   - [ ] Slice 5: the avatar, its own spec
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
