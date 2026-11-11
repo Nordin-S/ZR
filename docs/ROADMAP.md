@@ -936,7 +936,7 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       had logged it. The user: "looks good". Cost: unsure, the only one with more per-pixel work, against off at the
       core's edge facing the orb, the same view and 525 MHz: 9.77 ms app GPU both (20 s and 14 s); none measurable.
       That view is near the budget, though (GPU 97-98% busy, 9.8 of 11.1 ms), the orb large on screen.
-    - [ ] Step 2, errors and interrupts: hooks in iris (a failed tool call; `Stop`, whose absence before done marks
+    - [x] Step 2, errors and interrupts: hooks in iris (a failed tool call; `Stop`, whose absence before done marks
       an interrupt) and zr-host's failures as short events in the `claude` status module; the fracture in the
       shader; the interrupt's instant stop. Built 2026-11-11: `iris/.claude/settings.json` runs `zr-mcp hook` on
       `Stop`, `StopFailure` and `PostToolUseFailure` (the tool's name only, never its input or output; 500 ms at
@@ -951,7 +951,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       `false` run by iris, its `Bash` failure to the host and the orb broken up 0.2 s later; Esc on iris 6 s into a
       turn, `iris interrupted (1)` and `stops at once` with the done, no settle. The running session took the new
       hooks without a restart. Cost: breaking up every 3 s against none, 5.08 against 5.12 and 5.09 ms app GPU at
-      441 MHz; the view unchecked (lighter than step 1's at the core's edge, so the orb maybe smaller in it).
+      441 MHz; the view unchecked (lighter than step 1's at the core's edge, so the orb maybe smaller in it). Cued
+      for the user: three break-ups; a finish's settle; Esc mid-answer (`[Request interrupted by user]` in the
+      transcript, no `Stop`), stopped at once. (One run looked like a miss: the turn had ended by itself mid-sentence,
+      `end_turn` and `Stop`, before the Esc reached an idle prompt.) The user: "both look right".
     - [ ] Step 3, discovery: the zr-mcp tool, its wording in `iris/CLAUDE.md`, the alignment.
 
     **Exit:** each behaviour is seen on the headset when cued, its log line checked against its signal; the user can
