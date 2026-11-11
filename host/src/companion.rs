@@ -206,8 +206,12 @@ impl Companions {
     }
 
     /// Tells `iris` of events routed `claude` from now on (herdr.rs).
-    pub fn bridge(shared: &Shared, status: crate::status::Shared) {
-        let tx = herdr::start(shared.clone(), status.clone());
+    pub fn bridge(
+        shared: &Shared,
+        status: crate::status::Shared,
+        memory: Option<crate::memory::Shared>,
+    ) {
+        let tx = herdr::start(shared.clone(), status.clone(), memory);
         let mut c = shared.lock().unwrap();
         c.claude = Some(tx);
         c.status = Some(status);
@@ -817,6 +821,16 @@ impl Companions {
             "host",
             "digest",
             &json!({"upto": d.upto, "built": d.built, "chars": d.text.len(), "text": d.text}),
+        );
+    }
+
+    /// A stretch iris wasn't there for went to memory as a draft episode instead: logged as a digest, so the next
+    /// one starts after it.
+    pub fn drafted(&self, d: &herdr::Digest, episode: i64) {
+        self.log(
+            "host",
+            "digest",
+            &json!({"upto": d.upto, "built": d.built, "chars": d.text.len(), "text": d.text, "drafted": episode}),
         );
     }
 

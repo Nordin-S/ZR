@@ -173,13 +173,15 @@ pub fn embed(texts: &[String], deadline: Duration) -> anyhow::Result<Vec<Vec<f32
         .collect())
 }
 
-/// A chat turn with thinking off, held to `format` (a JSON schema), at temperature `temperature`. The answer's text.
+/// A chat turn with thinking off, held to `format` (a JSON schema), at temperature `temperature`, at most
+/// `most_tokens` long. The answer's text.
 pub fn chat(
     model: &str,
     system: &str,
     user: &str,
     format: &Value,
     temperature: f32,
+    most_tokens: u32,
     deadline: Duration,
 ) -> anyhow::Result<String> {
     let answer = post(
@@ -190,7 +192,7 @@ pub fn chat(
             "think": false,
             "keep_alive": KEEP_ALIVE,
             "format": format,
-            "options": {"temperature": temperature, "num_predict": 64},
+            "options": {"temperature": temperature, "num_predict": most_tokens},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }),
         deadline,

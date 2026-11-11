@@ -213,17 +213,27 @@ impl<A: Agent> Bridge<A> {
 }
 
 /// Starts the bridge to herdr's `iris`: its state on the `claude` status module, interrupts from the router.
-pub fn start(companions: companion::Shared, status: status::Shared) -> Sender<Interrupt> {
+pub fn start(
+    companions: companion::Shared,
+    status: status::Shared,
+    memory: Option<crate::memory::Shared>,
+) -> Sender<Interrupt> {
     let (tx, rx) = mpsc::channel::<Interrupt>();
-    std::thread::spawn(move || run(Bridge::new(Herdr), rx, companions, status));
+    std::thread::spawn(move || run(Bridge::new(Herdr), rx, companions, status, memory));
     tx
 }
+
+/// How long iris must have been away, the stretch since the last digest untold, before it goes to memory as a draft
+/// episode (companions spec, Memory: the small LLM drafts what happened without Claude): long enough to be worth an
+/// episode, and to leave a short absence to the digest iris gets on its return.
+const DRAFT_AFTER: Duration = Duration::from_secs(3600);
 
 fn run(
     mut bridge: Bridge<Herdr>,
     rx: Receiver<Interrupt>,
     companions: companion::Shared,
     status: status::Shared,
+    memory: Option<crate::memory::Shared>,
 ) {
     let mut was = None;
     let mut next = Instant::now();
@@ -246,6 +256,31 @@ fn run(
         }
         let now = Instant::now();
         // Not while no one is there to read it; built while it works, to wait for it.
+        if now >= due
+            && bridge.state == State::Absent
+            && let Some(memory) = &memory
+            && unix_ms() - from >= DRAFT_AFTER.as_millis() as i64
+        {
+            due = now + every;
+            let stretch = companions.lock().unwrap().digest(upto, from);
+            if let Some((text, last)) = stretch {
+                let d = Digest {
+                    upto: last,
+                    built: unix_ms(),
+                    text,
+                };
+                match crate::memory::draft(memory, upto + 1, last, &d.text) {
+                    Ok(e) => {
+                        println!("claude: {AGENT} away; events to {last} drafted as episode {e}");
+                        companions.lock().unwrap().drafted(&d, e);
+                        upto = d.upto;
+                        from = d.built;
+                    }
+                    // Kept for the next try, or for iris's digest when it's back.
+                    Err(e) => println!("claude: not drafted: {e:#}"),
+                }
+            }
+        }
         if now >= due && bridge.state != State::Absent {
             due = now + every;
             if let Some((text, last)) = companions.lock().unwrap().digest(upto, from) {

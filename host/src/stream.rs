@@ -83,7 +83,8 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     let windows = windows::watch(policy, targets)?;
     let companions: companion::Shared = Arc::new(Mutex::new(companion::Companions::open()));
     companion::Companions::route(&companions);
-    companion::Companions::bridge(&companions, status.clone());
+    let memory = crate::memory::open();
+    companion::Companions::bridge(&companions, status.clone(), memory.clone());
     companion::watch(companions.clone(), &windows, &status);
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
@@ -103,7 +104,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
         windows.clone(),
         headless.clone(),
         companions.clone(),
-        crate::memory::open(),
+        memory,
     );
     spawn_exit(exits, headless.clone());
     println!(

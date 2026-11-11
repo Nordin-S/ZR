@@ -310,6 +310,17 @@ pub struct RememberIn {
     /// The rolling summary's parts to replace (now, week, month, milestones); an empty text removes one.
     #[serde(default)]
     pub summary: BTreeMap<String, String>,
+    /// Draft episodes (the small LLM's, of stretches without Claude) kept, with Claude's summary if it gave one.
+    #[serde(default)]
+    pub accept: Vec<AcceptIn>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptIn {
+    pub episode: i64,
+    #[serde(default)]
+    pub summary: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -376,6 +387,48 @@ pub fn forget(shared: &Shared, what: Forget) -> anyhow::Result<Forgotten> {
     m.write_vault();
     Ok(gone)
 }
+
+/// A stretch without Claude as a draft episode, summarised by the small LLM from its digest (`first`..`last` are
+/// its events): for Claude to accept, edit or forget. Never claims: the small LLM doesn't write memory.
+pub fn draft(shared: &Shared, first: i64, last: i64, digest: &str) -> anyhow::Result<i64> {
+    let answer = crate::ollama::chat(
+        crate::small::MODEL,
+        DRAFT_PROMPT,
+        digest,
+        &json!({"type": "object", "properties": {"summary": {"type": "string", "maxLength": 300}},
+                "required": ["summary"]}),
+        0.2,
+        200,
+        DRAFT_WAIT,
+    )?;
+    // After its first line the 0.8b model sometimes goes on to made-up metadata.
+    let summary = serde_json::from_str::<Value>(&answer)
+        .with_context(|| format!("the small LLM's answer {answer:?}"))?["summary"]
+        .as_str()
+        .and_then(|s| s.lines().next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .context("the small LLM gave no summary")?
+        .to_string();
+    let episode = EpisodeIn {
+        summary,
+        salience: 0.3,
+        tags: vec!["away".into()],
+        user_state: None,
+    };
+    let m = shared.lock().unwrap();
+    let id = m.episode(&format!("draft:{first}-{last}"), unix_ms(), &episode, true)?;
+    m.write_vault();
+    Ok(id)
+}
+
+/// What the small LLM is told. Tried on a real digest, 2026-11-11, with qwen3.5:0.8b: about a second, and a usable
+/// draft, though now and then with a clause the digest doesn't hold ("requiring immediate attention"), so drafts are
+/// shown with their events for Claude to check.
+const DRAFT_PROMPT: &str = "You write one memory of a stretch of time in the user's VR desktop, from a log digest. \
+    Two or three short sentences in the past tense: what the user did (apps, windows, music, where they were) and \
+    what their pet fox did. Leave out event ids, scores and routes. Say only what the digest says.";
+const DRAFT_WAIT: Duration = Duration::from_secs(30);
 
 /// Embed what isn't yet, Ollama called with the lock released.
 pub fn embed_pending(shared: &Shared) -> anyhow::Result<()> {
@@ -769,9 +822,40 @@ impl Memory {
         for (period, text) in &w.summary {
             self.summarise(now, period, text)?;
         }
+        let mut rewritten = Vec::new();
+        for a in &w.accept {
+            if self.accept(a.episode, a.summary.as_deref())? {
+                rewritten.push(a.episode);
+            }
+        }
         tx.commit()?;
+        self.episode_vectors.retain(|(i, _)| !rewritten.contains(i));
         answer["ok"] = json!(true);
         Ok(answer)
+    }
+
+    /// A draft episode made Claude's own, its summary replaced when given (and embedded again).
+    /// Whether the summary changed, so its vector must go.
+    fn accept(&self, id: i64, summary: Option<&str>) -> anyhow::Result<bool> {
+        ensure!(
+            self.db.execute(
+                "UPDATE episodes SET draft = 0 WHERE id = ?1 AND draft = 1",
+                [id]
+            )? == 1,
+            "no draft episode {id}"
+        );
+        if let Some(summary) = summary.map(str::trim).filter(|s| !s.is_empty()) {
+            self.db.execute(
+                "UPDATE episodes SET summary = ?1, embedding = NULL WHERE id = ?2",
+                params![summary, id],
+            )?;
+            self.db.execute(
+                "UPDATE episodes_fts SET summary = ?1 WHERE rowid = ?2",
+                params![summary, id],
+            )?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Claims still believed or in question most like claim `id`, but for `except`, with how alike they are.
@@ -872,6 +956,22 @@ impl Memory {
                 out.line(&format!("k{id} {who}: {what}{due}"));
             }
             out.more(commitments.len().saturating_sub(SECTION_MOST));
+        }
+
+        let drafts: Vec<(i64, String, String)> = self
+            .db
+            .prepare(
+                "SELECT id, date(at / 1000, 'unixepoch', 'localtime') || ', events ' || substr(session, 7), summary
+                 FROM episodes WHERE draft = 1 ORDER BY id",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        if !drafts.is_empty() {
+            out.section("Drafts of while I was away (accept, edit or forget)");
+            for (id, date, summary) in drafts.iter().take(SECTION_MOST) {
+                out.line(&format!("e{id} ({date}): {summary}"));
+            }
+            out.more(drafts.len().saturating_sub(SECTION_MOST));
         }
 
         let dispositions = self.dispositions()?;
@@ -2324,6 +2424,67 @@ mod tests {
             serde_json::from_value::<RememberIn>(json!({"claim": []})).is_err(),
             "unknown fields refused"
         );
+    }
+
+    #[test]
+    fn drafts_wait_for_claude_to_accept_edit_or_forget_them() {
+        let mut m = store();
+        let d = m
+            .episode(
+                "draft:10-20",
+                T0,
+                &EpisodeIn {
+                    summary: "The user closed a window while the fox slept at 94%.".into(),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        m.set_embedding(Kind::Episode, d, vec![1.0]).unwrap();
+        let model = m.compact(T0).unwrap();
+        assert!(
+            model.contains(&format!("e{d} (2027-01-15, events 10-20): The user")),
+            "{model}"
+        );
+        let w: RememberIn = serde_json::from_value(json!({
+            "accept": [{"episode": d, "summary": "The user tidied the desktop; the fox slept through it."}]
+        }))
+        .unwrap();
+        m.remember("p", T0, &w).unwrap();
+        assert!(!m.compact(T0).unwrap().contains("Drafts"));
+        assert_eq!(
+            count(
+                &m,
+                "SELECT count(*) FROM episodes_fts WHERE episodes_fts MATCH 'tidied'"
+            ),
+            1
+        );
+        assert_eq!(m.unembedded(5).unwrap().len(), 1, "embedded again");
+        assert!(m.remember("p", T0, &w).is_err(), "no longer a draft");
+    }
+
+    /// The small LLM drafting from a real digest's shape. Needs Ollama: `cargo test --release draft_live -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn draft_live() {
+        let shared = Arc::new(Mutex::new(store()));
+        let digest = "[zr digest] the last 60 min, events 4678-4722.\nRouted 8: claude 0, small 0, local 7, ignore 1.\n\
+            Happened: desktop window_closed (brave-app.slack.com) 4678, perceived attended x3, desktop notification \
+            (zr-test) x2.\nPet: sleep 94%, rest 4%, play 1%; 27 behaviour changes. Needs now: energy 0.86; in the Hub.";
+        let t = std::time::Instant::now();
+        let e = draft(&shared, 4678, 4722, digest).unwrap();
+        let summary: String = shared
+            .lock()
+            .unwrap()
+            .db
+            .query_row(
+                "SELECT summary FROM episodes WHERE id = ?1 AND draft = 1",
+                [e],
+                |r| r.get(0),
+            )
+            .unwrap();
+        println!("{:.1} s: {summary}", t.elapsed().as_secs_f64());
     }
 
     /// M4: recall over 10k claims and 5k episodes, the query embedded by Ollama as in use. Words from the keyboard's

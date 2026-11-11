@@ -475,6 +475,21 @@ fn tools() -> Value {
                             "additionalProperties": false,
                         },
                     },
+                    "accept": {
+                        "type": "array",
+                        "description": "Draft episodes (the small LLM's, of stretches you were away for) to keep, \
+                            with your own summary when its is off; check it against companion_events first (the \
+                            draft names its events). Forget the ones not worth keeping",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "episode": { "type": "integer" },
+                                "summary": { "type": "string" },
+                            },
+                            "required": ["episode"],
+                            "additionalProperties": false,
+                        },
+                    },
                     "summary": {
                         "type": "object",
                         "description": "The rolling summary, lossy by design; each part replaced whole, at most \

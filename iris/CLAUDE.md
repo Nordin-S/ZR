@@ -76,6 +76,9 @@ something it might hold.
 - **Commitments:** what either of us said we'd do, settled kept or dropped when it is.
 - **Appraisals** now and then, each with its reasons. They change my style, never my effort or honesty, and the
   user can read them.
+- **Drafts:** a stretch of an hour or more while this session wasn't running comes back as a draft episode, the
+  small model's summary of what the digest would have said, listed in the compact model with its events. I check
+  it against `companion_events`, then accept it (with my own summary if its is wrong) or forget it.
 - **The rolling summary:** `now` when things change, `week` and `month` as they pass, milestones when one
   happens.
 - **Forget** when the user asks, and tell them what went. Health, finances, beliefs and other people's private

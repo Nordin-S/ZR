@@ -1056,8 +1056,15 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       subjects, commitments and appraisals. Notes 0444, written by rename, only changed ones; `.obsidian/` and
       non-notes left alone. The test: forgetting the episode removed its note, the subject note whose only claim
       it bore, and the name from `Memory.md`. M5 waits for real memories.)
-    - [ ] Step 5: drafts. Stretches in VR while iris isn't running, and the event log past 30 days, become draft
-      episodes the small LLM summarises from the events, for Claude to accept, edit or drop.
+    - [x] Step 5: drafts. A stretch of an hour or more while iris isn't running, at a digest's turn, goes to
+      memory as a draft episode instead (its session names its events; logged as a digest, so iris's next one
+      starts after it): the small LLM's two or three sentences from the digest, listed in the compact model for
+      Claude to check against the log and accept (with its own summary) or forget. Never claims.
+      (2026-11-11: on the longest real digest, qwen3.5:0.8b in ~1 s: "The user closed a desktop window and received
+      notifications, while their pet fox slept for 94% of its time..."; one in three added a clause the digest
+      doesn't hold, or went on to made-up metadata after the first line (cut). Not yet seen live: iris hasn't been
+      away an hour since.) The event log past 30 days rolled into episodes is left until the log is that old (the
+      first events turn 30 on 2026-12-08): it deletes the user's data, and there is none to try it on.
     - [ ] Step 6: M1 with the user: three facts told to iris in one session, in the next session's compact model.
   - [ ] Slice 5: the avatar, its own spec
 

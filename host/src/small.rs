@@ -129,7 +129,15 @@ pub fn ask(
     let start = Instant::now();
     let place = has_place(kind);
     let system = persona(character);
-    let answer = ollama::chat(MODEL, &system, text, &schema(place), TEMPERATURE, deadline);
+    let answer = ollama::chat(
+        MODEL,
+        &system,
+        text,
+        &schema(place),
+        TEMPERATURE,
+        64,
+        deadline,
+    );
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     (answer.and_then(|a| parse(&a, place)), ms)
 }
