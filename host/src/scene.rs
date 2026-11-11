@@ -197,6 +197,13 @@ fn request(
             Ok(json!({ "ok": true }))
         }
         // The event log holds no titles or contents (companion.rs): what it says is AI's to read.
+        // iris's hooks (`zr-mcp hook`): the orb shows its failed tool calls and tells its interrupts from its finishes.
+        Some("claude_hook") => {
+            let event = req["event"].as_str().context("no event")?;
+            let tool = req["tool"].as_str().unwrap_or("");
+            companions.lock().unwrap().hook(event, tool)?;
+            Ok(json!({ "ok": true }))
+        }
         Some("companion_state") => {
             let head = windows.lock().unwrap().view().map(|v| v.head);
             let mut c = companions.lock().unwrap();

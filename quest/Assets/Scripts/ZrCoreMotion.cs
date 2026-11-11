@@ -41,6 +41,8 @@ public class ZrCoreMotion : MonoBehaviour
     public float Pulse { get; private set; }
     /// How much faster than the material's rate the pulses run: Claude at work runs them faster (ZrOrbPresence).
     public float PulseSpeed { get; set; } = 1;
+    /// Ends the pulse running now, so none shows until the next: the user interrupted Claude (ZrOrbPresence).
+    public void CutPulse() => Pulse = 0;
     /// How much quicker than EyeFollow the board turns to the eye: the user near, it attends (ZrOrbPresence).
     public float EyeFollowSpeed { get; set; } = 1;
     /// How fast the waves lift the rings, on average over the rings (m/s), for the sound of their machinery.

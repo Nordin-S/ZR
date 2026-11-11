@@ -938,7 +938,20 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       That view is near the budget, though (GPU 97-98% busy, 9.8 of 11.1 ms), the orb large on screen.
     - [ ] Step 2, errors and interrupts: hooks in iris (a failed tool call; `Stop`, whose absence before done marks
       an interrupt) and zr-host's failures as short events in the `claude` status module; the fracture in the
-      shader; the interrupt's instant stop.
+      shader; the interrupt's instant stop. Built 2026-11-11: `iris/.claude/settings.json` runs `zr-mcp hook` on
+      `Stop`, `StopFailure` and `PostToolUseFailure` (the tool's name only, never its input or output; 500 ms at
+      most, exit 0 always: 6 ms without the op), which tells zr-host's scene socket (`claude_hook`). zr-host counts
+      errors (iris's failed tool calls, a turn ended by an API error, the router falling back, the small LLM failing,
+      an intent the headset refused; none of zr-host's in three days of the log) and interrupts (working or blocked,
+      then done or idle with no `Stop` in the 10 s before; never before a hook is heard from, so a session without
+      them doesn't read as interrupted) on the module's second line. The orb: an error breaks its board into
+      square shards carried out from the chip, the dark between them, some gone, the vias bright and the chip's
+      light flickering, whole again within a second, at most once in 3 s; an interrupt cuts the work level, the
+      roll, unsure and the running pulse at once and holds the beat a second, with no settle. On the headset: a
+      `false` run by iris, its `Bash` failure to the host and the orb broken up 0.2 s later; Esc on iris 6 s into a
+      turn, `iris interrupted (1)` and `stops at once` with the done, no settle. The running session took the new
+      hooks without a restart. Cost: breaking up every 3 s against none, 5.08 against 5.12 and 5.09 ms app GPU at
+      441 MHz; the view unchecked (lighter than step 1's at the core's edge, so the orb maybe smaller in it).
     - [ ] Step 3, discovery: the zr-mcp tool, its wording in `iris/CLAUDE.md`, the alignment.
 
     **Exit:** each behaviour is seen on the headset when cued, its log line checked against its signal; the user can

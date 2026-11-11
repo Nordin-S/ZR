@@ -4,6 +4,10 @@
 //! what AI may see. So an agent talking to this sees window titles only for windows the user made visible to AI.
 //!
 //! Registered with an MCP client as a local stdio server, e.g. `claude mcp add zr -- <path>/zr-mcp`.
+//!
+//! `zr-mcp hook <stop|stop_failed|tool_failed>` is for Claude Code's hooks in `iris` (iris/.claude/settings.json): it
+//! tells zr-host a turn finished or something failed, for the orb (ROADMAP P9 slice 3b), passing on the tool's name
+//! from the hook's input and nothing else of it. It never fails the hook: without zr-host it does nothing.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -16,6 +20,11 @@ use serde_json::{Value, json};
 const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("hook") {
+        hook(args.get(2).map_or("", String::as_str));
+        return Ok(());
+    }
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -389,8 +398,26 @@ fn call(params: &Value) -> Value {
     }
 }
 
+fn hook(event: &str) {
+    let mut input = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+    let tool = serde_json::from_str::<Value>(&input)
+        .ok()
+        .and_then(|v| v["tool_name"].as_str().map(String::from))
+        .unwrap_or_default();
+    // Quick or not at all: a hook holds iris up while it runs.
+    let _ = ask_within(
+        json!({ "op": "claude_hook", "event": event, "tool": tool }),
+        Some(std::time::Duration::from_millis(500)),
+    );
+}
+
 /// One request to zr-host's scene socket.
 fn ask(request: Value) -> anyhow::Result<Value> {
+    ask_within(request, None)
+}
+
+fn ask_within(request: Value, timeout: Option<std::time::Duration>) -> anyhow::Result<Value> {
     let path = socket()?;
     let mut sock = UnixStream::connect(&path).with_context(|| {
         format!(
@@ -398,6 +425,8 @@ fn ask(request: Value) -> anyhow::Result<Value> {
             path.display()
         )
     })?;
+    sock.set_read_timeout(timeout)?;
+    sock.set_write_timeout(timeout)?;
     writeln!(sock, "{request}")?;
     let mut line = String::new();
     BufReader::new(&sock).read_line(&mut line)?;

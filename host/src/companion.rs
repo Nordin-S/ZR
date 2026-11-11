@@ -66,7 +66,20 @@ pub struct Companions {
     status: Option<status::Shared>,
     /// Until when the orb looks, and at what (`user` or `pet`): Claude read the scene or the pet just now.
     looking: Option<(std::time::Instant, &'static str)>,
+    /// What the orb shows next to the session's state (ROADMAP P9 slice 3b, step 2), counted from this run's start so
+    /// that a poll can't miss one: errors (a tool call failed in iris, a turn ended by an API error, zr-host's own
+    /// failures) and interrupts (iris stopped short by the user).
+    errors: u64,
+    interrupts: u64,
+    /// The session's state at the last poll, and when iris last finished a turn (its `Stop` hook): herdr shows an
+    /// interrupt as a finish, and Claude Code runs `Stop` on a finish but not on an interrupt. None until a hook is
+    /// heard from, so a session without the hooks never reads as interrupted.
+    session: herdr::State,
+    finished: Option<std::time::Instant>,
 }
+
+/// A finish's `Stop` comes before herdr sees the turn done (it reads the terminal; the bridge polls every 2 s).
+const STOP_BEFORE_DONE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// `$XDG_STATE_HOME/zr/companions.db`, or `~/.local/state/zr/companions.db`.
 fn path() -> Option<PathBuf> {
@@ -107,6 +120,10 @@ impl Companions {
             plans: HashMap::new(),
             status: None,
             looking: None,
+            errors: 0,
+            interrupts: 0,
+            session: herdr::State::Absent,
+            finished: None,
         };
         c.last = c
             .state_message()
@@ -192,24 +209,62 @@ impl Companions {
     /// from now, for LOOK_HOLD (spec: the orb as Claude's presence).
     pub fn looked_at(&mut self, target: &'static str) {
         self.looking = Some((std::time::Instant::now() + LOOK_HOLD, target));
+        self.publish();
+    }
+
+    /// Something failed: the orb breaks up for a moment (the headset limits how often).
+    pub fn error(&mut self, what: &str) {
+        self.errors += 1;
+        println!("claude: orb error {}: {what}", self.errors);
+        self.publish();
+    }
+
+    /// One of iris's hooks (`zr-mcp hook`): `stop` (a turn finished), `stop_failed` (ended by an API error) or
+    /// `tool_failed`, with the tool's name and nothing of its input or output.
+    pub fn hook(&mut self, event: &str, tool: &str) -> anyhow::Result<()> {
+        match event {
+            "stop" => self.finished = Some(std::time::Instant::now()),
+            "stop_failed" => {
+                self.finished = Some(std::time::Instant::now());
+                self.error("iris's turn ended by an API error");
+            }
+            "tool_failed" => self.error(&format!("iris's {tool} call failed")),
+            _ => anyhow::bail!("unknown hook event {event:?}"),
+        }
+        Ok(())
+    }
+
+    fn publish(&mut self) {
+        let presence = self.presence(self.session);
         if let Some(s) = &self.status {
-            s.lock()
-                .unwrap()
-                .set(herdr::MODULE, format!("looking\t{target}"));
+            s.lock().unwrap().set(herdr::MODULE, presence);
         }
     }
 
-    /// The `claude` module's state: looking while a read is fresh, else the session's own state.
+    /// The `claude` module's state: looking while a read is fresh, else the session's own state; then, on a second
+    /// line, the errors and interrupts so far. Each poll also tells a finish from an interrupt: working or waiting
+    /// on the user, then done or idle with no `Stop` just before, is the user's Esc.
     pub fn presence(&mut self, session: herdr::State) -> String {
-        match self.looking {
-            Some((until, target)) if std::time::Instant::now() < until => {
-                format!("looking\t{target}")
-            }
+        use herdr::State::*;
+        let now = std::time::Instant::now();
+        if matches!(self.session, Working | Blocked)
+            && matches!(session, Done | Idle)
+            && self
+                .finished
+                .is_some_and(|at| now.duration_since(at) > STOP_BEFORE_DONE)
+        {
+            self.interrupts += 1;
+            println!("claude: {} interrupted ({})", herdr::AGENT, self.interrupts);
+        }
+        self.session = session;
+        let state = match self.looking {
+            Some((until, target)) if now < until => format!("looking\t{target}"),
             _ => {
                 self.looking = None;
                 session.name().to_string()
             }
-        }
+        };
+        format!("{state}\nevents\t{}\t{}", self.errors, self.interrupts)
     }
 
     /// An event routed `claude`, for the bridge to interrupt `iris` with.
@@ -274,6 +329,9 @@ impl Companions {
         text: &str,
         d: &Decision,
     ) -> i64 {
+        if let Some(why) = &d.fallback {
+            self.error(&format!("the router fell back: {why}"));
+        }
         let forward = source == "desktop" && d.route != Route::Ignore;
         let sent_ns = monotonic_ns();
         if forward {
@@ -852,6 +910,9 @@ impl Companions {
             if let Some(id) = m["id"].as_i64().filter(|&i| i > 0) {
                 self.note(id, json!({"outcome": m["outcome"], "at": m["at"]}));
             }
+            if m["outcome"] == "refused" {
+                self.error("the headset refused an intent");
+            }
             return Ok(());
         }
         if let Some(event) = m["event"].as_i64().filter(|&e| e > 0) {
@@ -1278,16 +1339,60 @@ mod tests {
         let status = crate::status::none();
         let (_, rx) = status.lock().unwrap().subscribe();
         c.status = Some(status);
-        assert_eq!(c.presence(herdr::State::Idle), "idle");
+        assert_eq!(c.presence(herdr::State::Idle), "idle\nevents\t0\t0");
         c.looked_at("pet");
         assert_eq!(
             rx.try_recv().unwrap(),
-            ("claude".to_string(), "looking\tpet".to_string()),
+            (
+                "claude".to_string(),
+                "looking\tpet\nevents\t0\t0".to_string()
+            ),
             "published at once, not at the bridge's next poll"
         );
-        assert_eq!(c.presence(herdr::State::Working), "looking\tpet");
+        assert_eq!(
+            c.presence(herdr::State::Working),
+            "looking\tpet\nevents\t0\t0"
+        );
         c.looking = Some((std::time::Instant::now(), "pet"));
-        assert_eq!(c.presence(herdr::State::Working), "working");
+        assert_eq!(c.presence(herdr::State::Working), "working\nevents\t0\t0");
+    }
+
+    #[test]
+    fn a_turn_done_without_its_stop_hook_was_interrupted() {
+        use herdr::State::*;
+        let mut c = memory();
+        let ago = |s| std::time::Instant::now() - std::time::Duration::from_secs(s);
+        // No hook heard from yet: iris may have none, so a finish is only a finish.
+        c.presence(Working);
+        assert!(c.presence(Done).ends_with("\t0\t0"));
+        // A finish: Stop, then herdr sees it done.
+        c.presence(Working);
+        c.hook("stop", "").unwrap();
+        assert!(c.presence(Done).ends_with("\t0\t0"));
+        // An Esc: done with no Stop since; waiting on the user and then Esc too.
+        c.finished = Some(ago(30));
+        c.presence(Working);
+        assert!(c.presence(Done).ends_with("\t0\t1"));
+        c.presence(Blocked);
+        assert!(c.presence(Idle).ends_with("\t0\t2"));
+        // Not every change: done to idle, or working to blocked, is neither.
+        c.presence(Done);
+        c.presence(Working);
+        c.presence(Blocked);
+        c.presence(Working);
+        c.hook("stop", "").unwrap();
+        assert!(c.presence(Done).ends_with("\t0\t2"));
+    }
+
+    #[test]
+    fn failures_count_for_the_orb_and_an_api_error_is_a_finish() {
+        use herdr::State::*;
+        let mut c = memory();
+        c.hook("tool_failed", "Bash").unwrap();
+        c.presence(Working);
+        c.hook("stop_failed", "").unwrap();
+        assert_eq!(c.presence(Done), "done\nevents\t2\t0");
+        assert!(c.hook("nope", "").is_err());
     }
 
     #[test]

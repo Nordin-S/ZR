@@ -9,7 +9,8 @@
 // Claude's presence (ZrOrbPresence): awake, the board brightens; at work, more so (and the pulses run faster, counted
 // in ZrCoreMotion); the user near, a little more. Unsure (Claude waiting on the user), the board goes lopsided, its
 // centre wandering, its pulses no longer round, and it rolls off true; settling, it rolls back. Back after the user was
-// away, it is dimmer for a moment. All 0 when unset, as in the editor: the asleep look, as approved in P8.
+// away, it is dimmer for a moment. Something failed, the board breaks into shards that fly out from the chip, some
+// gone, and comes back together within a second. All 0 when unset, as in the editor: the asleep look, as approved in P8.
 // Two passes, far side first (Cull Front), so the layers never depend on the mesh's order. Premultiplied: the light
 // adds, _Smoke darkens what is behind at each side it crosses.
 Shader "zr/Orb"
@@ -76,6 +77,8 @@ Shader "zr/Orb"
         float _ZrUnsure;
         float _ZrDim;
         float _ZrRoll;
+        // A failure's moment, 1 at once and back to 0 within a second (ZrOrbPresence).
+        float _ZrFracture;
 
         struct Attributes
         {
@@ -135,12 +138,24 @@ Shader "zr/Orb"
             float side = _ZrUnsure > 0 ? sin(atan2(q.y, q.x) + t * 0.4) : 0;
             rho *= 1 + 0.18 * _ZrUnsure * side;
             float2 uv = 0.5 + 0.5 * rho * q / max(length(q), 1e-5);
-            half2 c = SAMPLE_TEXTURE2D(_Circuit, sampler_Circuit, uv).rg;
+            // Broken: square shards, each carrying its piece of the board out from the chip and a little aside,
+            // shrunk toward their middles so the dark shows between them, a few gone.
+            half shard = 1;
+            if (_ZrFracture > 0)
+            {
+                const float cells = 12;
+                float2 cell = floor(uv * cells);
+                float2 h = frac(sin(float2(dot(cell, float2(127.1, 311.7)), dot(cell, float2(269.5, 183.3)))) * 43758.5453);
+                float2 local = frac(uv * cells) - 0.5;
+                shard = (all(abs(local) < 0.5 - 0.3 * _ZrFracture) && h.x > 0.45 * _ZrFracture) ? 1 : 0;
+                uv += ((uv - 0.5) * 0.3 + (h - 0.5) * 0.1) * _ZrFracture;
+            }
+            half2 c = SAMPLE_TEXTURE2D(_Circuit, sampler_Circuit, uv).rg * shard;
             // A pulse running out from the chip every few seconds, brightening the traces it passes; unsure, it runs
             // ahead on one side and lags on the other.
             float front = _ZrPulse * 1.4 - 0.2 + 0.12 * _ZrUnsure * side;
             half pulse = exp(-(rho - front) * (rho - front) / 0.004);
-            half glint = 0.7 + 0.3 * sin(t * 3 + rho * 47 + q.x * 13);
+            half glint = (0.7 + 0.3 * sin(t * 3 + rho * 47 + q.x * 13)) * (1 + 2 * _ZrFracture);
             half lines = 1 + 0.9 * _ZrAwake + 0.6 * _ZrWork + 0.5 * _ZrNear;
             half vias = 1 + 0.8 * _ZrAwake + 0.3 * _ZrNear;
             half3 board = _Line.rgb * _LineStrength * lines * c.r * (1 + 2.5 * pulse) + _Via.rgb * _ViaStrength * vias * c.g * glint;

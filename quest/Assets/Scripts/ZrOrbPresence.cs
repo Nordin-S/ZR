@@ -11,9 +11,13 @@ using UnityEngine;
 /// its board turns to them quicker; back after the user was away, it is dimmer the longer they were gone, and wakes.
 /// Rotation is certainty: unsure (the session blocked, waiting on the user), its board goes lopsided and rolls off true,
 /// and its beat goes slow and uneven. Coming to rest is a task's end: from work its pulses slow past their resting beat
-/// once and come back, and a roll comes true with one overshoot, both on springs rather than eased.
+/// once and come back, and a roll comes true with one overshoot, both on springs rather than eased. Form is errors:
+/// something failed (in iris, or zr-host's own), its board breaks into shards for a moment and reforms. Interrupted by
+/// the user, it stops at once: the work level, the roll and the pulse running all cut, the beat held a second.
+/// The host counts errors and interrupts on the module's second line (`events <errors> <interrupts>`), so a two-second
+/// poll misses none; an increase is one happening.
 /// Added by ZrCoreMotion; the board reads the orb's levels as globals (zr/Orb: _ZrAwake, _ZrWork, _ZrNear, _ZrUnsure,
-/// _ZrDim, _ZrRoll), 0 when unset, so the editor and ZrLook's references keep the asleep look.
+/// _ZrDim, _ZrRoll, _ZrFracture), 0 when unset, so the editor and ZrLook's references keep the asleep look.
 public class ZrOrbPresence : MonoBehaviour
 {
     // Easing: the time to make up most of the way (seconds). The gaze comes and goes quicker than a mood.
@@ -38,6 +42,9 @@ public class ZrOrbPresence : MonoBehaviour
     // Off the head the headset may run on (2026-11-11: minutes on a table, no pause, no unmount), so a head stiller
     // than any worn one for this long is away too, from when it went still; moving again, it is back.
     const float StillAway = 15, StillMove = 0.01f, StillTurn = 1f;
+    // Broken: whole for this long, then back on this time constant (seconds), so it is whole again within a second;
+    // no more often than this, so a run of failures can't strobe. Interrupted: the beat held this long.
+    const float FractureHold = 0.12f, FractureBack = 0.16f, FractureEvery = 3, InterruptHold = 1;
     const float SlowestBeat = 0.2f;
     // The chip's glow (zr/Halo quads, art/hub/platform.py) is most of the orb's light, so near and dimmed show there
     // too: the board alone moved the orb's brightness 1-2% (editor renders, 2026-11-11).
@@ -48,6 +55,7 @@ public class ZrOrbPresence : MonoBehaviour
     static readonly int AwakeId = Shader.PropertyToID("_ZrAwake"), WorkId = Shader.PropertyToID("_ZrWork");
     static readonly int NearId = Shader.PropertyToID("_ZrNear"), UnsureId = Shader.PropertyToID("_ZrUnsure");
     static readonly int DimId = Shader.PropertyToID("_ZrDim"), RollId = Shader.PropertyToID("_ZrRoll");
+    static readonly int FractureId = Shader.PropertyToID("_ZrFracture");
     static readonly int LevelId = Shader.PropertyToID("_Level");
 
     ZrDesktop desktop;
@@ -58,7 +66,9 @@ public class ZrOrbPresence : MonoBehaviour
     Material beamMaterial;
     Material[] flares = new Material[0];
     float[] flareStrength = new float[0];
-    float awake, work, workVel, look, near, unsure, roll, rollVel, dim;
+    float awake, work, workVel, look, near, unsure, roll, rollVel, dim, fracture;
+    float fracturedAt = -100, heldUntil = -1;
+    long errorsSeen = -1, interruptsSeen = -1;
     bool wasNear, settling;
     // When the user went, on the wall clock: the app pauses as the headset comes off, and Oculus sends its unmount
     // only on resume, a moment before the mount (seen 2026-11-11: paused 21 s, unmounted to mounted 1 s).
@@ -188,7 +198,9 @@ public class ZrOrbPresence : MonoBehaviour
     void Update()
     {
         string s = desktop != null && desktop.Status.TryGetValue("claude", out var v) ? v : "";
-        var f = s.Split('\n')[0].Split('\t');
+        var lines = s.Split('\n');
+        var f = lines[0].Split('\t');
+        Happenings(lines.Length > 1 ? lines[1].Split('\t') : null);
         if (f[0] != state || (f[0] == "looking" && f.Length > 1 && f[1] != target))
         {
             state = f[0];
@@ -252,15 +264,52 @@ public class ZrOrbPresence : MonoBehaviour
         Shader.SetGlobalFloat(UnsureId, unsure);
         Shader.SetGlobalFloat(DimId, dim);
         Shader.SetGlobalFloat(RollId, roll);
+        float broken = Time.time - fracturedAt;
+        fracture = broken < FractureHold ? 1 : Mathf.Exp(-(broken - FractureHold) / FractureBack);
+        if (fracture < 0.01f)
+            fracture = 0;
+        Shader.SetGlobalFloat(FractureId, fracture);
+        // Broken, the chip's light flickers with it.
+        float flicker = 1 - 0.6f * fracture * (0.5f + 0.5f * Mathf.Sin(Time.time * 60));
         for (int i = 0; i < flares.Length; i++)
-            flares[i].SetFloat(StrengthId, flareStrength[i] * (1 + FlareNear * near) * (1 - FlareDim * dim));
+            flares[i].SetFloat(StrengthId, flareStrength[i] * (1 + FlareNear * near) * (1 - FlareDim * dim) * flicker);
         if (core != null)
         {
             float beat = Mathf.Lerp(1, Mathf.Lerp(BeatLow, BeatHigh, Mathf.PerlinNoise(t * BeatWander, 9.1f)), unsure);
-            core.PulseSpeed = Mathf.Max(SlowestBeat, (1 + (WorkPulses - 1) * work) * beat);
+            core.PulseSpeed = Time.time < heldUntil ? 0 : Mathf.Max(SlowestBeat, (1 + (WorkPulses - 1) * work) * beat);
             core.EyeFollowSpeed = 1 + (NearFollow - 1) * near;
         }
         Gaze();
+    }
+
+    // The host's counts: the first seen (or after a host restart, lower) is where counting starts, not a happening.
+    void Happenings(string[] e)
+    {
+        if (e == null || e.Length < 3 || e[0] != "events" || !long.TryParse(e[1], out long errors) ||
+            !long.TryParse(e[2], out long interrupts))
+            return;
+        if (errorsSeen >= 0 && errors > errorsSeen)
+        {
+            if (Time.time - fracturedAt >= FractureEvery)
+            {
+                fracturedAt = Time.time;
+                Debug.Log($"zr: orb breaks up (error {errors})");
+            }
+            else
+                Debug.Log($"zr: orb error {errors} within {FractureEvery:F0} s of the last, not shown");
+        }
+        if (interruptsSeen >= 0 && interrupts > interruptsSeen)
+        {
+            // Before this frame's state is read, so the done that comes with it doesn't settle.
+            work = workVel = roll = rollVel = unsure = 0;
+            settling = true;
+            heldUntil = Time.time + InterruptHold;
+            if (core != null)
+                core.CutPulse();
+            Debug.Log($"zr: orb stops at once (interrupt {interrupts})");
+        }
+        errorsSeen = errors;
+        interruptsSeen = interrupts;
     }
 
     static void Spring(ref float x, ref float v, float to, float dt)
@@ -305,7 +354,7 @@ public class ZrOrbPresence : MonoBehaviour
     {
         OVRManager.HMDUnmounted -= Unmounted;
         OVRManager.HMDMounted -= Mounted;
-        foreach (var id in new[] { AwakeId, WorkId, NearId, UnsureId, DimId, RollId })
+        foreach (var id in new[] { AwakeId, WorkId, NearId, UnsureId, DimId, RollId, FractureId })
             Shader.SetGlobalFloat(id, 0);
         for (int i = 0; i < flares.Length; i++)
             flares[i].SetFloat(StrengthId, flareStrength[i]);

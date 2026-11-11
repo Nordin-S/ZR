@@ -175,6 +175,7 @@ fn run(companions: Shared, rx: Receiver<Ask>) {
                     a.event,
                     json!({"small": format!("{e:#}"), "small_ms": ms, "route": "local"}),
                 );
+                c.error("the small LLM failed");
             }
         }
     }
