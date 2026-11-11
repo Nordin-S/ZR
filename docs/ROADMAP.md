@@ -969,7 +969,7 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     **Exit:** each behaviour is seen on the headset when cued, its log line checked against its signal; the user can
     tell which situation it is from the orb alone; each effect's app GPU cost is measured at the same view and clock
     (the fracture is the one likely to cost); the user's OK on the look.
-  - [ ] Slice 3c: fetch (the user's idea, 2026-11-11: "a virtual hologram looking ball as big as a tennis ball we
+  - [x] Slice 3c: fetch (the user's idea, 2026-11-11: "a virtual hologram looking ball as big as a tennis ball we
     can throw and have the fox fetch. Fox can also on own accord at times play with the ball or also bring the ball
     to user to play fetch"). `ZrBall`: a hologram ball 6.6 cm across (`zr/Ball`: a grid on its own space that turns
     as it rolls, a rim, a glow round it and its light on the floor under it), its own few lines of physics (falls,
@@ -1003,7 +1003,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       full and still, and the grip, a fist or a pinch calls it (a grab up to 0.3 s after the snap is lost counts).
       The user: "works quite well". Seen in the log: called by grip and by pinch from 0.7 m; two hand throws, the
       fastest stretch 5.4 and 4.9 m/s against 1.1 and 1.6 at the release, landing 6.4 and 8.5 m out; the second off
-      the deck's edge onto the tiers (0.57 m down), rezzed back and fetched from 7.9 m. Moving by hand not tried yet.
+      the deck's edge onto the tiers (0.57 m down), rezzed back and fetched from 7.9 m.
+    - Then (2026-11-11) the user: "moving by hand using right hand works well. Fox is running also good." In the log:
+      8 hand teleports (up to 4.7 m), 6 turns at 41-46° of roll. Ticked on the user's word. A miss against the exit:
+      its cost was never measured on against off; the main thread read 4.2 ms p50 (4.5-4.8 p95) with hands and the
+      ball live, the app GPU not read.
 
     **Exit:** on the headset, cued: a throw fetched and brought back from the deck's far side and from by the core's
     ledge; the ball taken from its mouth; a catch; called from afar; the fox playing with it alone and bringing it
