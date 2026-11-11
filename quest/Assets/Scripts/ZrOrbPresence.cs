@@ -14,10 +14,13 @@ using UnityEngine;
 /// once and come back, and a roll comes true with one overshoot, both on springs rather than eased. Form is errors:
 /// something failed (in iris, or zr-host's own), its board breaks into shards for a moment and reforms. Interrupted by
 /// the user, it stops at once: the work level, the roll and the pulse running all cut, the beat held a second.
-/// The host counts errors and interrupts on the module's second line (`events <errors> <interrupts>`), so a two-second
-/// poll misses none; an increase is one happening.
+/// Precision is certainty, so a finding (Claude's `orb_found`, at most one a minute) is the unsure look's opposite: any
+/// roll and wander cut, the far side's board turning into line with the near one, a sharp front of light run out once,
+/// the board and the chip's glow flared, about two seconds in all.
+/// The host counts errors, interrupts and findings on the module's second line (`events <errors> <interrupts>
+/// <found>`), so a two-second poll misses none; an increase is one happening.
 /// Added by ZrCoreMotion; the board reads the orb's levels as globals (zr/Orb: _ZrAwake, _ZrWork, _ZrNear, _ZrUnsure,
-/// _ZrDim, _ZrRoll, _ZrFracture), 0 when unset, so the editor and ZrLook's references keep the asleep look.
+/// _ZrDim, _ZrRoll, _ZrFracture, _ZrAlign, _ZrAlignFront), 0 when unset, so the editor and ZrLook's references keep the asleep look.
 public class ZrOrbPresence : MonoBehaviour
 {
     // Easing: the time to make up most of the way (seconds). The gaze comes and goes quicker than a mood.
@@ -45,6 +48,9 @@ public class ZrOrbPresence : MonoBehaviour
     // Broken: whole for this long, then back on this time constant (seconds), so it is whole again within a second;
     // no more often than this, so a run of failures can't strobe. Interrupted: the beat held this long.
     const float FractureHold = 0.12f, FractureBack = 0.16f, FractureEvery = 3, InterruptHold = 1;
+    // Found: into line over AlignIn, held to AlignHold, then back on AlignBack (seconds); the front crosses the board
+    // (rho 0 to 1.2) in AlignSweep; the chip's glow flares by this much at the peak.
+    const float AlignIn = 0.2f, AlignHold = 0.7f, AlignBack = 0.45f, AlignSweep = 0.5f, FlareFound = 1.2f;
     const float SlowestBeat = 0.2f;
     // The chip's glow (zr/Halo quads, art/hub/platform.py) is most of the orb's light, so near and dimmed show there
     // too: the board alone moved the orb's brightness 1-2% (editor renders, 2026-11-11).
@@ -56,6 +62,7 @@ public class ZrOrbPresence : MonoBehaviour
     static readonly int NearId = Shader.PropertyToID("_ZrNear"), UnsureId = Shader.PropertyToID("_ZrUnsure");
     static readonly int DimId = Shader.PropertyToID("_ZrDim"), RollId = Shader.PropertyToID("_ZrRoll");
     static readonly int FractureId = Shader.PropertyToID("_ZrFracture");
+    static readonly int AlignId = Shader.PropertyToID("_ZrAlign"), AlignFrontId = Shader.PropertyToID("_ZrAlignFront");
     static readonly int LevelId = Shader.PropertyToID("_Level");
 
     ZrDesktop desktop;
@@ -67,8 +74,8 @@ public class ZrOrbPresence : MonoBehaviour
     Material[] flares = new Material[0];
     float[] flareStrength = new float[0];
     float awake, work, workVel, look, near, unsure, roll, rollVel, dim, fracture;
-    float fracturedAt = -100, heldUntil = -1;
-    long errorsSeen = -1, interruptsSeen = -1;
+    float fracturedAt = -100, heldUntil = -1, foundAt = -100;
+    long errorsSeen = -1, interruptsSeen = -1, foundSeen = -1;
     bool wasNear, settling;
     // When the user went, on the wall clock: the app pauses as the headset comes off, and Oculus sends its unmount
     // only on resume, a moment before the mount (seen 2026-11-11: paused 21 s, unmounted to mounted 1 s).
@@ -269,10 +276,18 @@ public class ZrOrbPresence : MonoBehaviour
         if (fracture < 0.01f)
             fracture = 0;
         Shader.SetGlobalFloat(FractureId, fracture);
+        float since = Time.time - foundAt;
+        float align = since < AlignIn ? Mathf.SmoothStep(0, 1, since / AlignIn)
+            : since < AlignHold ? 1 : Mathf.Exp(-(since - AlignHold) / AlignBack);
+        if (align < 0.01f)
+            align = 0;
+        Shader.SetGlobalFloat(AlignId, align);
+        Shader.SetGlobalFloat(AlignFrontId, since < AlignSweep ? 1.2f * since / AlignSweep : 0);
         // Broken, the chip's light flickers with it.
         float flicker = 1 - 0.6f * fracture * (0.5f + 0.5f * Mathf.Sin(Time.time * 60));
         for (int i = 0; i < flares.Length; i++)
-            flares[i].SetFloat(StrengthId, flareStrength[i] * (1 + FlareNear * near) * (1 - FlareDim * dim) * flicker);
+            flares[i].SetFloat(StrengthId,
+                flareStrength[i] * (1 + FlareNear * near + FlareFound * align) * (1 - FlareDim * dim) * flicker);
         if (core != null)
         {
             float beat = Mathf.Lerp(1, Mathf.Lerp(BeatLow, BeatHigh, Mathf.PerlinNoise(t * BeatWander, 9.1f)), unsure);
@@ -285,9 +300,17 @@ public class ZrOrbPresence : MonoBehaviour
     // The host's counts: the first seen (or after a host restart, lower) is where counting starts, not a happening.
     void Happenings(string[] e)
     {
-        if (e == null || e.Length < 3 || e[0] != "events" || !long.TryParse(e[1], out long errors) ||
-            !long.TryParse(e[2], out long interrupts))
+        if (e == null || e.Length < 4 || e[0] != "events" || !long.TryParse(e[1], out long errors) ||
+            !long.TryParse(e[2], out long interrupts) || !long.TryParse(e[3], out long found))
             return;
+        if (foundSeen >= 0 && found > foundSeen)
+        {
+            // Resolved: whatever was off true is true at once.
+            roll = rollVel = unsure = 0;
+            foundAt = Time.time;
+            Debug.Log($"zr: orb aligns (found {found})");
+        }
+        foundSeen = found;
         if (errorsSeen >= 0 && errors > errorsSeen)
         {
             if (Time.time - fracturedAt >= FractureEvery)
@@ -354,7 +377,7 @@ public class ZrOrbPresence : MonoBehaviour
     {
         OVRManager.HMDUnmounted -= Unmounted;
         OVRManager.HMDMounted -= Mounted;
-        foreach (var id in new[] { AwakeId, WorkId, NearId, UnsureId, DimId, RollId, FractureId })
+        foreach (var id in new[] { AwakeId, WorkId, NearId, UnsureId, DimId, RollId, FractureId, AlignId, AlignFrontId })
             Shader.SetGlobalFloat(id, 0);
         for (int i = 0; i < flares.Length; i++)
             flares[i].SetFloat(StrengthId, flareStrength[i]);

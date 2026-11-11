@@ -71,12 +71,18 @@ pub struct Companions {
     /// failures) and interrupts (iris stopped short by the user).
     errors: u64,
     interrupts: u64,
+    /// Findings Claude showed (`orb_found`), and when the last one was: at most one a minute, so it stays a finding.
+    found: u64,
+    found_at: Option<std::time::Instant>,
     /// The session's state at the last poll, and when iris last finished a turn (its `Stop` hook): herdr shows an
     /// interrupt as a finish, and Claude Code runs `Stop` on a finish but not on an interrupt. None until a hook is
     /// heard from, so a session without the hooks never reads as interrupted.
     session: herdr::State,
     finished: Option<std::time::Instant>,
 }
+
+/// The least time between two findings on the orb.
+const FOUND_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A finish's `Stop` comes before herdr sees the turn done (it reads the terminal; the bridge polls every 2 s).
 const STOP_BEFORE_DONE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -122,6 +128,8 @@ impl Companions {
             looking: None,
             errors: 0,
             interrupts: 0,
+            found: 0,
+            found_at: None,
             session: herdr::State::Absent,
             finished: None,
         };
@@ -234,6 +242,25 @@ impl Companions {
         Ok(())
     }
 
+    /// Claude found something (`orb_found`): the orb aligns, sharp and bright. Refused within FOUND_EVERY of the last.
+    pub fn orb_found(&mut self) -> anyhow::Result<()> {
+        let now = std::time::Instant::now();
+        if let Some(at) = self
+            .found_at
+            .filter(|&at| now.duration_since(at) < FOUND_EVERY)
+        {
+            anyhow::bail!(
+                "the orb showed a finding {} s ago; at most one a minute",
+                now.duration_since(at).as_secs()
+            );
+        }
+        self.found_at = Some(now);
+        self.found += 1;
+        println!("claude: orb found {}", self.found);
+        self.publish();
+        Ok(())
+    }
+
     fn publish(&mut self) {
         let presence = self.presence(self.session);
         if let Some(s) = &self.status {
@@ -242,7 +269,7 @@ impl Companions {
     }
 
     /// The `claude` module's state: looking while a read is fresh, else the session's own state; then, on a second
-    /// line, the errors and interrupts so far. Each poll also tells a finish from an interrupt: working or waiting
+    /// line, the errors, interrupts and findings so far. Each poll also tells a finish from an interrupt: working or waiting
     /// on the user, then done or idle with no `Stop` just before, is the user's Esc.
     pub fn presence(&mut self, session: herdr::State) -> String {
         use herdr::State::*;
@@ -264,7 +291,10 @@ impl Companions {
                 session.name().to_string()
             }
         };
-        format!("{state}\nevents\t{}\t{}", self.errors, self.interrupts)
+        format!(
+            "{state}\nevents\t{}\t{}\t{}",
+            self.errors, self.interrupts, self.found
+        )
     }
 
     /// An event routed `claude`, for the bridge to interrupt `iris` with.
@@ -1339,22 +1369,25 @@ mod tests {
         let status = crate::status::none();
         let (_, rx) = status.lock().unwrap().subscribe();
         c.status = Some(status);
-        assert_eq!(c.presence(herdr::State::Idle), "idle\nevents\t0\t0");
+        assert_eq!(c.presence(herdr::State::Idle), "idle\nevents\t0\t0\t0");
         c.looked_at("pet");
         assert_eq!(
             rx.try_recv().unwrap(),
             (
                 "claude".to_string(),
-                "looking\tpet\nevents\t0\t0".to_string()
+                "looking\tpet\nevents\t0\t0\t0".to_string()
             ),
             "published at once, not at the bridge's next poll"
         );
         assert_eq!(
             c.presence(herdr::State::Working),
-            "looking\tpet\nevents\t0\t0"
+            "looking\tpet\nevents\t0\t0\t0"
         );
         c.looking = Some((std::time::Instant::now(), "pet"));
-        assert_eq!(c.presence(herdr::State::Working), "working\nevents\t0\t0");
+        assert_eq!(
+            c.presence(herdr::State::Working),
+            "working\nevents\t0\t0\t0"
+        );
     }
 
     #[test]
@@ -1364,24 +1397,24 @@ mod tests {
         let ago = |s| std::time::Instant::now() - std::time::Duration::from_secs(s);
         // No hook heard from yet: iris may have none, so a finish is only a finish.
         c.presence(Working);
-        assert!(c.presence(Done).ends_with("\t0\t0"));
+        assert!(c.presence(Done).ends_with("\t0\t0\t0"));
         // A finish: Stop, then herdr sees it done.
         c.presence(Working);
         c.hook("stop", "").unwrap();
-        assert!(c.presence(Done).ends_with("\t0\t0"));
+        assert!(c.presence(Done).ends_with("\t0\t0\t0"));
         // An Esc: done with no Stop since; waiting on the user and then Esc too.
         c.finished = Some(ago(30));
         c.presence(Working);
-        assert!(c.presence(Done).ends_with("\t0\t1"));
+        assert!(c.presence(Done).ends_with("\t0\t1\t0"));
         c.presence(Blocked);
-        assert!(c.presence(Idle).ends_with("\t0\t2"));
+        assert!(c.presence(Idle).ends_with("\t0\t2\t0"));
         // Not every change: done to idle, or working to blocked, is neither.
         c.presence(Done);
         c.presence(Working);
         c.presence(Blocked);
         c.presence(Working);
         c.hook("stop", "").unwrap();
-        assert!(c.presence(Done).ends_with("\t0\t2"));
+        assert!(c.presence(Done).ends_with("\t0\t2\t0"));
     }
 
     #[test]
@@ -1391,8 +1424,18 @@ mod tests {
         c.hook("tool_failed", "Bash").unwrap();
         c.presence(Working);
         c.hook("stop_failed", "").unwrap();
-        assert_eq!(c.presence(Done), "done\nevents\t2\t0");
+        assert_eq!(c.presence(Done), "done\nevents\t2\t0\t0");
         assert!(c.hook("nope", "").is_err());
+    }
+
+    #[test]
+    fn a_finding_shows_at_most_once_a_minute() {
+        let mut c = memory();
+        c.orb_found().unwrap();
+        assert!(c.orb_found().is_err(), "a second within the minute");
+        c.found_at = Some(std::time::Instant::now() - FOUND_EVERY);
+        c.orb_found().unwrap();
+        assert!(c.presence(herdr::State::Working).ends_with("\t0\t0\t2"));
     }
 
     #[test]

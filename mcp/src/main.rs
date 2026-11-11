@@ -302,6 +302,15 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "orb_found",
+            "description": "Show on the orb, your presence in the user's VR space, that you found something: it \
+                comes into a sharp, bright alignment for a moment. Only for a real finding the user would want to \
+                know of: the cause of a problem, the answer they were waiting for, something unexpected that \
+                matters. Not for progress, a step done, or routine results. At most one a minute (refused \
+                sooner). It says nothing of what you found: tell the user that yourself.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        },
+        {
             "name": "show_window",
             "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
                 window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
@@ -380,6 +389,7 @@ fn call(params: &Value) -> Value {
             "steps": args["steps"],
             "seconds": args["seconds"],
         })),
+        Some("orb_found") => ask(json!({ "op": "orb_found" })),
         Some("route_label") => ask(json!({
             "op": "route_label",
             "event": args["event"],
@@ -455,7 +465,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 13);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }

@@ -955,7 +955,16 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       for the user: three break-ups; a finish's settle; Esc mid-answer (`[Request interrupted by user]` in the
       transcript, no `Stop`), stopped at once. (One run looked like a miss: the turn had ended by itself mid-sentence,
       `end_turn` and `Stop`, before the Esc reached an idle prompt.) The user: "both look right".
-    - [ ] Step 3, discovery: the zr-mcp tool, its wording in `iris/CLAUDE.md`, the alignment.
+    - [ ] Step 3, discovery: the zr-mcp tool, its wording in `iris/CLAUDE.md`, the alignment. Built 2026-11-11:
+      zr-mcp `orb_found` (no arguments: the orb says that, not what; Claude says what in words), refused within a
+      minute of the last (zr-host), counted as the module's third number. `iris/CLAUDE.md` gains "The orb is me":
+      what the orb shows of it unasked, and `orb_found` only for a real finding, never for progress. The orb:
+      unsure's opposite, any roll and wander cut at once; the far side's board, drawn turned 45° for depth, turns into
+      line with the near one over 0.2 s; a sharp front of light runs out from the chip in 0.5 s; the board (+150%
+      lines) and the chip's glow (+120%) flare; held to 0.7 s, then back over ~1.5 s. On the headset: `orb_found`,
+      `aligns (found 1)`, a second refused 2 s later; again a minute on, `aligns (found 2)`. Cost: the second holding
+      most of it read 8.46 ms against 8.0-8.7 before (525 MHz); a step to 9.5 ms a second later lasted 11 s, past
+      the 2 s alignment, so the view, not it. One more exp a pixel while it shows.
 
     **Exit:** each behaviour is seen on the headset when cued, its log line checked against its signal; the user can
     tell which situation it is from the orb alone; each effect's app GPU cost is measured at the same view and clock

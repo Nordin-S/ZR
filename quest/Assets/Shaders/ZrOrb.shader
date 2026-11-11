@@ -10,7 +10,9 @@
 // in ZrCoreMotion); the user near, a little more. Unsure (Claude waiting on the user), the board goes lopsided, its
 // centre wandering, its pulses no longer round, and it rolls off true; settling, it rolls back. Back after the user was
 // away, it is dimmer for a moment. Something failed, the board breaks into shards that fly out from the chip, some
-// gone, and comes back together within a second. All 0 when unset, as in the editor: the asleep look, as approved in P8.
+// gone, and comes back together within a second. Claude found something, the far side's board turns into line with
+// the near one, a sharp front of light runs out from the chip once and the board flares, for about two seconds.
+// All 0 when unset, as in the editor: the asleep look, as approved in P8.
 // Two passes, far side first (Cull Front), so the layers never depend on the mesh's order. Premultiplied: the light
 // adds, _Smoke darkens what is behind at each side it crosses.
 Shader "zr/Orb"
@@ -79,6 +81,10 @@ Shader "zr/Orb"
         float _ZrRoll;
         // A failure's moment, 1 at once and back to 0 within a second (ZrOrbPresence).
         float _ZrFracture;
+        // A finding's moment (ZrOrbPresence): how aligned and bright, 0-1, and the rho its front has reached (0: none,
+        // so unset is none).
+        float _ZrAlign;
+        float _ZrAlignFront;
 
         struct Attributes
         {
@@ -131,7 +137,10 @@ Shader "zr/Orb"
             if (far)
             {
                 a = PI - a;
-                q = float2(q.x - q.y, q.x + q.y) * 0.70710678;
+                // Turned 45 degrees for depth; aligned on a finding.
+                float sf, cf;
+                sincos(PI * 0.25 * (1 - _ZrAlign), sf, cf);
+                q = float2(cf * q.x - sf * q.y, sf * q.x + cf * q.y);
             }
             float rho = a / (PI * 0.5);
             // Unsure, lopsided: stretched on one side, pulled in on the other, the side turning slowly.
@@ -156,9 +165,10 @@ Shader "zr/Orb"
             float front = _ZrPulse * 1.4 - 0.2 + 0.12 * _ZrUnsure * side;
             half pulse = exp(-(rho - front) * (rho - front) / 0.004);
             half glint = (0.7 + 0.3 * sin(t * 3 + rho * 47 + q.x * 13)) * (1 + 2 * _ZrFracture);
-            half lines = 1 + 0.9 * _ZrAwake + 0.6 * _ZrWork + 0.5 * _ZrNear;
-            half vias = 1 + 0.8 * _ZrAwake + 0.3 * _ZrNear;
-            half3 board = _Line.rgb * _LineStrength * lines * c.r * (1 + 2.5 * pulse) + _Via.rgb * _ViaStrength * vias * c.g * glint;
+            half found = _ZrAlignFront > 0 ? exp(-(rho - _ZrAlignFront) * (rho - _ZrAlignFront) / 0.0015) : 0;
+            half lines = 1 + 0.9 * _ZrAwake + 0.6 * _ZrWork + 0.5 * _ZrNear + 1.5 * _ZrAlign;
+            half vias = 1 + 0.8 * _ZrAwake + 0.3 * _ZrNear + _ZrAlign;
+            half3 board = _Line.rgb * _LineStrength * lines * c.r * (1 + 2.5 * pulse + 5 * found) + _Via.rgb * _ViaStrength * vias * c.g * glint;
             return board * (1 - 0.7 * _ZrDim);
         }
         ENDHLSL
