@@ -889,6 +889,46 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       and these logs are where AI reads (`logs/`). Fixed (windows.rs, capture.rs): a title only for a window visible
       to AI; rerun, none in the new log over three title changes. `zr-host probe` still prints titles: it's the
       user's own listing. The older logs in `logs/` (gitignored) still hold the titles of the time
+  - [ ] Slice 3b: the orb's behavioural personality (the user's idea, 2026-11-11, after seeing slice 3's orb: "feels
+    as if something is missing"). The orb reacts to the user and to Claude's work through how it moves and glows, not
+    symbols (no red error mark: what isn't resolved looks unresolved). It must stay consistent and meaningful, not
+    decorative, so each channel means one thing only, and every behaviour comes from a signal that is logged
+    (`zr: orb <behaviour>`) and can be cued and checked on the headset; nothing animates without one beyond P8's idle
+    drift.
+    The channels and what each one means:
+    - light intensity: how present Claude is (asleep, awake, attentive);
+    - pulse rhythm: Claude's thinking tempo (resting beat, fast while working, uneven while unresolved);
+    - rotation precision and symmetry: certainty (a true spin and a symmetric board when settled; drift and wobble
+      when unresolved; a sharp snap into alignment on a finding);
+    - orientation: what Claude attends to (the board turns toward it; the cone of slice 3 is its strong form);
+    - form integrity: errors (a brief break into particles, then it reforms);
+    - how it comes to rest: the end of a task (a damped settle, not a fade).
+
+    The situations, their signals, and what the orb does:
+
+    | Situation | Signal | The orb |
+    |---|---|---|
+    | The user approaches | the head comes within ~1.5 m of the orb (headset) | the board turns to them, a little brighter |
+    | The user leaves | the headset is taken off (`away`), or they walk off in VR | dims slowly over ~10 s; still present, not the asleep look |
+    | The user interrupts | Esc while iris works (to check: whether herdr tells an interrupt from a finish) | pulses and spin stop at once, without easing |
+    | A task completes | iris working → done | pulses slow with one overshoot, the spin comes true, then rest |
+    | Claude is uncertain | iris `blocked`, waiting on the user's answer or permission | the board goes asymmetric, the beat slower and uneven |
+    | An error | a failed tool call in iris (a Claude Code hook), or zr-host's own (router fallback, an intent the headset refused) | fractures into particles and reforms in ~0.6 s; rate-limited, so it can't strobe |
+    | Claude finds something | Claude says so through a zr-mcp tool; `iris/CLAUDE.md` keeps it for real findings; rate-limited | a sharp luminous alignment |
+    | The user speaks | waits on voice input (P9 above); until then a typed prompt turns straight into working | attentive |
+
+    Only Claude can report a discovery or an uncertainty of its own, so the orb shows what Claude chooses to report.
+    `blocked` is the honest form of uncertainty, since something is waiting on the user; a Claude-reported "unsure"
+    comes only if `blocked` proves not enough.
+    - [ ] Step 1, signals that exist (headset, plus herdr's states): approach, leave, uncertain, settle, and
+      interrupt if herdr shows it. Two new levels on `zr/Orb` (asymmetry, beat irregularity).
+    - [ ] Step 2, errors: the iris hook and zr-host's failures as short events in the `claude` status module; the
+      fracture in the shader.
+    - [ ] Step 3, discovery: the zr-mcp tool, its wording in `iris/CLAUDE.md`, the alignment.
+
+    **Exit:** each behaviour is seen on the headset when cued, its log line checked against its signal; the user can
+    tell which situation it is from the orb alone; each effect's app GPU cost is measured at the same view and clock
+    (the fracture is the one likely to cost); the user's OK on the look.
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
   - [ ] Slice 5: the avatar, its own spec
 
