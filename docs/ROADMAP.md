@@ -920,7 +920,7 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     Only Claude can report a discovery or an uncertainty of its own, so the orb shows what Claude chooses to report.
     `blocked` is the honest form of uncertainty, since something is waiting on the user; a Claude-reported "unsure"
     comes only if `blocked` proves not enough.
-    - [ ] Step 1, signals that exist (headset, plus herdr's states): approach, leave, uncertain, settle. Built
+    - [x] Step 1, signals that exist (headset, plus herdr's states): approach, leave, uncertain, settle. Built
       2026-11-11 (ZrOrbPresence, zr/Orb): new levels `_ZrNear`, `_ZrUnsure`, `_ZrDim`, `_ZrRoll`. Unsure, the board's
       centre wanders off the eye, it is stretched on one side and pulled in on the other, its pulses run ahead on one
       side, it rolls up to 20° off true, wandering, and the beat wanders between 0.3 and 1.2 times its rate. Settling,
@@ -933,7 +933,9 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       then settles. Away missed twice: paused 21 s but timed from the unmount, 1 s (now from the pause); then minutes
       off the head with the headset running on, no pause and no unmount (now stillness). Then: still 15 s (within
       1.2 mm, 0.00°), woke when picked up after 55 s, dimmed 1.00. Settling now only on a finish: working to blocked
-      had logged it. Still to come: the user's call on the look; the cost.
+      had logged it. The user: "looks good". Cost: unsure, the only one with more per-pixel work, against off at the
+      core's edge facing the orb, the same view and 525 MHz: 9.77 ms app GPU both (20 s and 14 s); none measurable.
+      That view is near the budget, though (GPU 97-98% busy, 9.8 of 11.1 ms), the orb large on screen.
     - [ ] Step 2, errors and interrupts: hooks in iris (a failed tool call; `Stop`, whose absence before done marks
       an interrupt) and zr-host's failures as short events in the `claude` status module; the fracture in the
       shader; the interrupt's instant stop.
