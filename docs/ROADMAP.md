@@ -857,7 +857,7 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       later and the fox petted), an abort (the window's panel taken off during a wait: aborted at step 1) and an
       expiry. Fixed on the way: a frame of the mind's own pick between two steps, and a step counted done while the
       fox was still greeting (an intent's time now runs only while it is at it)
-    - [ ] Digests every 10 min, `digest_minutes` in companions.toml (C4). Built 2026-11-10 (digest.rs, the herdr
+    - [x] Digests every 10 min, `digest_minutes` in companions.toml (C4). Built 2026-11-10 (digest.rs, the herdr
       bridge): while something happened beyond the pet's own behaviour, the routes and escalations, what happened (by
       kind and app), what was meant for Claude and how it reached it, the small LLM's intents, Claude's plans, looks
       and persona changes with their outcomes, the pet's time per behaviour and its needs now, what failed; event ids
@@ -865,8 +865,8 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       one replaces one waiting. Each sent is logged (`host`/`digest`), so the next starts where it ended and the
       interval holds across a restart (seen: 2 min 2 s apart with a restart between). Size: the first, 424
       characters as iris got it, about 185 tokens of its context, 2.3 characters a token; capped at 4000 characters
-      (2k tokens at 2 a token), each list at 8. Blocked is unit-tested only. Open: the user's call on whether digests
-      hold what Claude needs
+      (2k tokens at 2 a token), each list at 8. Blocked is unit-tested only. The user, 2026-11-11, after a day of them:
+      "digests are fine"
     - [x] The orb shows iris's state. Built 2026-11-10: the `claude` module carries iris's state, or `looking` and
       at what (`user` for `list_windows`, `pet` for `companion_state` and `companion_look`) for 4 s after a read
       (companion.rs `looked_at`, published at once); ZrOrbPresence eases the orb from it: asleep (no session) as
