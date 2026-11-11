@@ -99,7 +99,12 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     if let Some(h) = &headless {
         spawn_adopter(windows.clone(), h.clone(), layout.clone());
     }
-    crate::scene::serve(windows.clone(), headless.clone(), companions.clone());
+    crate::scene::serve(
+        windows.clone(),
+        headless.clone(),
+        companions.clone(),
+        crate::memory::open(),
+    );
     spawn_exit(exits, headless.clone());
     println!(
         "listening on port {port} (USB: adb reverse tcp:{port} tcp:{port}; Wi-Fi: this host's address)"

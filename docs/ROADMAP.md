@@ -1040,10 +1040,13 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       (2026-11-11: M4 met, `memory_bench` in memory.rs, a file DB of 10k claims and 5k episodes with lexicon words
       and 768-d vectors, 200 queries of 2-4 words: recall p50 24.8 ms, p95 31.4 ms (the query's embedding p95
       12.4 ms, the search p95 20.8 ms), nothing streaming. The vectors load in 33 ms; the compact model takes 34 ms.)
-    - [ ] Step 3: the tools. `remember` (an episode, claims with it as evidence, commitments, kept or dropped ones,
+    - [x] Step 3: the tools. `remember` (an episode, claims with it as evidence, commitments, kept or dropped ones,
       retractions, appraisals, the rolling summary; answers what each claim became and its nearest neighbours, for
       Claude to reconcile), `recall`, `forget`. iris loads the compact model at a session's start (a `SessionStart`
       hook) and its CLAUDE.md says when to write.
+      (2026-11-11: through the live zr-host, a test episode with two near-identical claims: each answered with the
+      other as similar at 0.98; recalled by topic; forgotten, the episode took both claims, their evidence and FTS
+      rows with it, nothing left. The SessionStart hook's `zr-mcp recall` prints the compact model.)
     - [ ] Step 4: the vault, `~/.local/state/zr/vault/`, rewritten after each change: a note per subject with its
       claims as lines and `[[links]]` to episodes and other subjects, one per episode, read-only. Exit: M3's vault
       test; M5 the user's.

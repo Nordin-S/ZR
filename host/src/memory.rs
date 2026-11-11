@@ -9,23 +9,25 @@
 //! inferred) and names a claim it contradicts when the store can't see it; the rules below decide what that does to
 //! what is already believed.
 
-// Until the tools use it (slice 4, step 3).
-#![allow(dead_code)]
-
 use anyhow::{Context, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-/// Migration 3 (companion.rs runs it). `contradicts` links a claim to the one it is in dispute with, so a statement
+use serde_json::{Value, json};
+
+/// Migration 3 (companion.rs runs it). Ids are never reused: a forgotten claim's id, still named in an old
+/// transcript or summary, mustn't come to mean another. `contradicts` links a claim to the one it is in dispute with, so a statement
 /// that later settles the dispute knows what it settles. FTS5 tables are keyed by the row's id.
 pub const SCHEMA: &str = "
     CREATE TABLE episodes (
-        id INTEGER PRIMARY KEY, session TEXT NOT NULL, at INTEGER NOT NULL, summary TEXT NOT NULL,
+        id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, at INTEGER NOT NULL, summary TEXT NOT NULL,
         salience REAL NOT NULL, user_state TEXT, tags TEXT NOT NULL, draft INTEGER NOT NULL DEFAULT 0,
         embedding BLOB);
     CREATE TABLE claims (
-        id INTEGER PRIMARY KEY, subject TEXT NOT NULL, predicate TEXT NOT NULL, object TEXT NOT NULL,
+        id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL, predicate TEXT NOT NULL, object TEXT NOT NULL,
         polarity INTEGER NOT NULL, intensity REAL, scope TEXT NOT NULL, source TEXT NOT NULL,
         confidence REAL NOT NULL, half_life_days REAL NOT NULL, first_seen INTEGER NOT NULL,
         last_confirmed INTEGER NOT NULL, status TEXT NOT NULL, supersedes INTEGER, contradicts INTEGER,
@@ -35,10 +37,10 @@ pub const SCHEMA: &str = "
         claim INTEGER NOT NULL, episode INTEGER NOT NULL, PRIMARY KEY (claim, episode)) WITHOUT ROWID;
     CREATE INDEX claim_evidence_episode ON claim_evidence (episode);
     CREATE TABLE commitments (
-        id INTEGER PRIMARY KEY, who TEXT NOT NULL, what TEXT NOT NULL, made_at INTEGER NOT NULL, due INTEGER,
+        id INTEGER PRIMARY KEY AUTOINCREMENT, who TEXT NOT NULL, what TEXT NOT NULL, made_at INTEGER NOT NULL, due INTEGER,
         status TEXT NOT NULL, evidence INTEGER);
     CREATE TABLE appraisals (
-        id INTEGER PRIMARY KEY, dimension TEXT NOT NULL, at INTEGER NOT NULL, value REAL NOT NULL,
+        id INTEGER PRIMARY KEY AUTOINCREMENT, dimension TEXT NOT NULL, at INTEGER NOT NULL, value REAL NOT NULL,
         reasons TEXT NOT NULL);
     CREATE TABLE summaries (period TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE VIRTUAL TABLE episodes_fts USING fts5(summary, tags);
@@ -287,6 +289,158 @@ pub enum Forget {
 
 pub type Shared = Arc<Mutex<Memory>>;
 
+/// One `remember`: an episode and what it bears out, in one transaction.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RememberIn {
+    #[serde(default)]
+    pub episode: Option<EpisodeIn>,
+    #[serde(default)]
+    pub claims: Vec<ClaimIn>,
+    #[serde(default)]
+    pub commitments: Vec<CommitmentIn>,
+    #[serde(default)]
+    pub settle: Vec<SettleIn>,
+    #[serde(default)]
+    pub retract: Vec<i64>,
+    #[serde(default)]
+    pub appraisals: Vec<AppraisalIn>,
+    /// The rolling summary's parts to replace (now, week, month, milestones); an empty text removes one.
+    #[serde(default)]
+    pub summary: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommitmentIn {
+    pub who: String,
+    pub what: String,
+    /// A local date, YYYY-MM-DD.
+    #[serde(default)]
+    pub due: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettleIn {
+    pub commitment: i64,
+    pub status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppraisalIn {
+    pub dimension: String,
+    pub value: f64,
+    /// `c12`, `e3`; none means the episode written with it.
+    #[serde(default)]
+    pub reasons: Vec<String>,
+}
+
+/// How long a write or a recall waits for Ollama to embed: not on any frame's path, and long enough to load the
+/// model if it was unloaded.
+const EMBED_WAIT: Duration = Duration::from_secs(5);
+/// How alike (cosine) a claim must be to one just written to be shown beside it, for Claude to reconcile.
+const SIMILAR: f32 = 0.7;
+
+fn unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Memory from the file, or none (fail soft: zr-host runs without it, and the tools say so).
+pub fn open() -> Option<Shared> {
+    let m = Memory::open()
+        .inspect_err(|e| println!("memory: not kept: {e:#}"))
+        .ok()?;
+    let shared = Arc::new(Mutex::new(m));
+    // What was written while Ollama was away gets its vectors now.
+    let s = shared.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = embed_pending(&s) {
+            println!("memory: not embedded: {e:#}");
+        }
+    });
+    Some(shared)
+}
+
+/// Embed what isn't yet, Ollama called with the lock released.
+pub fn embed_pending(shared: &Shared) -> anyhow::Result<()> {
+    loop {
+        let todo = shared.lock().unwrap().unembedded(32)?;
+        if todo.is_empty() {
+            return Ok(());
+        }
+        let texts: Vec<String> = todo
+            .iter()
+            .map(|t| format!("search_document: {}", t.2))
+            .collect();
+        let vectors = crate::ollama::embed(&texts, EMBED_WAIT)?;
+        let mut m = shared.lock().unwrap();
+        for ((kind, id, _), v) in todo.into_iter().zip(vectors) {
+            m.set_embedding(kind, id, v)?;
+        }
+    }
+}
+
+/// `recall`: the compact model with no query, else what's remembered about it.
+pub fn recall(shared: &Shared, query: Option<&str>, limit: usize) -> anyhow::Result<String> {
+    let now = unix_ms();
+    let Some(query) = query.map(str::trim).filter(|q| !q.is_empty()) else {
+        return shared.lock().unwrap().compact(now);
+    };
+    let vector = crate::ollama::embed(&[format!("search_query: {query}")], EMBED_WAIT)
+        .inspect_err(|e| println!("memory: recall by words only: {e:#}"))
+        .ok()
+        .map(|mut v| v.remove(0));
+    let found = shared
+        .lock()
+        .unwrap()
+        .recall(now, query, vector.as_deref(), limit)?;
+    Ok(match vector {
+        Some(_) => found,
+        None => format!("(by words only: Ollama didn't answer)\n{found}"),
+    })
+}
+
+/// `remember`, then the new rows embedded and each claim shown with those most like it.
+pub fn remember(shared: &Shared, process: &str, write: RememberIn) -> anyhow::Result<Value> {
+    let mut answer = shared
+        .lock()
+        .unwrap()
+        .remember(process, unix_ms(), &write)?;
+    let embedded = embed_pending(shared);
+    let m = shared.lock().unwrap();
+    if let Some(claims) = answer["claims"].as_array_mut() {
+        for c in claims {
+            let id = c["id"]
+                .as_str()
+                .and_then(|i| i[1..].parse().ok())
+                .unwrap_or(0);
+            let other: Vec<i64> = c["other"]
+                .as_array()
+                .map(|o| {
+                    o.iter()
+                        .filter_map(|i| i.as_str()?[1..].parse().ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let similar = m.similar(id, &other)?;
+            if !similar.is_empty() {
+                c["similar"] = json!(similar);
+            }
+        }
+    }
+    if let Err(e) = embedded {
+        answer["note"] = json!(format!(
+            "not embedded yet, so no similar claims ({e:#}); they will be on the next write"
+        ));
+    }
+    Ok(answer)
+}
+
 pub struct Memory {
     db: Connection,
     /// Every embedded claim's and episode's vector, kept here: read from the file at each recall, 15k of them
@@ -387,10 +541,6 @@ impl Memory {
         Ok(())
     }
 
-    pub fn db(&self) -> &Connection {
-        &self.db
-    }
-
     pub fn episode(
         &self,
         session: &str,
@@ -424,6 +574,7 @@ impl Memory {
     }
 
     /// Write a claim, reconciled against what is already believed (the module's rules), in one transaction.
+    #[cfg(test)]
     pub fn claim(&self, now: i64, c: &ClaimIn) -> anyhow::Result<Outcome> {
         let tx = self.db.unchecked_transaction()?;
         let out = claim(&tx, now, c)?;
@@ -530,6 +681,120 @@ impl Memory {
             )?;
         }
         Ok(())
+    }
+
+    /// One `remember`, all or nothing. The session an episode belongs to is the day and the zr-mcp process (one
+    /// per Claude Code session): "independent" sightings for promotion are on different days or in different
+    /// sessions.
+    pub fn remember(&mut self, process: &str, now: i64, w: &RememberIn) -> anyhow::Result<Value> {
+        let tx = self.db.unchecked_transaction()?;
+        let today: String = self.db.query_row(
+            "SELECT date(?1 / 1000, 'unixepoch', 'localtime')",
+            [now],
+            |r| r.get(0),
+        )?;
+        let session = format!("{today}/{process}");
+        let episode = match &w.episode {
+            Some(e) => Some(self.episode(&session, now, e, false)?),
+            None => None,
+        };
+        let mut answer = json!({});
+        if let Some(e) = episode {
+            answer["episode"] = json!(format!("e{e}"));
+        }
+        let mut claims = Vec::new();
+        for c in &w.claims {
+            let mut c = c.clone();
+            c.evidence.extend(episode);
+            let out = claim(&self.db, now, &c).with_context(|| {
+                format!("claim {:?} {:?} {:?}", c.subject, c.predicate, c.object)
+            })?;
+            claims.push(json!({
+                "id": format!("c{}", out.id),
+                "became": out.became,
+                "other": out.other.iter().map(|o| format!("c{o}")).collect::<Vec<_>>(),
+                "status": out.status,
+                "confidence": (out.confidence * 100.0).round() / 100.0,
+            }));
+        }
+        if !claims.is_empty() {
+            answer["claims"] = json!(claims);
+        }
+        let mut made = Vec::new();
+        for k in &w.commitments {
+            let due = match &k.due {
+                Some(d) => Some(
+                    self.db
+                        .query_row("SELECT unixepoch(?1, 'utc') * 1000", [d], |r| {
+                            r.get::<_, Option<i64>>(0)
+                        })?
+                        .with_context(|| format!("due {d:?}: YYYY-MM-DD"))?,
+                ),
+                None => None,
+            };
+            made.push(format!(
+                "k{}",
+                self.commit(now, &k.who, &k.what, due, episode)?
+            ));
+        }
+        if !made.is_empty() {
+            answer["commitments"] = json!(made);
+        }
+        for s in &w.settle {
+            self.settle(s.commitment, &s.status)?;
+        }
+        for &r in &w.retract {
+            self.retract(r)?;
+        }
+        for a in &w.appraisals {
+            let reasons = if a.reasons.is_empty() {
+                episode.map(|e| vec![format!("e{e}")]).unwrap_or_default()
+            } else {
+                a.reasons.clone()
+            };
+            self.appraise(now, &a.dimension, a.value, &reasons)?;
+        }
+        for (period, text) in &w.summary {
+            self.summarise(now, period, text)?;
+        }
+        tx.commit()?;
+        answer["ok"] = json!(true);
+        Ok(answer)
+    }
+
+    /// Claims still believed or in question most like claim `id`, but for `except`, with how alike they are.
+    pub fn similar(&self, id: i64, except: &[i64]) -> anyhow::Result<Vec<String>> {
+        let Some((_, v)) = self.claim_vectors.iter().find(|(i, _)| *i == id) else {
+            return Ok(Vec::new());
+        };
+        let mut near: Vec<(f32, i64)> = self
+            .claim_vectors
+            .iter()
+            .filter(|(i, _)| *i != id && !except.contains(i))
+            .map(|(i, w)| (v.iter().zip(w).map(|(a, b)| a * b).sum(), *i))
+            .filter(|(s, _)| *s >= SIMILAR)
+            .collect();
+        near.sort_by(|a, b| b.0.total_cmp(&a.0));
+        near.truncate(3);
+        if near.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<String> = near.iter().map(|n| n.1.to_string()).collect();
+        let claims = self.claims(
+            unix_ms(),
+            &format!("id IN ({}) AND {LIVE}", ids.join(",")),
+            &[],
+        )?;
+        Ok(near
+            .iter()
+            .filter_map(|(s, i)| {
+                Some(format!(
+                    "{:.2} {}",
+                    s,
+                    claims.iter().find(|c| c.id == *i)?.line()
+                ))
+            })
+            .collect())
     }
 
     /// Remove what the user wants forgotten, and what existed only because of it: a claim takes the earlier versions
@@ -1795,6 +2060,7 @@ mod tests {
             0
         );
         assert!(m.forget(Forget::Claim(new.id)).is_err());
+        assert!(ep(&m, "d", "later") > shared, "a forgotten id isn't reused");
     }
 
     #[test]
@@ -1996,6 +2262,47 @@ mod tests {
         m.forget(Forget::Claim(fox.id)).unwrap();
         assert!(m.claim_vectors.iter().all(|(id, _)| *id != fox.id));
         assert_eq!(m.unembedded(10).unwrap().len(), 1, "the keyboard episode");
+    }
+
+    #[test]
+    fn remember_writes_all_or_nothing_with_the_episode_as_evidence() {
+        let mut m = store();
+        let w: RememberIn = serde_json::from_value(json!({
+            "episode": {"summary": "the user named the fox", "tags": ["fox"]},
+            "claims": [{"subject": "pet:fox", "predicate": "named", "object": "Ember", "source": "stated"}],
+            "commitments": [{"who": "claude", "what": "call it by name", "due": "2026-11-20"}],
+            "appraisals": [{"dimension": "rapport", "value": 0.4}],
+            "summary": {"now": "naming the fox"}
+        }))
+        .unwrap();
+        let a = m.remember("p1", T0, &w).unwrap();
+        assert_eq!(a["episode"], "e1");
+        assert_eq!(a["claims"][0]["became"], "new");
+        assert_eq!(a["commitments"][0], "k1");
+        let model = m.compact(T0).unwrap();
+        assert!(model.contains("pet:fox named Ember (e1)"), "{model}");
+        assert!(
+            model.contains("rapport +0.4 (+0.0 over the last 1; e1)"),
+            "{model}"
+        );
+        assert!(model.contains("(by 2026-11-20)"), "{model}");
+        let session: String =
+            m.db.query_row("SELECT session FROM episodes", [], |r| r.get(0))
+                .unwrap();
+        assert!(session.ends_with("/p1"), "{session}");
+
+        let bad: RememberIn = serde_json::from_value(json!({
+            "episode": {"summary": "half a write"},
+            "claims": [{"subject": "user", "predicate": "has", "object": "x", "source": "inferred",
+                        "sensitivity": "sensitive"}]
+        }))
+        .unwrap();
+        assert!(m.remember("p1", T0, &bad).is_err());
+        assert_eq!(count(&m, "SELECT count(*) FROM episodes"), 1, "rolled back");
+        assert!(
+            serde_json::from_value::<RememberIn>(json!({"claim": []})).is_err(),
+            "unknown fields refused"
+        );
     }
 
     /// M4: recall over 10k claims and 5k episodes, the query embedded by Ollama as in use. Words from the keyboard's

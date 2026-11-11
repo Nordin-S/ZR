@@ -8,6 +8,9 @@
 //! `zr-mcp hook <stop|stop_failed|tool_failed>` is for Claude Code's hooks in `iris` (iris/.claude/settings.json): it
 //! tells zr-host a turn finished or something failed, for the orb (ROADMAP P9 slice 3b), passing on the tool's name
 //! from the hook's input and nothing else of it. It never fails the hook: without zr-host it does nothing.
+//!
+//! `zr-mcp recall` prints memory's compact model (ROADMAP P9 slice 4), for iris's `SessionStart` hook: what a hook
+//! prints becomes the session's context.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -16,6 +19,20 @@ use std::path::PathBuf;
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
+/// This process, which serves one Claude Code session: zr-host counts sightings from different sessions as
+/// independent (memory's promotion after 3).
+fn process() -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let start = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("{start}-{}", std::process::id())
+    })
+    .clone()
+}
+
 /// Protocol revisions this server speaks; the newest is offered when the client asks for one not listed.
 const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -23,6 +40,13 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("hook") {
         hook(args.get(2).map_or("", String::as_str));
+        return Ok(());
+    }
+    if args.get(1).map(String::as_str) == Some("recall") {
+        match ask(json!({ "op": "recall" })) {
+            Ok(v) => println!("{}", v["text"].as_str().unwrap_or_default()),
+            Err(e) => println!("(Memory not loaded: {e:#}. Call `recall` once zr-host runs.)"),
+        }
         return Ok(());
     }
     let stdin = std::io::stdin();
@@ -311,6 +335,178 @@ fn tools() -> Value {
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         },
         {
+            "name": "recall",
+            "description": "Memory: what you and the user know of each other, kept as evidence. With no query: \
+                the compact model (the rolling summary, open commitments, appraisals and the dispositions they map \
+                to, beliefs about the user, the two of you, yourself, the pet, places and projects, and open \
+                questions), each claim with its id (c12), confidence, source and the episodes (e3) behind it. With \
+                a query: claims and episodes about it, by meaning and by words, sensitive ones included.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 30, "default": 10 },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "remember",
+            "description": "Write to memory, all in one go or nothing. An episode is what happened (a few \
+                sentences, the user's apparent state at the time); every claim and commitment written with it \
+                gets it as evidence. A claim is subject-predicate-object in a scope: subjects `user`, `claude`, \
+                `us`, `pet:<name>`, `place:<name>`, `project:<name>`; predicates such as named, is, works_as, \
+                values, tension, prefers, likes, avoids, uses, tends_to, wants, working_on, boundary, agreed (the \
+                class sets how fast it fades unconfirmed). Source: `stated` (the user said it), `observed`, \
+                `inferred`. Reconciling is done for you: the same claim again from a new episode reinforces it; \
+                the opposite in another scope is kept beside it (give the scope when both are true at different \
+                times); in the same scope a stronger source supersedes and an equal one puts both in dispute (ask \
+                the user then, don't assume: their answer as `stated` settles it); an inference never overwrites \
+                what the user said. Observed and inferred claims stay hypotheses until episodes from 3 sessions \
+                bear them out. Name a claim in `contradicts` when it is another object of the same predicate (a \
+                new job). The user saying \"remember this\": `stated`, `pinned`. Health, finances, beliefs and \
+                other people's private details only when the user states them and asks you to keep them \
+                (`sensitive`). Only what you saw of windows the user made visible to AI. The answer says what each \
+                claim became, with the most similar claims already held: retract or forget duplicates.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "episode": {
+                        "type": "object",
+                        "properties": {
+                            "summary": { "type": "string" },
+                            "salience": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5 },
+                            "tags": { "type": "array", "items": { "type": "string" } },
+                            "user_state": {
+                                "type": "object",
+                                "description": "Of the moment, never a trait by itself",
+                                "properties": {
+                                    "valence": { "type": "number", "minimum": -1, "maximum": 1 },
+                                    "energy": { "type": "number", "minimum": 0, "maximum": 1 },
+                                    "note": { "type": "string" },
+                                },
+                                "additionalProperties": false,
+                            },
+                        },
+                        "required": ["summary"],
+                        "additionalProperties": false,
+                    },
+                    "claims": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "subject": { "type": "string" },
+                                "predicate": { "type": "string" },
+                                "object": { "type": "string" },
+                                "polarity": { "type": "integer", "enum": [1, -1], "default": 1 },
+                                "intensity": { "type": "number", "minimum": 0, "maximum": 1 },
+                                "scope": { "type": "string", "description": "When it holds; none for always" },
+                                "source": { "type": "string", "enum": ["stated", "observed", "inferred"] },
+                                "sensitivity": {
+                                    "type": "string",
+                                    "enum": ["normal", "personal", "sensitive"],
+                                    "default": "normal",
+                                },
+                                "pinned": { "type": "boolean", "default": false },
+                                "contradicts": { "type": "integer", "description": "A claim id" },
+                                "half_life_days": { "type": "number", "exclusiveMinimum": 0 },
+                                "evidence": {
+                                    "type": "array",
+                                    "items": { "type": "integer" },
+                                    "description": "Earlier episode ids, besides this call's episode",
+                                },
+                            },
+                            "required": ["subject", "predicate", "object", "source"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "commitments": {
+                        "type": "array",
+                        "description": "What one of you said they'd do",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "who": { "type": "string", "description": "user, claude or us" },
+                                "what": { "type": "string" },
+                                "due": { "type": "string", "description": "YYYY-MM-DD" },
+                            },
+                            "required": ["who", "what"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "settle": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "commitment": { "type": "integer" },
+                                "status": { "type": "string", "enum": ["kept", "dropped", "open"] },
+                            },
+                            "required": ["commitment", "status"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "retract": {
+                        "type": "array",
+                        "items": { "type": "integer" },
+                        "description": "Claim ids no longer believed (kept as history; forget removes)",
+                    },
+                    "appraisals": {
+                        "type": "array",
+                        "description": "How working with the user is going, each pointing to its reasons. They \
+                            set your style (autonomy, check-ins, verbosity, challenge, humour), never your effort \
+                            or honesty. Written down so the user can read them; not feelings carried over.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "dimension": {
+                                    "type": "string",
+                                    "enum": ["trust", "rapport", "predictability", "friction", "engagement"],
+                                },
+                                "value": { "type": "number", "minimum": -1, "maximum": 1 },
+                                "reasons": {
+                                    "type": "array",
+                                    "items": { "type": "string" },
+                                    "description": "c<claim id>, e<episode id>; none means this call's episode",
+                                },
+                            },
+                            "required": ["dimension", "value"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "summary": {
+                        "type": "object",
+                        "description": "The rolling summary, lossy by design; each part replaced whole, at most \
+                            1200 characters, empty removes it",
+                        "properties": {
+                            "now": { "type": "string" },
+                            "week": { "type": "string" },
+                            "month": { "type": "string" },
+                            "milestones": { "type": "string" },
+                        },
+                        "additionalProperties": false,
+                    },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "forget",
+            "description": "Remove from memory, when the user asks: a claim (with its earlier versions and the \
+                episodes nothing else uses), an episode (with the claims and commitments only it bore out), or a \
+                commitment. Give exactly one id. Rewrite the rolling summary yourself if it mentions what went.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "claim": { "type": "integer" },
+                    "episode": { "type": "integer" },
+                    "commitment": { "type": "integer" },
+                },
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "show_window",
             "description": "Put a window on a panel in VR (on_panel true), or take it off its panel (false; the \
                 window goes back to its place on the desktop). Showing a window doesn't make it visible to AI.",
@@ -395,6 +591,23 @@ fn call(params: &Value) -> Value {
             "event": args["event"],
             "route": args["route"],
         })),
+        Some("recall") => {
+            return match ask(
+                json!({ "op": "recall", "query": args["query"], "limit": args["limit"] }),
+            ) {
+                Ok(v) => json!({ "content": [{ "type": "text", "text": v["text"] }] }),
+                Err(e) => {
+                    json!({ "content": [{ "type": "text", "text": format!("{e:#}") }], "isError": true })
+                }
+            };
+        }
+        Some("remember") => ask(json!({ "op": "remember", "process": process(), "write": args })),
+        Some("forget") => ask(json!({
+            "op": "forget",
+            "claim": args["claim"],
+            "episode": args["episode"],
+            "commitment": args["commitment"],
+        })),
         other => Err(anyhow::anyhow!("unknown tool {other:?}")),
     };
     match outcome {
@@ -465,7 +678,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 13);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 16);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }

@@ -25,6 +25,7 @@ use crate::hyprland;
 use crate::input::{self, Pointer};
 use crate::keymap::Keymap;
 use crate::layout::Pose;
+use crate::memory::{self, Forget};
 use crate::router::Route;
 use crate::windows::{self, Panel, Window};
 use crate::zr0::Headless;
@@ -46,6 +47,7 @@ pub fn serve(
     windows: windows::Shared,
     headless: Option<Arc<Headless>>,
     companions: companion::Shared,
+    memory: Option<memory::Shared>,
 ) {
     let listener = match listen() {
         Ok(l) => l,
@@ -57,8 +59,15 @@ pub fn serve(
             let windows = windows.clone();
             let headless = headless.clone();
             let companions = companions.clone();
+            let memory = memory.clone();
             std::thread::spawn(move || {
-                if let Err(e) = answer(sock, &windows, headless.as_deref(), &companions) {
+                if let Err(e) = answer(
+                    sock,
+                    &windows,
+                    headless.as_deref(),
+                    &companions,
+                    memory.as_ref(),
+                ) {
                     println!("scene: client: {e:#}");
                 }
             });
@@ -86,12 +95,13 @@ fn answer(
     windows: &windows::Shared,
     headless: Option<&Headless>,
     companions: &companion::Shared,
+    memory: Option<&memory::Shared>,
 ) -> anyhow::Result<()> {
     let mut out = sock.try_clone()?;
     for line in BufReader::new(sock).lines() {
         let line = line?;
         let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(req) => request(windows, headless, companions, &req)
+            Ok(req) => request(windows, headless, companions, memory, &req)
                 .unwrap_or_else(|e| json!({ "error": format!("{e:#}") })),
             Err(e) => json!({ "error": format!("not JSON: {e}") }),
         };
@@ -104,8 +114,10 @@ fn request(
     windows: &windows::Shared,
     headless: Option<&Headless>,
     companions: &companion::Shared,
+    memory: Option<&memory::Shared>,
     req: &Value,
 ) -> anyhow::Result<Value> {
+    let memory = || memory.context("memory isn't kept: zr-host couldn't open companions.db");
     let id = || -> anyhow::Result<u32> {
         let id = req["window"].as_u64().context("no window id")?;
         u32::try_from(id).context("window id out of range")
@@ -267,6 +279,36 @@ fn request(
                 .with_context(|| format!("route {name:?}: ignore, local, small or claude"))?;
             companions.lock().unwrap().label(event, route, "claude")?;
             Ok(json!({ "ok": true }))
+        }
+        // Memory holds what Claude wrote: Claude only ever saw windows the user made visible to AI.
+        Some("recall") => {
+            let limit = req["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize;
+            Ok(json!({ "text": memory::recall(memory()?, req["query"].as_str(), limit)? }))
+        }
+        Some("remember") => {
+            let process = req["process"].as_str().context("no process")?;
+            let write: memory::RememberIn = serde_json::from_value(req["write"].clone())?;
+            memory::remember(memory()?, process, write)
+        }
+        Some("forget") => {
+            let what = match (
+                req["claim"].as_i64(),
+                req["episode"].as_i64(),
+                req["commitment"].as_i64(),
+            ) {
+                (Some(c), None, None) => Forget::Claim(c),
+                (None, Some(e), None) => Forget::Episode(e),
+                (None, None, Some(k)) => Forget::Commitment(k),
+                _ => bail!("forget one thing: a claim, an episode or a commitment id"),
+            };
+            let gone = memory()?.lock().unwrap().forget(what)?;
+            let ids = |p: &str, v: &[i64]| v.iter().map(|i| format!("{p}{i}")).collect::<Vec<_>>();
+            Ok(json!({
+                "claims": ids("c", &gone.claims),
+                "episodes": ids("e", &gone.episodes),
+                "commitments": ids("k", &gone.commitments),
+                "appraisals": gone.appraisals.len(),
+            }))
         }
         _ => bail!("unknown op in {req}"),
     }
@@ -552,6 +594,7 @@ mod tests {
             &registry,
             None,
             &companion::none(),
+            None,
             &json!({ "op": "type", "window": listed, "text": "x" }),
         );
         assert!(format!("{:#}", reply.unwrap_err()).contains("isn't on a panel"));
