@@ -250,14 +250,19 @@ impl Registry {
     fn notify(&mut self, changes: Vec<Change>) {
         for change in changes {
             match &change {
+                // A title only for a window visible to AI: these logs are read by AI (C3's canary found them).
                 Change::Open(w) => println!(
-                    "window {}{}{}: [{}] {} — {}",
+                    "window {}{}{}: [{}] {}{}",
                     w.id,
                     if w.shown { "" } else { " (listed)" },
                     if w.ai_visible { " (visible to AI)" } else { "" },
                     w.identifier,
                     w.app_id,
-                    w.title
+                    if w.ai_visible {
+                        format!(" — {}", w.title)
+                    } else {
+                        String::new()
+                    }
                 ),
                 Change::Closed(id) => println!("window {id} closed"),
                 Change::Place(id, p) => println!(

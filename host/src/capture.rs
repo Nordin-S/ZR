@@ -77,10 +77,8 @@ impl Capture {
             .with_context(|| {
                 format!("no window with identifier or app_id '{target}' (see `zr-host probe`)")
             })?;
-        println!(
-            "capturing [{}] {} — {}",
-            toplevel.identifier, toplevel.app_id, toplevel.title
-        );
+        // No title: the stream's logs end up where AI reads them, and here it isn't known whether the user let it.
+        println!("capturing [{}] {}", toplevel.identifier, toplevel.app_id);
         let identifier = toplevel.identifier.clone();
 
         let sources = client.bind::<ExtForeignToplevelImageCaptureSourceManagerV1>(1)?;

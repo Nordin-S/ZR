@@ -802,6 +802,8 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
         ordinary apps'), a zr-pet-test notification to `small` (escalated, margin 0.001), the desktop window
         zr-test-steam to `small` ("steam" by the game seeds; my label a close call), and "the user came back" to `small`:
         left out, its only example is its own seed, so nothing like it is left (live it routes `local`).
+        2026-11-11, everything in the log labelled: 39 distinct events, route-eval 34/39 right (87%; 237/303
+        occurrences), 4 of the 5 misses up (80%); a miss against 90% only on these few, the 100 wait on use.
         The intents on the headset, 2026-11-10, with the user in the Hub (`logs/intents-20261110-*`): each kind of
         `small` event but a theme change (that would change the user's desktop) went through to the pet. Music started
         (a silent mpv) `small` in 32 ms, `emote ears_perk` in 736 ms, done; music ended `ignore`; a game window
@@ -877,7 +879,16 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       the cone head-on (the third shading; the first two showed nothing there) costs 0.74 ms of app GPU, 8.03 to 8.77
       ms at 525 MHz, the same over two 12 s turns at the same view; 90 fps held. The user saw it head-on, toward the
       fox and working on a cued rerun: "it looks good"
-    - [ ] Privacy canary (C3)
+    - [x] Privacy canary (C3), 2026-11-11: a kitty (`zr-canary`, never visible to AI) whose title and contents
+      carried a unique string, the title changed every 20 s for 50 min, on a panel for most of it, a notification
+      from it with the string in its summary and body, the pet planned to look at it, a digest over it. The string
+      reached no event, router input or small-LLM prompt (`companions.db` dumped), digest, interrupt (iris's
+      transcripts), zr-mcp reply (`list_windows`, `companion_state`, `companion_events`), state or config file, or
+      Ollama's log; `companion_look` with the panel in the pet's view drew it a plain black rectangle. It did reach
+      zr-host's own log, 86 times: the stream logged every window's title as it changed, and the capture its window's,
+      and these logs are where AI reads (`logs/`). Fixed (windows.rs, capture.rs): a title only for a window visible
+      to AI; rerun, none in the new log over three title changes. `zr-host probe` still prints titles: it's the
+      user's own listing. The older logs in `logs/` (gitignored) still hold the titles of the time
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
   - [ ] Slice 5: the avatar, its own spec
 
