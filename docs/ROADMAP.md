@@ -867,15 +867,16 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       characters as iris got it, about 185 tokens of its context, 2.3 characters a token; capped at 4000 characters
       (2k tokens at 2 a token), each list at 8. Blocked is unit-tested only. Open: the user's call on whether digests
       hold what Claude needs
-    - [ ] The orb shows iris's state. Built 2026-11-10: the `claude` module carries iris's state, or `looking` and
+    - [x] The orb shows iris's state. Built 2026-11-10: the `claude` module carries iris's state, or `looking` and
       at what (`user` for `list_windows`, `pet` for `companion_state` and `companion_look`) for 4 s after a read
       (companion.rs `looked_at`, published at once); ZrOrbPresence eases the orb from it: asleep (no session) as
       approved in P8, awake the board brighter, working its pulses four times as fast too (the Hub's tick with them),
       looking a soft gold cone toward the user's chest or the pet's head (`zr/OrbBeam`, light gathered along each
       view ray, inside faces only, drawn only while looking). Seen on the headset: every state in the log (a read to
-      the headset's `looking` 1.2 s, the zr-mcp start included), and the cone toward the pet from the side. Still to
-      see: the cone head-on (Claude looking at the user; two shadings failed there, the third is deployed unseen), its
-      GPU cost at the same view and clock, and the user's call on the look
+      the headset's `looking` 1.2 s, the zr-mcp start included), and the cone toward the pet from the side. 2026-11-11:
+      the cone head-on (the third shading; the first two showed nothing there) costs 0.74 ms of app GPU, 8.03 to 8.77
+      ms at 525 MHz, the same over two 12 s turns at the same view; 90 fps held. The user saw it head-on, toward the
+      fox and working on a cued rerun: "it looks good"
     - [ ] Privacy canary (C3)
   - [ ] Slice 4: memory: episodes, claims, the relationship, recall, the vault, forget (M1-M5)
   - [ ] Slice 5: the avatar, its own spec
