@@ -1065,7 +1065,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       doesn't hold, or went on to made-up metadata after the first line (cut). Not yet seen live: iris hasn't been
       away an hour since.) The event log past 30 days rolled into episodes is left until the log is that old (the
       first events turn 30 on 2026-12-08): it deletes the user's data, and there is none to try it on.
-    - [ ] Step 6: M1 with the user: three facts told to iris in one session, in the next session's compact model.
+    - [x] Step 6: M1 with the user: three facts told to iris in one session, in the next session's compact model.
+      (2026-11-11: M1 met. The user told iris who they are and what the companions and the space mean to them;
+      iris wrote two episodes and four stated claims (a name, pinned; a value; a goal; one of `us`), each with its
+      episode. After `/clear` the new session's `SessionStart:clear` hook put all four in its context, with
+      confidence, source and evidence, before its first turn. M5 is next: the vault in Obsidian.)
   - [ ] Slice 5: the avatar, its own spec
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
