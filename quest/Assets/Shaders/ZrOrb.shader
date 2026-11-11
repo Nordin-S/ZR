@@ -7,7 +7,9 @@
 // traces; the vias glint. Over it: a thin gold fresnel, the room reflected, a cool highlight from above, the glowing
 // plate's light on its underside.
 // Claude's presence (ZrOrbPresence): awake, the board brightens; at work, more so (and the pulses run faster, counted
-// in ZrCoreMotion). Both 0 when unset, as in the editor: the asleep look, as approved in P8.
+// in ZrCoreMotion); the user near, a little more. Unsure (Claude waiting on the user), the board goes lopsided, its
+// centre wandering, its pulses no longer round, and it rolls off true; settling, it rolls back. Back after the user was
+// away, it is dimmer for a moment. All 0 when unset, as in the editor: the asleep look, as approved in P8.
 // Two passes, far side first (Cull Front), so the layers never depend on the mesh's order. Premultiplied: the light
 // adds, _Smoke darkens what is behind at each side it crosses.
 Shader "zr/Orb"
@@ -66,9 +68,14 @@ Shader "zr/Orb"
         // The pulses' clock, counted by ZrCoreMotion so the tick ZrHubSound plays lands on them: the fraction of the
         // current pulse run (unset, as in the editor, 0: no pulse shows).
         float _ZrPulse;
-        // Claude's presence, 0-1 each, eased (ZrOrbPresence): awake (a session there), and at work.
+        // Claude's presence, 0-1 each, eased (ZrOrbPresence): awake (a session there), at work (a little under 0 as it
+        // settles), the user near, unsure, dimmed (the user back from away); the board's roll off true (radians).
         float _ZrAwake;
         float _ZrWork;
+        float _ZrNear;
+        float _ZrUnsure;
+        float _ZrDim;
+        float _ZrRoll;
 
         struct Attributes
         {
@@ -107,25 +114,37 @@ Shader "zr/Orb"
             float3 e = normalize(eye - centre);
             float3 right = normalize(cross(float3(0, 1, 0), e));
             float3 up = cross(e, right);
+            float t = _Time.y;
+            // Unsure, the board's centre wanders off the eye, slowly and never in a loop that reads as a pattern.
+            e = normalize(e + _ZrUnsure * 0.14 * (right * sin(t * 0.23) + up * sin(t * 0.31 + 1.3)));
+            right = normalize(cross(float3(0, 1, 0), e));
+            up = cross(e, right);
             float3 d = normalize(p - centre);
             float a = acos(clamp(dot(d, e), -1, 1));
             float2 q = float2(dot(d, right), dot(d, up));
+            float sr, cr;
+            sincos(_ZrRoll, sr, cr);
+            q = float2(cr * q.x - sr * q.y, sr * q.x + cr * q.y);
             if (far)
             {
                 a = PI - a;
                 q = float2(q.x - q.y, q.x + q.y) * 0.70710678;
             }
             float rho = a / (PI * 0.5);
+            // Unsure, lopsided: stretched on one side, pulled in on the other, the side turning slowly.
+            float side = _ZrUnsure > 0 ? sin(atan2(q.y, q.x) + t * 0.4) : 0;
+            rho *= 1 + 0.18 * _ZrUnsure * side;
             float2 uv = 0.5 + 0.5 * rho * q / max(length(q), 1e-5);
             half2 c = SAMPLE_TEXTURE2D(_Circuit, sampler_Circuit, uv).rg;
-            float t = _Time.y;
-            // A pulse running out from the chip every few seconds, brightening the traces it passes.
-            float front = _ZrPulse * 1.4 - 0.2;
+            // A pulse running out from the chip every few seconds, brightening the traces it passes; unsure, it runs
+            // ahead on one side and lags on the other.
+            float front = _ZrPulse * 1.4 - 0.2 + 0.12 * _ZrUnsure * side;
             half pulse = exp(-(rho - front) * (rho - front) / 0.004);
             half glint = 0.7 + 0.3 * sin(t * 3 + rho * 47 + q.x * 13);
-            half lines = 1 + 0.9 * _ZrAwake + 0.6 * _ZrWork;
-            half vias = 1 + 0.8 * _ZrAwake;
-            return _Line.rgb * _LineStrength * lines * c.r * (1 + 2.5 * pulse) + _Via.rgb * _ViaStrength * vias * c.g * glint;
+            half lines = 1 + 0.9 * _ZrAwake + 0.6 * _ZrWork + 0.5 * _ZrNear;
+            half vias = 1 + 0.8 * _ZrAwake + 0.3 * _ZrNear;
+            half3 board = _Line.rgb * _LineStrength * lines * c.r * (1 + 2.5 * pulse) + _Via.rgb * _ViaStrength * vias * c.g * glint;
+            return board * (1 - 0.7 * _ZrDim);
         }
         ENDHLSL
 

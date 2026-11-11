@@ -908,9 +908,9 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
 
     | Situation | Signal | The orb |
     |---|---|---|
-    | The user approaches | the head comes within ~1.5 m of the orb (headset) | the board turns to them, a little brighter |
-    | The user leaves | the headset is taken off (`away`), or they walk off in VR | dims slowly over ~10 s; still present, not the asleep look |
-    | The user interrupts | Esc while iris works (to check: whether herdr tells an interrupt from a finish) | pulses and spin stop at once, without easing |
+    | The user approaches | the head steps in from mid-deck (5.2 m, where they arrive) toward the core's edge (3.6 m; the walk area keeps them 3.5 m out) | the board turns to them quicker, a little brighter, its chip's glow too |
+    | The user leaves | the headset is taken off (`away`, at least 3 s) | dimmer the longer they were gone (1 − e^(−s/10)), shown on their return since nothing draws while the headset is off, then wakes over 1.5 s; still present, not the asleep look. Walking off in VR has no meaning while the walk area keeps them on the deck |
+    | The user interrupts | Esc while iris works: herdr shows it as a finish (working → done 0.4 s after Esc, as a finished turn does; checked 2026-11-11), so it comes with step 2's hooks: done without Claude Code's `Stop` hook first, which doesn't fire on an interrupt | pulses and spin stop at once, without easing |
     | A task completes | iris working → done | pulses slow with one overshoot, the spin comes true, then rest |
     | Claude is uncertain | iris `blocked`, waiting on the user's answer or permission | the board goes asymmetric, the beat slower and uneven |
     | An error | a failed tool call in iris (a Claude Code hook), or zr-host's own (router fallback, an intent the headset refused) | fractures into particles and reforms in ~0.6 s; rate-limited, so it can't strobe |
@@ -920,10 +920,18 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     Only Claude can report a discovery or an uncertainty of its own, so the orb shows what Claude chooses to report.
     `blocked` is the honest form of uncertainty, since something is waiting on the user; a Claude-reported "unsure"
     comes only if `blocked` proves not enough.
-    - [ ] Step 1, signals that exist (headset, plus herdr's states): approach, leave, uncertain, settle, and
-      interrupt if herdr shows it. Two new levels on `zr/Orb` (asymmetry, beat irregularity).
-    - [ ] Step 2, errors: the iris hook and zr-host's failures as short events in the `claude` status module; the
-      fracture in the shader.
+    - [ ] Step 1, signals that exist (headset, plus herdr's states): approach, leave, uncertain, settle. Built
+      2026-11-11 (ZrOrbPresence, zr/Orb): new levels `_ZrNear`, `_ZrUnsure`, `_ZrDim`, `_ZrRoll`. Unsure, the board's
+      centre wanders off the eye, it is stretched on one side and pulled in on the other, its pulses run ahead on one
+      side, it rolls up to 20° off true, wandering, and the beat wanders between 0.3 and 1.2 times its rate. Settling,
+      work goes on a spring (ω 2.5, half damped: one ~16% overshoot), so the beat slows past its rest once, and the
+      roll comes true the same way. The chip's flares (ChipFlare, CoreFlare) follow near (+35%) and dimmed (−70%):
+      in editor renders the board alone moved the orb's brightness by 1-2%. Logged: `zr: orb settles`, `attends, the
+      user near` / `the user back out` (with the distance), `wakes after N s away, dimmed d`; unsure is the state's
+      own line, `zr: orb blocked`. Editor renders: unsure reads plainly. Still to see on the headset.
+    - [ ] Step 2, errors and interrupts: hooks in iris (a failed tool call; `Stop`, whose absence before done marks
+      an interrupt) and zr-host's failures as short events in the `claude` status module; the fracture in the
+      shader; the interrupt's instant stop.
     - [ ] Step 3, discovery: the zr-mcp tool, its wording in `iris/CLAUDE.md`, the alignment.
 
     **Exit:** each behaviour is seen on the headset when cued, its log line checked against its signal; the user can

@@ -6,8 +6,14 @@ using UnityEngine;
 /// user) its board brightens; working, its pulses run four times as fast as well (ZrCoreMotion counts them, so the
 /// Hub's tick keeps time with them); looking, a soft cone of light (zr/OrbBeam) reaches from it toward the user, or
 /// toward the pet when Claude reads the pet. Everything eases, so a two-second poll never shows as a jump.
-/// Added by ZrCoreMotion; the board reads the orb's levels as globals (zr/Orb: _ZrAwake, _ZrWork), 0 when unset, so
-/// the editor and ZrLook's references keep the asleep look.
+/// Its personality (ROADMAP P9 slice 3b, the user's idea): each channel means one thing, and each behaviour comes from a
+/// signal and is logged. Light is how present Claude is: the user stepping in toward the core, it brightens a little and
+/// its board turns to them quicker; back after the user was away, it is dimmer the longer they were gone, and wakes.
+/// Rotation is certainty: unsure (the session blocked, waiting on the user), its board goes lopsided and rolls off true,
+/// and its beat goes slow and uneven. Coming to rest is a task's end: from work its pulses slow past their resting beat
+/// once and come back, and a roll comes true with one overshoot, both on springs rather than eased.
+/// Added by ZrCoreMotion; the board reads the orb's levels as globals (zr/Orb: _ZrAwake, _ZrWork, _ZrNear, _ZrUnsure,
+/// _ZrDim, _ZrRoll), 0 when unset, so the editor and ZrLook's references keep the asleep look.
 public class ZrOrbPresence : MonoBehaviour
 {
     // Easing: the time to make up most of the way (seconds). The gaze comes and goes quicker than a mood.
@@ -18,7 +24,27 @@ public class ZrOrbPresence : MonoBehaviour
     const float NearRadius = 0.09f, FarRadius = 0.4f, Segments = 32;
     const float ChestBelowEye = 0.35f, UserShort = 0.7f, PetHead = 0.3f, PetShort = 0.1f, Shortest = 0.3f;
 
+    // The user near: from where they arrive, mid-deck, to the deck's inner edge (metres from the orb, level; the Hub's
+    // walk area keeps them 3.5-6.9 m out). Near, the board follows the eye this much quicker.
+    const float FarFrom = 5.2f, NearAt = 3.6f, NearFollow = 2.5f;
+    // Unsure: how far the board rolls off true either way (degrees), how slowly that wanders, and the beat's slowest
+    // and fastest against its resting rate, wandering too.
+    const float UnsureRoll = 20, UnsureWander = 0.15f, BeatLow = 0.3f, BeatHigh = 1.2f, BeatWander = 0.6f;
+    // Settling: springs, a little under half damped, so each overshoots once (about 16%) and is still in ~3 s.
+    const float SettleOmega = 2.5f, SettleDamping = 0.5f;
+    // Away: dimmer the longer, most of the way in this many seconds; not for a moment's lift of the headset; and the
+    // wake on return.
+    const float AwayDim = 10, AwayMin = 3, WakeEase = 1.5f;
+    const float SlowestBeat = 0.2f;
+    // The chip's glow (zr/Halo quads, art/hub/platform.py) is most of the orb's light, so near and dimmed show there
+    // too: the board alone moved the orb's brightness 1-2% (editor renders, 2026-11-11).
+    static readonly string[] Flares = { "ChipFlare", "CoreFlare" };
+    const float FlareNear = 0.35f, FlareDim = 0.7f;
+    static readonly int StrengthId = Shader.PropertyToID("_Strength");
+
     static readonly int AwakeId = Shader.PropertyToID("_ZrAwake"), WorkId = Shader.PropertyToID("_ZrWork");
+    static readonly int NearId = Shader.PropertyToID("_ZrNear"), UnsureId = Shader.PropertyToID("_ZrUnsure");
+    static readonly int DimId = Shader.PropertyToID("_ZrDim"), RollId = Shader.PropertyToID("_ZrRoll");
     static readonly int LevelId = Shader.PropertyToID("_Level");
 
     ZrDesktop desktop;
@@ -27,7 +53,11 @@ public class ZrOrbPresence : MonoBehaviour
     ZrPet pet;
     GameObject beam;
     Material beamMaterial;
-    float awake, work, look;
+    Material[] flares = new Material[0];
+    float[] flareStrength = new float[0];
+    float awake, work, workVel, look, near, unsure, roll, rollVel, dim;
+    bool wasNear, settling;
+    float unmountedAt = -1;
     string state = "", target = "user";
 
     public void Init(ZrCoreMotion motion, Renderer glass)
@@ -36,9 +66,34 @@ public class ZrOrbPresence : MonoBehaviour
         orb = glass;
     }
 
+    void OnEnable()
+    {
+        OVRManager.HMDUnmounted += Unmounted;
+        OVRManager.HMDMounted += Mounted;
+    }
+
+    void Unmounted() => unmountedAt = Time.realtimeSinceStartup;
+
+    // Update may not run while the headset is off, so the dimming is worked out on return from how long it was.
+    void Mounted()
+    {
+        float away = unmountedAt >= 0 ? Time.realtimeSinceStartup - unmountedAt : 0;
+        unmountedAt = -1;
+        if (away < AwayMin)
+            return;
+        dim = Mathf.Max(dim, 1 - Mathf.Exp(-away / AwayDim));
+        Debug.Log($"zr: orb wakes after {away:F0} s away, dimmed {dim:F2}");
+    }
+
     void Start()
     {
         desktop = FindFirstObjectByType<ZrDesktop>();
+        var found = new System.Collections.Generic.List<Material>();
+        foreach (var name in Flares)
+            if (GameObject.Find(name) is GameObject g && g.TryGetComponent<Renderer>(out var fr))
+                found.Add(fr.material);
+        flares = found.ToArray();
+        flareStrength = System.Array.ConvertAll(flares, f => f.GetFloat(StrengthId));
         var shader = Resources.Load<Shader>("Orb/ZrOrbBeam");
         if (shader == null || orb == null)
             return;
@@ -97,15 +152,70 @@ public class ZrOrbPresence : MonoBehaviour
             Debug.Log($"zr: orb {(state == "" ? "asleep" : state)}{(state == "looking" ? " at " + target : "")}");
         }
         bool up = state == "idle" || state == "done" || state == "blocked" || state == "working" || state == "looking";
-        float k = 1 - Mathf.Exp(-Time.deltaTime / Ease), kl = 1 - Mathf.Exp(-Time.deltaTime / LookEase);
+        float dt = Time.deltaTime, t = Time.time;
+        float k = 1 - Mathf.Exp(-dt / Ease), kl = 1 - Mathf.Exp(-dt / LookEase);
         awake = Mathf.Lerp(awake, up ? 1 : 0, k);
-        work = Mathf.Lerp(work, state == "working" ? 1 : 0, k);
         look = Mathf.Lerp(look, state == "looking" ? 1 : 0, kl);
+        unsure = Mathf.Lerp(unsure, state == "blocked" ? 1 : 0, k);
+        dim = Mathf.Lerp(dim, 0, 1 - Mathf.Exp(-dt / WakeEase));
+
+        // Work comes on eased and goes on the spring: the settle shows as the beat slowing past its rest once.
+        bool working = state == "working";
+        if (working)
+        {
+            work = Mathf.Lerp(work, 1, k);
+            workVel = 0;
+            settling = false;
+        }
+        else
+        {
+            if (!settling && work > 0.5f)
+            {
+                settling = true;
+                Debug.Log("zr: orb settles");
+            }
+            Spring(ref work, ref workVel, 0, dt);
+        }
+        // Off true while unsure, wandering; true again on the spring as it resolves.
+        float rollTo = unsure * UnsureRoll * Mathf.Deg2Rad * (2 * Mathf.PerlinNoise(t * UnsureWander, 3.7f) - 1);
+        Spring(ref roll, ref rollVel, rollTo, dt);
+
+        var cam = Camera.main;
+        if (cam != null && orb != null)
+        {
+            var d = cam.transform.position - orb.bounds.center;
+            d.y = 0;
+            float m = d.magnitude;
+            near = Mathf.Lerp(near, Mathf.InverseLerp(FarFrom, NearAt, m), k);
+            // Logged with a margin either side, so standing at the threshold doesn't fill the log.
+            if (wasNear ? near < 0.4f : near > 0.6f)
+            {
+                wasNear = !wasNear;
+                Debug.Log($"zr: orb {(wasNear ? "attends, the user near" : "the user back out")} at {m:F1} m");
+            }
+        }
+
         Shader.SetGlobalFloat(AwakeId, awake);
         Shader.SetGlobalFloat(WorkId, work);
+        Shader.SetGlobalFloat(NearId, near);
+        Shader.SetGlobalFloat(UnsureId, unsure);
+        Shader.SetGlobalFloat(DimId, dim);
+        Shader.SetGlobalFloat(RollId, roll);
+        for (int i = 0; i < flares.Length; i++)
+            flares[i].SetFloat(StrengthId, flareStrength[i] * (1 + FlareNear * near) * (1 - FlareDim * dim));
         if (core != null)
-            core.PulseSpeed = 1 + (WorkPulses - 1) * work;
+        {
+            float beat = Mathf.Lerp(1, Mathf.Lerp(BeatLow, BeatHigh, Mathf.PerlinNoise(t * BeatWander, 9.1f)), unsure);
+            core.PulseSpeed = Mathf.Max(SlowestBeat, (1 + (WorkPulses - 1) * work) * beat);
+            core.EyeFollowSpeed = 1 + (NearFollow - 1) * near;
+        }
         Gaze();
+    }
+
+    static void Spring(ref float x, ref float v, float to, float dt)
+    {
+        v += (SettleOmega * SettleOmega * (to - x) - 2 * SettleDamping * SettleOmega * v) * dt;
+        x += v * dt;
     }
 
     void Gaze()
@@ -142,8 +252,12 @@ public class ZrOrbPresence : MonoBehaviour
 
     void OnDisable()
     {
-        Shader.SetGlobalFloat(AwakeId, 0);
-        Shader.SetGlobalFloat(WorkId, 0);
+        OVRManager.HMDUnmounted -= Unmounted;
+        OVRManager.HMDMounted -= Mounted;
+        foreach (var id in new[] { AwakeId, WorkId, NearId, UnsureId, DimId, RollId })
+            Shader.SetGlobalFloat(id, 0);
+        for (int i = 0; i < flares.Length; i++)
+            flares[i].SetFloat(StrengthId, flareStrength[i]);
         if (beam != null)
             beam.SetActive(false);
     }
@@ -154,5 +268,7 @@ public class ZrOrbPresence : MonoBehaviour
             Destroy(beam);
         if (beamMaterial != null)
             Destroy(beamMaterial);
+        foreach (var f in flares)
+            Destroy(f);
     }
 }

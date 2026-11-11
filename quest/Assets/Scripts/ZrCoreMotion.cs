@@ -41,6 +41,8 @@ public class ZrCoreMotion : MonoBehaviour
     public float Pulse { get; private set; }
     /// How much faster than the material's rate the pulses run: Claude at work runs them faster (ZrOrbPresence).
     public float PulseSpeed { get; set; } = 1;
+    /// How much quicker than EyeFollow the board turns to the eye: the user near, it attends (ZrOrbPresence).
+    public float EyeFollowSpeed { get; set; } = 1;
     /// How fast the waves lift the rings, on average over the rings (m/s), for the sound of their machinery.
     public float RingSpeed { get; private set; }
 
@@ -144,7 +146,7 @@ public class ZrCoreMotion : MonoBehaviour
         if (cam != null)
         {
             var at = cam.transform.position;
-            eye = eyeSet ? Vector3.Lerp(eye, at, 1 - Mathf.Exp(-Time.deltaTime / EyeFollow)) : at;
+            eye = eyeSet ? Vector3.Lerp(eye, at, 1 - Mathf.Exp(-Time.deltaTime * EyeFollowSpeed / EyeFollow)) : at;
             eyeSet = true;
             Shader.SetGlobalVector(EyeId, new Vector4(eye.x, eye.y, eye.z, 1));
         }
