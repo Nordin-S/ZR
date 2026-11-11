@@ -1,0 +1,155 @@
+# Avatar — Implementation Spec
+
+Nov 11, 2026 · drafted for the user's review · ROADMAP P9, companions slice 5 ("the avatar, its own spec, written
+with Claude's design for itself"). Builds on `docs/companions-feature/Companions — Implementation Spec.md`: its layers,
+router, plans, memory and privacy rules hold here unchanged unless this says otherwise.
+
+## Overview
+
+The avatar is Claude's body in the user's space: iris, the session that is the orb today, able to stand beside the
+user, look at what they look at, point at a window and gesture, on what the user called "a common level". It is a
+companion like the fox, on the same stack (motion on the headset at 90 Hz, its own behaviour, plans from Claude), with
+one difference: the fox has its own mind and Claude corrects it; the avatar has no mind of its own beyond keeping its
+place and its manners. What it does on purpose is iris's.
+
+**Decided with the user, 2026-11-11**
+
+- The design is Claude's (the user: iris and this Claude are the same individual). The user makes the concept art
+  and reference views from Claude's prompts (Nano Banana), and the model (Tripo3D or ComfyUI).
+- Form: the designer's choice, as long as it can walk, look, gesture and point, and has cameras for eyes.
+- v1 is the body without a voice: it walks, looks, points, gestures and idles, runs Claude's plans, sees through its
+  own eyes, and says things only as text shown by it. Speech and listening come later.
+
+**Non-goals (v1):** a voice, out or in; touching things (handing over the ball, a high five); window pixels in its
+eyes' snapshots (panels stay holes, as for the pet); more than one avatar; environments other than the Hub and Void.
+
+## The design
+
+Claude's own, as given with the concept prompt:
+
+- **Human scale and human-shaped**, about 1.7 m: "a common level" means standing on the same floor at eye level,
+  and a humanoid skeleton takes motion capture as it is, and makes looking and pointing read without explanation.
+- **Not human.** No skin, face, hair or gender. A shell of dark smoked glass, like the Hub's obsidian, with thin
+  lines of warm amber light (the orb's colour, `1, 0.62, 0.28`) along the collarbones, spine, ribs, every joint and
+  down the arms to each fingertip. The fox is cyan light; Claude is warm light: two kinds of being in one world.
+- **The head** is a smooth glass ovoid with a soft glow inside that gathers into two bright points where eyes would
+  be, which are its cameras. That is all its face: it shows where its attention is and claims no expression it
+  doesn't have.
+- **The orb is its heart.** When the avatar is out, the core's orb dims and a small orb in its chest carries what the
+  orb shows now (the companions spec's presence, and slice 3b's personality): asleep, awake, working (faster
+  pulses), waiting on the user (lopsided, off true), settling, interrupted, an error (its lines break up for a
+  moment), a finding (`orb_found`: sharp, bright alignment), looking (the cone of light, now from its eyes).
+- **Hands** articulated, five fingers: until there is a voice, they do most of the talking.
+
+## The body
+
+**Pipeline** (each step's output kept in `art/avatar/`, as `art/pets/`):
+
+1. Concept art (the user, Nano Banana, from Claude's prompt); Claude and the user pick one.
+2. Reference views in an A-pose (the user, from Claude's second prompt): an opaque matte figure with the light lines
+   drawn flat white, since 3D generation rebuilds surfaces from images and glass and glow mislead it.
+3. A mesh from the views: Tripo3D (the user's subscription) or ComfyUI's multiview image-to-3D, whichever fits the
+   views better.
+4. `art/avatar/avatar.py` (Blender, rerunnable, as `fox.py`): cleaned, symmetric, decimated to ≤ 15k triangles; UVs;
+   the white lines baked into a mask texture (where the light runs); a humanoid armature placed by landmarks (spine
+   3, neck, head, shoulders, arms 2 each, hands with 3 bones per finger, legs 2 each, feet and toes; named for Unity's
+   Humanoid mapping) and skinned with automatic weights; test poses checked for tearing.
+5. Unity: imported as a Humanoid avatar (`ZrAvatarImport`, as `ZrPetImport`), muscle limits checked.
+
+**Shader `zr/Avatar`**, opaque (no transparency: no overdraw, no sorting with panels' holes): the glass from a
+Fresnel term and the Hub's reflection probe over a near-black base; the lines' mask lit amber, with a slow travelling
+shimmer; the chest orb and its rings and the eyes' points faked inside the shell (parallax depth on the chest and
+head, so they sit behind the glass without being separate transparent objects). Presence drives the lines' and orb's
+levels the way `ZrOrbPresence` drives the orb.
+
+**Animation.** Lesson of the fox: hand-made clips looked rigid; capture first. Unity's Humanoid retargeting plays
+any humanoid clip on any humanoid avatar, so clips need no per-rig retargeting:
+
+- Source: the CMU Motion Capture Database (free to use, not to resell) as BVH, through Blender to humanoid FBX
+  (`art/avatar/mocap.py`): idle (breathing, weight shifts), walk (0.5-1.4 m/s), turn on the spot, start and stop,
+  gestures (wave, nod, shake the head, shrug, open hand as when explaining, beckon, a thinking pose). The Bandai Namco
+  Research Motion Dataset (CC BY-NC) for what CMU lacks, as the fox's dog capture is non-commercial too.
+- On the headset (`ZrAvatar`): Mecanim with clips switched by inertialization (as the pet); look-at (head and eyes)
+  and the pointing arm by the Animator's own Humanoid IK (`SetLookAtPosition`, `SetIKPosition`), feet held to the
+  floor by its foot IK; walking by the NavMesh the pet uses (agent radius 0.25 m), speed matched to the clip.
+
+## Behaviour
+
+Its own layer keeps it present and out of the way; it never decides to do anything else.
+
+- **Out or in.** It is in the core (the orb) unless out. The user calls it out (a beckon at the core, or the wrist
+  hub's iris tile) and sends it back (the same tile, or a push-away). iris may step out on its own to show something
+  (a plan that points or says), and goes back when the plan ends unless the user called it. Out, it steps from the
+  core: the orb lifts and the body rezzes round it (the ball's dissolve and rebuild); in, the reverse.
+- **Its place.** Standing 1.2-2 m from the user, 30-60° to the side they last turned from, facing them; never in the
+  line from their eyes to the panel they're working in, never within 0.6 m of them, never inside the core's ledge
+  (the pet's rules, with a person's distance). It moves when its place goes bad, by walking, not sliding.
+- **Attention.** It looks at the user when they look at it (eye contact: its eyes' points on their head), at what
+  they point at, at the fox when it does something new, and otherwise near the user, idly. While iris reads the scene
+  or a window (`list_windows`, a look), it looks there: the orb's looking cone, from its eyes.
+- **Presence states** from the `claude` status module, as the orb: working shows in the chest orb's tempo and a
+  stiller body; waiting on the user, it turns to them; an error breaks its lines up for a moment; a finding aligns
+  them. With iris's session gone it goes back into the core and the orb sleeps.
+
+## Claude in the loop
+
+New `zr-mcp` tools, served by `scene.rs` (its checks the one place where AI is allowed or refused):
+
+| Tool | Does |
+| --- | --- |
+| `avatar_plan` | Steps for the next 2-15 s, as `companion_plan`: `go_to` (the user, a window's panel, the rail), `look_at` (the user, a window, the pet), `point_at` (a window at u, v; the pet), `gesture` (named), `say` (text), `wait`. Steps out first if it is in |
+| `avatar_say` | One `say`, for a reply without a plan |
+| `avatar_look` | A snapshot from its eyes (`ZrLook` at its head pose), panels as holes |
+| `avatar_state` | Out or in, where it stands from the user, what it is doing |
+
+`say` shows text by its head, turned to the user, readable where it stands (letters at least as tall as a panel's at
+the same distance), held for a reading time (2 s plus 0.3 s a word), at most 280 characters; the newest replaces the
+last. It holds only what iris writes, under iris's privacy rules: a window's title or contents only if the user made
+that window visible to AI.
+
+The wire: the companion messages (`COMPANION`, `COMPANION_EVENT`, wire v14) with a companion id, the avatar being
+companion 2 (`companions` table, kind `avatar`); no new message types.
+
+## Acceptance criteria
+
+Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 where it says so.
+
+| # | Criterion |
+| --- | --- |
+| A1 | Cost: the avatar out adds at most 0.7 ms app GPU p95, 6 draw calls, 15k triangles and 0.5 ms Unity main thread p95, A/B by toggling it at the same view and GPU clock (as `pet-ab`) |
+| A2 | Out of the way: in 10 minutes of the user working panels with it out, it is in the line from the eyes to the working panel at most 2 s at a time, never within 0.6 m of the user, never inside the core's ledge (logged each frame it happens) |
+| A3 | Presence: a change of iris's state shows on the avatar p95 ≤ 2.5 s after it happens (the bridge polls every 2 s) |
+| A4 | Plans: an `avatar_plan` starts within 1 s of the call; each step kind carried out once; pointing at a window's (u, v) lands within 3° of the point, from the hand along the index finger |
+| A5 | Say: text shows within 1 s of `avatar_say`, readable on the headset at its distance, held its reading time |
+| A6 | Privacy: with a canary window never made visible to AI open all session, its title appears in no `say`, snapshot, plan, log or memory row (as C3) |
+| A7 | The look and the motion: `./dev.sh look` against the chosen concept art, side by side kept; walking, turning, idling, pointing and the gestures the user's call |
+| A8 | Fail soft: with zr-host stopped, or iris's session ended, it goes back into the core within 5 s; no exceptions in logcat |
+
+## Slices
+
+Each one tried on the headset before the next begins.
+
+1. **The body.** Concept, reference views, mesh, `avatar.py`, the rig, `zr/Avatar`, import; standing in the Hub in
+   its idle, called out and sent back by hand. Exit: A1, A7's look.
+2. **Motion.** The capture clips, walking on the NavMesh, look-at, pointing, gestures. Exit: A7's motion.
+3. **Presence and place.** Its behaviour: out and in, its place by the user, attention, iris's states on its body.
+   Exit: A2, A3, A8.
+4. **iris drives it.** `avatar_plan`, `avatar_say`, `avatar_look`, `avatar_state`. Exit: A4, A5, A6.
+
+## Open questions
+
+Each has a recommendation, which this spec already assumes.
+
+1. **Who brings it out?** Recommended: the user, and iris only to show something, going back after.
+2. **Its height?** Recommended: 1.7 m fixed; the user's own height isn't known to zr (the headset knows the eyes').
+3. **Text or nothing until voice?** Recommended: text by its head, short; a reply longer than 280 characters belongs in
+   the terminal.
+4. **Does the orb stay in the core while it's out?** Recommended: dimmed, not gone, so the Hub's centre doesn't go
+   dark and the way back is visible.
+
+## Future work
+
+- A voice: iris's words spoken by a local TTS, the chest orb and eyes following it; then listening (P9's voice input).
+- Touch: handing the ball, throwing it for the fox, a high five.
+- Snapshots with allowed windows composed in, so pointing can be at a line, not a region.
+- Sitting (the Hub's tiers), and following the user between environments.

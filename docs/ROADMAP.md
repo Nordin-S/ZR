@@ -1074,6 +1074,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     M1-M5 met: M2 and M3 by tests, M4 measured (p95 31.4 ms against 50), M1 and M5 with the user. Left open: drafts
     not yet seen live, and the event log's 30-day roll-up, waiting for a log that old.
   - [ ] Slice 5: the avatar, its own spec
+    (Spec, 2026-11-11: `docs/avatar-feature/Avatar — Implementation Spec.md`. The design is Claude's (the user:
+    iris and the dev session are one individual): a human-scale figure of dark glass with amber light lines, a glass
+    head whose only face is two points of light (its cameras), the orb as its heart. v1 without a voice. The user
+    makes the concept art and reference views from the prompts in `art/avatar/prompts.md`, and the mesh. Its own
+    slices: the body, motion, presence and place, iris drives it (A1-A8).)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).
