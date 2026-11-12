@@ -37,11 +37,12 @@ Material:
     - _EyeStrength: 2
     - _Flicker: 0.12
     - _Glass: 0.3
-    - _GlintLength: 0.05
-    - _Glints: 2.2
+    - _GlintGlow: 1.5
+    - _GlintLength: 0.08
+    - _Glints: 4
     - _Glitch: 0.12
     - _GlitchShift: 0.025
-    - _LineStrength: 1.3
+    - _LineStrength: 1.1
     - _OrbStrength: 1.6
     - _Rim: 0.45
     - _RimCover: 0.35

@@ -1,8 +1,8 @@
 // The avatar, iris's body (docs/avatar-feature, The body; art/avatar/Iris-front.jpg), as a hologram (the user's call,
 // 2026-11-13): Tripo's colour texture as light, so its amber lines, orb and eyes shine and its grey body is faint,
 // smoky glass you see through; a brighter rim where the body turns away; fine scanlines, a scan band sweeping up and
-// a slight flicker; glints running out from the heart along the lines, as the wrist hub's cards have along their
-// edges (zr/HubCard); and now and then interference: a thin slice of the body jumps aside and breaks into static.
+// a slight flicker; glints running out from the heart along the lines, each lighting the glass round it, as the
+// wrist hub's cards have along their edges (zr/HubCard); and now and then interference: a thin slice of the body jumps aside and breaks into static.
 //
 // Premultiplied as the cards (Blend One OneMinusSrcAlpha, the eye buffer's own blending): the glass covers what is
 // behind by its alpha while the light comes with alpha 0 and adds, so over a panel it lights the window instead of
@@ -23,14 +23,15 @@ Shader "zr/Avatar"
         _Tint ("Glass: colour", Color) = (0.02, 0.018, 0.016, 1)
         _Amber ("Light", Color) = (1, 0.62, 0.28, 1)
         _Hot ("Light: its hot colour", Color) = (1, 0.88, 0.62, 1)
-        _LineStrength ("Lines", Range(0, 4)) = 1.3
+        _LineStrength ("Lines", Range(0, 4)) = 1.1
         _OrbStrength ("Orb", Range(0, 6)) = 1.6
         _EyeStrength ("Eyes", Range(0, 6)) = 2
         _Rim ("Rim: glow", Range(0, 2)) = 0.45
         _RimCover ("Rim: how much more it covers", Range(0, 1)) = 0.35
         _RimPower ("Rim: tightness", Range(1, 8)) = 3
-        _Glints ("Glints", Range(0, 4)) = 2.2
-        _GlintLength ("Glints: length (m)", Range(0.005, 0.2)) = 0.05
+        _Glints ("Glints", Range(0, 8)) = 4
+        _GlintLength ("Glints: length (m)", Range(0.005, 0.2)) = 0.08
+        _GlintGlow ("Glints: glow round them", Range(0, 4)) = 1.5
         _Scanlines ("Scanlines", Range(0, 1)) = 0.25
         _ScanSpacing ("Scanlines: spacing (m)", Range(0.003, 0.05)) = 0.012
         _Sweep ("Scan band", Range(0, 1)) = 0.3
@@ -52,7 +53,7 @@ Shader "zr/Avatar"
         CBUFFER_START(UnityPerMaterial)
             float4 _Colour_ST;
             half4 _Tint, _Amber, _Hot;
-            half _Body, _Glass, _LineStrength, _OrbStrength, _EyeStrength, _Rim, _RimCover, _RimPower, _Glints;
+            half _Body, _Glass, _LineStrength, _OrbStrength, _EyeStrength, _Rim, _RimCover, _RimPower, _Glints, _GlintGlow;
             float _GlintLength, _Scanlines, _ScanSpacing, _Sweep, _Flicker, _Glitch, _GlitchShift;
         CBUFFER_END
 
@@ -157,22 +158,25 @@ Shader "zr/Avatar"
                 half3 view = normalize(GetWorldSpaceViewDir(i.positionWS));
                 half rim = pow(1 - saturate(abs(dot(n, view))), _RimPower);
 
-                // Glints: three runs of light out from the heart, each fading in and out on its own clock; where a run
-                // has got to varies a little across the body (by the texture's place), so each line has its own.
+                // Glints: four runs of light out from the heart, each fading in and out on its own clock; where a run
+                // has got to varies a little across the body (by the texture's place), so each line has its own. Each
+                // lights the glass round its line too, from a blurrier mip of the lines (the user wanted them more
+                // pronounced, 2026-11-13).
                 float phase = Noise2(i.uv * 6) * 0.35;
                 half glint = 0;
-                for (int k = 0; k < 3; k++)
+                for (int k = 0; k < 4; k++)
                 {
                     float at = frac(Hash(k * 7.1) + phase + t * (0.12 + 0.06 * Hash(k * 3.3))) * 1.6;
                     float life = sin(saturate(frac(t * (0.07 + 0.04 * Hash(k + 0.5)) + Hash(k * 1.9))) * PI);
-                    glint += exp(-abs(i.body.x - at) / _GlintLength) * life * life;
+                    glint += exp(-abs(i.body.x - at) / _GlintLength) * life;
                 }
+                half near = SAMPLE_TEXTURE2D_LOD(_Mask, sampler_Mask, i.uv, 2.5).r;
                 // The orb's slow heartbeat.
                 half beat = 1 + 0.3 * pow(0.5 + 0.5 * sin(t * 2.1), 8);
 
                 half3 light = c * _Body
                             + _Amber.rgb * m.r * _LineStrength
-                            + _Hot.rgb * m.r * glint * _Glints
+                            + _Hot.rgb * glint * (m.r * _Glints + near * _GlintGlow)
                             + lerp(_Amber.rgb, _Hot.rgb, m.g * m.g) * m.g * _OrbStrength * beat
                             + _Hot.rgb * m.b * _EyeStrength
                             + _Amber.rgb * rim * _Rim;

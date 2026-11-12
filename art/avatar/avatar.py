@@ -14,12 +14,13 @@ lines amber on a neutral grey. So unlike the first model's (55k triangles, 394 i
 kept and nothing is baked:
 
 - Scaled to HEIGHT, the rig with it. Under the spec's 15k triangles already, so not decimated.
-- iris-mask.png, on Tripo's UVs: where the light runs, keyed on chroma (the lines are amber, the body grey, and
+- iris-colour.png: the hologram's body (the user's call, 2026-11-13: its amber lines become light and its grey faint
+  glass). The user's own paint over Tripo's texture at 2048 (2026-11-13: crisper, thinner lines, a darker body, a
+  cleaner orb), so build keeps it as the source and only makes it from Tripo's, halved, when it is missing. Tripo's
+  normal map isn't used: a hologram shows no surface detail that its colour texture doesn't already paint.
+- iris-mask.png, on Tripo's UVs, from iris-colour.png: where the light runs, keyed on chroma (the lines are amber, the body grey, and
   Tripo's painted highlights white, so they drop out by themselves). R the lines, G the chest orb and its rings, B the
   eyes, split by where they are on the texture (ORB, EYES), since the shader drives the three apart (presence).
-- iris-colour.png: Tripo's colour texture halved to 2048, the hologram's body (the user's call, 2026-11-13): its amber
-  lines become light and its grey faint glass. Tripo's normal map isn't used: a hologram shows no surface detail
-  that its colour texture doesn't already paint.
 
 Export: Iris.fbx and the two textures to quest/Assets/Avatar/, for ZrAvatarImport (Humanoid) and zr/Avatar. A second
 UV set carries, in x, how far each vertex is from the heart (the chest orb) along the body in metres, so the shader's
@@ -41,8 +42,9 @@ TRIANGLES = 15000
 SIZE = 2048  # the mask, from Tripo's 4096 halved: the lines stay 4-5 px wide
 CHROMA = 0.2  # max - min of a pixel: the body ~0.02, the lines ~0.5
 # Where the orb (with its rings) and the eyes are on Tripo's 4096 texture, in pixels from the top left, and their
-# radii. Measured 2026-11-12 from the texture's bright amber spots; the outer ring is ~165 px out.
-ORB = ((1603, 2555), 175)
+# radii. Measured 2026-11-12 from the texture's bright amber spots; in the user's paint (2026-11-13) the outer ring
+# is ~190 px out.
+ORB = ((1603, 2555), 200)
 EYES = (((2472, 1888), (2473, 2049)), 30)
 AMBER = (1.0, 0.62, 0.28)  # the orb's colour, zr's warm light
 
@@ -126,7 +128,7 @@ def check(body):
 
 
 def make_mask(colour, out):
-    """R lines, G orb and rings, B eyes: each the pixels amber enough, by where they are; halved to SIZE."""
+    """R lines, G orb and rings, B eyes: each the pixels amber enough, by where they are; at SIZE."""
     import numpy as np
     from PIL import Image
     a = np.asarray(Image.open(colour).convert("RGB"), dtype=np.float32) / 255
@@ -140,7 +142,10 @@ def make_mask(colour, out):
         return (x - c[0] * s) ** 2 + (y - c[1] * s) ** 2 < (r * s) ** 2
     orb = near(*ORB)
     eye = near(EYES[0][0], EYES[1]) | near(EYES[0][1], EYES[1])
-    m = np.stack([amber * ~orb * ~eye, amber * orb, amber * eye], axis=2)
+    # The orb's and eyes' hot centres are near white, too pale for the amber key: there anything bright counts too.
+    b = np.clip((a.max(2) - 0.55) / 0.2, 0, 1)
+    hot = np.maximum(amber, b * b * (3 - 2 * b))
+    m = np.stack([amber * ~orb * ~eye, hot * orb, hot * eye], axis=2)
     k = n // SIZE
     m = m.reshape(SIZE, k, SIZE, k, 3).mean(axis=(1, 3))
     Image.fromarray((m * 255 + 0.5).astype(np.uint8)).save(out)
@@ -196,9 +201,10 @@ def build(zip_path, out):
     assert tris <= TRIANGLES, f"{tris} triangles, the spec allows {TRIANGLES}: decimate first"
     folder = os.path.dirname(os.path.abspath(out))
     mask_path, colour_path = os.path.join(folder, "iris-mask.png"), os.path.join(folder, "iris-colour.png")
-    share = make_mask(colour, mask_path)
-    from PIL import Image
-    Image.open(colour).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS).save(colour_path)
+    if not os.path.exists(colour_path):
+        from PIL import Image
+        Image.open(colour).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS).save(colour_path)
+    share = make_mask(colour_path, mask_path)
     mask, col = bpy.data.images.load(mask_path), bpy.data.images.load(colour_path)
     mask.colorspace_settings.name = "Non-Color"
     body.data.materials.clear()
