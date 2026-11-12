@@ -1079,6 +1079,9 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     head whose only face is two points of light (its cameras), the orb as its heart. v1 without a voice. The user
     makes the concept art and reference views from the prompts in `art/avatar/prompts.md`, and the mesh. Its own
     slices: the body, motion, presence and place, iris drives it (A1-A8).)
+    (2026-11-12, the body: the user's second Tripo model (`tripo3d-iris-fbx02.zip`) chosen, 10.7k triangles with a
+    Mixamo rig; `avatar.py` builds `iris.blend`, `iris-mask.png` and `iris-normal.png` from it, keeping its UVs and
+    normal map; test poses tear nowhere. Next: `zr/Avatar` and the Humanoid import.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

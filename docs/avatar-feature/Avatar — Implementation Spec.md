@@ -41,6 +41,11 @@ Claude's own, as given with the concept prompt:
   moment), a finding (`orb_found`: sharp, bright alignment), looking (the cone of light, now from its eyes).
 - **Hands** articulated, five fingers: until there is a voice, they do most of the talking.
 
+**As made, 2026-11-12.** The concept art, reference views and model came out more human than the above: a face
+sculpted with nose, lips and ears, and a feminine figure. The rest holds (the dark glass, the amber lines on the
+collarbones, ribs, spine and joints, the orb and its rings in the chest, eyes of light), and Claude kept it: the eyes
+still carry the face. The model is the look A7 compares against (`art/avatar/Iris-front.jpg` and the other views).
+
 ## The body
 
 **Pipeline** (each step's output kept in `art/avatar/`, as `art/pets/`):
@@ -50,10 +55,14 @@ Claude's own, as given with the concept prompt:
    drawn flat white, since 3D generation rebuilds surfaces from images and glass and glow mislead it.
 3. A mesh from the views: Tripo3D (the user's subscription) or ComfyUI's multiview image-to-3D, whichever fits the
    views better.
-4. `art/avatar/avatar.py` (Blender, rerunnable, as `fox.py`): cleaned, symmetric, decimated to ≤ 15k triangles; UVs;
-   the white lines baked into a mask texture (where the light runs); a humanoid armature placed by landmarks (spine
-   3, neck, head, shoulders, arms 2 each, hands with 3 bones per finger, legs 2 each, feet and toes; named for Unity's
-   Humanoid mapping) and skinned with automatic weights; test poses checked for tearing.
+4. `art/avatar/avatar.py` (Blender, rerunnable, as `fox.py`) from Tripo's download as is
+   (`tripo3d-iris-fbx02.zip`, the user's second model, 2026-11-12): scaled to 1.7 m; its mesh (10.7k triangles, one
+   piece), UVs (47 islands, none folded, even texel density), normal map and rig kept, since all were clean. The
+   first model needed a new unwrap and a bake from 55k triangles; this one needs neither. From its colour texture,
+   on its UVs, a mask of where the light runs, keyed on the lines' amber (R the lines, G the chest orb and rings,
+   B the eyes). The rig is Tripo's Mixamo skeleton (`mixamorig:*`, 4 bones a finger counting the tips, no eye bones;
+   Unity's Humanoid maps it as it is). It bends without tearing in the test poses (`render`: a hand raised, a fist,
+   a knee to 95°, head and torso turned), not one placed by landmarks as the fox's had to be.
 5. Unity: imported as a Humanoid avatar (`ZrAvatarImport`, as `ZrPetImport`), muscle limits checked.
 
 **Shader `zr/Avatar`**, opaque (no transparency: no overdraw, no sorting with panels' holes): the glass from a
