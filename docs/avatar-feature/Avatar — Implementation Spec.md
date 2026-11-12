@@ -57,19 +57,26 @@ still carry the face. The model is the look A7 compares against (`art/avatar/Iri
    views better.
 4. `art/avatar/avatar.py` (Blender, rerunnable, as `fox.py`) from Tripo's download as is
    (`tripo3d-iris-fbx02.zip`, the user's second model, 2026-11-12): scaled to 1.7 m; its mesh (10.7k triangles, one
-   piece), UVs (47 islands, none folded, even texel density), normal map and rig kept, since all were clean. The
-   first model needed a new unwrap and a bake from 55k triangles; this one needs neither. From its colour texture,
-   on its UVs, a mask of where the light runs, keyed on the lines' amber (R the lines, G the chest orb and rings,
-   B the eyes). The rig is Tripo's Mixamo skeleton (`mixamorig:*`, 4 bones a finger counting the tips, no eye bones;
+   piece), UVs (47 islands, none folded, even texel density), colour texture (halved to 2048) and rig kept, since
+   all were clean. The first model needed a new unwrap and a bake from 55k triangles; this one needs neither. From
+   its colour texture, on its UVs, a mask of where the light runs, keyed on the lines' amber (R the lines, G the
+   chest orb and rings, B the eyes); in a second UV set, each vertex's distance from the heart along the skeleton,
+   for the glints. The rig is Tripo's Mixamo skeleton (`mixamorig:*`, 4 bones a finger counting the tips, no eye bones;
    Unity's Humanoid maps it as it is). It bends without tearing in the test poses (`render`: a hand raised, a fist,
    a knee to 95°, head and torso turned), not one placed by landmarks as the fox's had to be.
 5. Unity: imported as a Humanoid avatar (`ZrAvatarImport`, as `ZrPetImport`), muscle limits checked.
 
-**Shader `zr/Avatar`**, opaque (no transparency: no overdraw, no sorting with panels' holes): the glass from a
-Fresnel term and the Hub's reflection probe over a near-black base; the lines' mask lit amber, with a slow travelling
-shimmer; the chest orb and its rings and the eyes' points faked inside the shell (parallax depth on the chest and
-head, so they sit behind the glass without being separate transparent objects). Presence drives the lines' and orb's
-levels the way `ZrOrbPresence` drives the orb.
+**Shader `zr/Avatar`**, a hologram (the user's call, 2026-11-13, after seeing the first, opaque dark-glass version
+on the headset): Tripo's colour texture as light, so the lines, orb and eyes shine and the grey body is faint smoky
+glass seen through; a rim where the body turns away; scanlines, a scan band sweeping up, a slight flicker; glints
+running out from the heart along the lines as along the wrist hub's cards' edges; now and then interference, a thin
+slice jumping aside in static. Premultiplied as the cards: the glass covers by its alpha, the light adds with alpha
+0, so over a panel it lights the window rather than hiding it, and it needs no sorting against the panels' holes
+(they write depth, so behind a panel it is hidden as anything is). A depth pass first so only the nearest surface
+shows; queued after the panels' glass and borders so that depth doesn't cut them out. Its overdraw is its own
+silhouette, twice (A1 measures it). Was: opaque glass with the Hub's reflection and the orb and eyes by parallax,
+chosen to avoid transparency, which the cards' blending makes a non-issue. Presence drives the lines', glints' and
+orb's levels the way `ZrOrbPresence` drives the orb.
 
 **Animation.** Lesson of the fox: hand-made clips looked rigid; capture first. Unity's Humanoid retargeting plays
 any humanoid clip on any humanoid avatar, so clips need no per-rig retargeting:

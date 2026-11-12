@@ -3,7 +3,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-/// The avatar from art/avatar/avatar.py export (Assets/Avatar/Iris.fbx, IrisMask.png, IrisNormal.png) made ready
+/// The avatar from art/avatar/avatar.py export (Assets/Avatar/Iris.fbx, IrisColour.png, IrisMask.png) made ready
 /// (avatar spec, The body, step 5): imported as a Humanoid avatar from Tripo's Mixamo rig, its textures set up for
 /// zr/Avatar, its material, and iris standing in the Hub. Rerunnable after each export: zr -> Import Avatar.
 public static class ZrAvatarImport
@@ -26,10 +26,11 @@ public static class ZrAvatarImport
         mask.mipmapEnabled = true;
         mask.textureCompression = TextureImporterCompression.CompressedHQ;
         mask.SaveAndReimport();
-        var normal = (TextureImporter)AssetImporter.GetAtPath(Dir + "IrisNormal.png");
-        normal.textureType = TextureImporterType.NormalMap;
-        normal.textureCompression = TextureImporterCompression.CompressedHQ;
-        normal.SaveAndReimport();
+        var colour = (TextureImporter)AssetImporter.GetAtPath(Dir + "IrisColour.png");
+        colour.sRGBTexture = true;
+        colour.mipmapEnabled = true;
+        colour.textureCompression = TextureImporterCompression.CompressedHQ;
+        colour.SaveAndReimport();
 
         var model = (ModelImporter)AssetImporter.GetAtPath(Dir + "Iris.fbx");
         model.materialImportMode = ModelImporterMaterialImportMode.None;
@@ -37,8 +38,8 @@ public static class ZrAvatarImport
         model.importLights = false;
         model.importBlendShapes = false;
         model.importAnimation = false;
-        // Tripo's normal map is in MikkTSpace, as Unity computes it.
-        model.importTangents = ModelImporterTangents.CalculateMikk;
+        // The hologram needs no tangents; uv1 (how far from the heart, for the glints) comes with the mesh.
+        model.importTangents = ModelImporterTangents.None;
         // Humanoid, so capture clips play on it as they are (spec, Animation); Unity maps Mixamo's names itself.
         model.animationType = ModelImporterAnimationType.Human;
         model.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
@@ -52,9 +53,9 @@ public static class ZrAvatarImport
             material = new Material(Shader.Find("zr/Avatar"));
             AssetDatabase.CreateAsset(material, Dir + "Iris.mat");
         }
+        material.shader = Shader.Find("zr/Avatar");
+        material.SetTexture("_Colour", AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "IrisColour.png"));
         material.SetTexture("_Mask", AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "IrisMask.png"));
-        material.SetTexture("_Normal", AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "IrisNormal.png"));
-        material.SetTexture("_Env", AssetDatabase.LoadAssetAtPath<Cubemap>("Assets/Environments/Hub/HubReflection.exr"));
         EditorUtility.SetDirty(material);
         AssetDatabase.SaveAssets();
 
@@ -75,7 +76,9 @@ public static class ZrAvatarImport
         skin.receiveShadows = false;
         var animator = body.GetComponent<Animator>();
         var head = animator.GetBoneTransform(HumanBodyBones.Head);
-        string done = $"iris: avatar valid {avatar != null && avatar.isValid}, human {avatar != null && avatar.isHuman}, " +
+        var uv1 = new System.Collections.Generic.List<Vector2>();
+        skin.sharedMesh.GetUVs(1, uv1);
+        string done = $"iris: heart distances {(uv1.Count > 0 ? $"0-{uv1.Max(u => u.x):F2} m" : "missing")}; avatar valid {avatar != null && avatar.isValid}, human {avatar != null && avatar.isHuman}, " +
                       $"{human.Length} bones mapped; {skin.sharedMesh.vertexCount} vertices, " +
                       $"{skin.sharedMesh.triangles.Length / 3} triangles, {skin.bones.Length} bones, size {skin.sharedMesh.bounds.size}; " +
                       $"head at {(head != null ? head.position.ToString("F3") : "none")}, facing {root.transform.forward:F2}";

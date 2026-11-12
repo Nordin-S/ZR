@@ -17,9 +17,13 @@ kept and nothing is baked:
 - iris-mask.png, on Tripo's UVs: where the light runs, keyed on chroma (the lines are amber, the body grey, and
   Tripo's painted highlights white, so they drop out by themselves). R the lines, G the chest orb and its rings, B the
   eyes, split by where they are on the texture (ORB, EYES), since the shader drives the three apart (presence).
-- iris-normal.png: Tripo's normal map as is (tangent space: its median is 0.5, 0.5, 1).
+- iris-colour.png: Tripo's colour texture halved to 2048, the hologram's body (the user's call, 2026-11-13): its amber
+  lines become light and its grey faint glass. Tripo's normal map isn't used: a hologram shows no surface detail
+  that its colour texture doesn't already paint.
 
-Export: Iris.fbx and the two textures to quest/Assets/Avatar/, for ZrAvatarImport (Humanoid) and zr/Avatar.
+Export: Iris.fbx and the two textures to quest/Assets/Avatar/, for ZrAvatarImport (Humanoid) and zr/Avatar. A second
+UV set carries, in x, how far each vertex is from the heart (the chest orb) along the body in metres, so the shader's
+glints can run out from the heart along the lines as the orb's pulses run out along its traces (heart_distance).
 
 Render: the mesh from four sides as clay with wireframe, test poses as clay (tearing), and a preview of the look
 (Eevee: near-black glass, the mask lit amber); the sheet sets them beside the reference view. The look on the headset
@@ -57,8 +61,7 @@ def load(path):
     rig = next(x for x in bpy.context.scene.objects if x.type == "ARMATURE")
     body = next(x for x in bpy.context.scene.objects if x.type == "MESH")
     colour = next(f for f in files if os.path.basename(f).startswith("tripo_rgb"))
-    normal = next(f for f in files if "normal" in os.path.basename(f).lower())
-    return rig, body, colour, normal
+    return rig, body, colour
 
 
 def select(*objs, active=None):
@@ -151,8 +154,8 @@ def node(tree, kind, **kw):
     return n
 
 
-def preview_material(mask, normal):
-    """The look roughly, for review renders only: zr/Avatar is the look."""
+def preview_material(mask, colour):
+    """The look roughly, for review renders only (glass with the colour texture's light): zr/Avatar is the look."""
     import bpy
     m = bpy.data.materials.new("iris-preview")
     m.use_nodes = True
@@ -165,10 +168,6 @@ def preview_material(mask, normal):
     bsdf.inputs["Coat Weight"].default_value = 1.0
     bsdf.inputs["Coat Roughness"].default_value = 0.03
     mt = node(t, "ShaderNodeTexImage", image=mask)
-    nt = node(t, "ShaderNodeTexImage", image=normal)
-    nm = node(t, "ShaderNodeNormalMap")
-    L(nt.outputs["Color"], nm.inputs["Color"])
-    L(nm.outputs["Normal"], bsdf.inputs["Normal"])
     sep = node(t, "ShaderNodeSeparateColor")
     L(mt.outputs["Color"], sep.inputs[0])
     s1 = node(t, "ShaderNodeMath", operation="ADD")
@@ -177,7 +176,8 @@ def preview_material(mask, normal):
     s2 = node(t, "ShaderNodeMath", operation="ADD")
     L(s1.outputs[0], s2.inputs[0])
     L(sep.outputs[2], s2.inputs[1])
-    bsdf.inputs["Emission Color"].default_value = (*AMBER, 1)
+    ct = node(t, "ShaderNodeTexImage", image=colour)
+    L(ct.outputs["Color"], bsdf.inputs["Emission Color"])
     glow = node(t, "ShaderNodeMath", operation="MULTIPLY")
     L(s2.outputs[0], glow.inputs[0])
     glow.inputs[1].default_value = 2.0
@@ -188,26 +188,24 @@ def preview_material(mask, normal):
 
 
 def build(zip_path, out):
-    import shutil
-
     import bpy
-    rig, body, colour, normal = load(zip_path)
+    rig, body, colour = load(zip_path)
     k = scale_to_height(rig, body)
     body.name, rig.name = "iris", "iris-rig"
     tris, n, flipped = check(body)
     assert tris <= TRIANGLES, f"{tris} triangles, the spec allows {TRIANGLES}: decimate first"
     folder = os.path.dirname(os.path.abspath(out))
-    mask_path, normal_path = os.path.join(folder, "iris-mask.png"), os.path.join(folder, "iris-normal.png")
+    mask_path, colour_path = os.path.join(folder, "iris-mask.png"), os.path.join(folder, "iris-colour.png")
     share = make_mask(colour, mask_path)
-    shutil.copyfile(normal, normal_path)
-    mask, nrm = bpy.data.images.load(mask_path), bpy.data.images.load(normal_path)
-    for img in (mask, nrm):
-        img.colorspace_settings.name = "Non-Color"
+    from PIL import Image
+    Image.open(colour).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS).save(colour_path)
+    mask, col = bpy.data.images.load(mask_path), bpy.data.images.load(colour_path)
+    mask.colorspace_settings.name = "Non-Color"
     body.data.materials.clear()
-    body.data.materials.append(preview_material(mask, nrm))
+    body.data.materials.append(preview_material(mask, col))
     for p in body.data.polygons:
         p.use_smooth = True
-    for img in [i for i in bpy.data.images if i not in (mask, nrm)]:
+    for img in [i for i in bpy.data.images if i not in (mask, col)]:
         bpy.data.images.remove(img)  # Tripo's own textures, from the temp folder
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(out), relative_remap=True)
     print(f"iris: scaled x{k:.3f} to {body.dimensions.z:.3f} m; {tris} triangles (spec <= {TRIANGLES}); "
@@ -342,6 +340,70 @@ def sheet(folder, reference):
     print(f"sheets in {folder}")
 
 
+def heart_distance(body, rig):
+    """uv1.x of each vertex: how far it is from the heart along the body, in metres. Along the skeleton (the shortest
+    path through its joints from the heart, on Spine2 level with the orb, to where the vertex lies along its bones,
+    averaged by its weights), so a glint running out to a hand goes up the shoulder and down the arm rather than
+    across the gap to the hip; on the chest, round the orb, the straight distance to it where that is more."""
+    import heapq
+
+    import mathutils
+    me = body.data
+    uv = me.uv_layers.active
+    # The orb's centre on the body: the point whose UVs are nearest the orb's place on the texture.
+    target = mathutils.Vector((ORB[0][0] / 4096, 1 - ORB[0][1] / 4096))
+    best = min(me.loops, key=lambda lp: (uv.data[lp.index].uv - target).length)
+    orb = me.vertices[best.vertex_index].co.copy()
+    bones = rig.data.bones
+    heart_bone = bones["mixamorig:Spine2"]
+    graph = {}
+
+    def edge(a, b, d):
+        graph.setdefault(a, []).append((b, d))
+        graph.setdefault(b, []).append((a, d))
+    for b in bones:
+        edge(("h", b.name), ("t", b.name), b.length)
+        if b.parent:
+            p = b.parent
+            near = min((("h", p.name), p.head_local), (("t", p.name), p.tail_local), key=lambda x: (x[1] - b.head_local).length)
+            edge(("h", b.name), near[0], (near[1] - b.head_local).length)
+    h, t = heart_bone.head_local, heart_bone.tail_local
+    fx = max(0.0, min(1.0, (orb - h).dot(t - h) / (t - h).length_squared))
+    edge("heart", ("h", heart_bone.name), fx * heart_bone.length)
+    edge("heart", ("t", heart_bone.name), (1 - fx) * heart_bone.length)
+    dist = {"heart": 0.0}
+    queue = [(0.0, "heart")]
+    while queue:
+        d, n = heapq.heappop(queue)
+        if d > dist.get(n, 1e9):
+            continue
+        for m, w in graph[n]:
+            if d + w < dist.get(m, 1e9):
+                dist[m] = d + w
+                heapq.heappush(queue, (d + w, m))
+    groups = {g.index: g.name for g in body.vertex_groups}
+    per_vertex = []
+    for v in me.vertices:
+        total, acc = 0.0, 0.0
+        for g in v.groups:
+            b = bones.get(groups[g.group])
+            if b is None or g.weight <= 0 or b.length < 1e-6:
+                continue
+            f = max(0.0, min(1.0, (v.co - b.head_local).dot(b.tail_local - b.head_local) / b.length ** 2))
+            along = min(dist[("h", b.name)] + f * b.length, dist[("t", b.name)] + (1 - f) * b.length)
+            if b == heart_bone:
+                along = abs(f - fx) * b.length
+            acc += g.weight * along
+            total += g.weight
+        per_vertex.append(max(acc / total if total else 0.0, (v.co - orb).length))
+    layer = me.uv_layers.get("heart") or me.uv_layers.new(name="heart")
+    me.uv_layers.active = me.uv_layers[0]
+    for lp in me.loops:
+        layer.data[lp.index].uv = (per_vertex[lp.vertex_index], 0)
+    far = max(per_vertex)
+    print(f"iris: heart at {tuple(round(c, 3) for c in orb)}, the body reaches {far:.2f} m from it along itself")
+
+
 def export(blend, out=UNITY_DIR):
     import shutil
 
@@ -349,12 +411,12 @@ def export(blend, out=UNITY_DIR):
     bpy.ops.wm.open_mainfile(filepath=os.path.abspath(blend))
     body, rig = bpy.data.objects["iris"], bpy.data.objects["iris-rig"]
     os.makedirs(out, exist_ok=True)
-    for name, dest in (("iris-mask.png", "IrisMask.png"), ("iris-normal.png", "IrisNormal.png")):
+    heart_distance(body, rig)
+    for name, dest in (("iris-mask.png", "IrisMask.png"), ("iris-colour.png", "IrisColour.png")):
         shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(blend)), name), os.path.join(out, dest))
     select(body, rig)
     path = os.path.join(out, "Iris.fbx")
-    # Facing Unity's +Z: Blender's FBX export turns its -Y, where iris faces, into Unity's +Z. Tangents are Unity's
-    # own (MikkTSpace on import), as Tripo's normal map expects.
+    # Facing Unity's +Z: Blender's FBX export turns its -Y, where iris faces, into Unity's +Z.
     bpy.ops.export_scene.fbx(filepath=os.path.abspath(path), use_selection=True, object_types={"ARMATURE", "MESH"},
                              apply_scale_options="FBX_SCALE_UNITS", axis_forward="-Z", axis_up="Y",
                              mesh_smooth_type="OFF", add_leaf_bones=False, primary_bone_axis="Y",

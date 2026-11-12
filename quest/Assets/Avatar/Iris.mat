@@ -23,38 +23,35 @@ Material:
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
-    - _Env:
-        m_Texture: {fileID: 8900000, guid: dccd1da0ddf9a717a8ab01276cb12208, type: 3}
+    - _Colour:
+        m_Texture: {fileID: 2800000, guid: 9006b665d89100889858a7d299433ccc, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Mask:
         m_Texture: {fileID: 2800000, guid: 85064526e5de80de8badeb0bcdd4c0dd, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
-    - _Normal:
-        m_Texture: {fileID: 2800000, guid: 580ab9c155cd356bdbbbe70f34a63af4, type: 3}
-        m_Scale: {x: 1, y: 1}
-        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _Depth: 0.006
-    - _EnvBlur: 1
-    - _EnvFloor: 0.06
-    - _EnvStrength: 1.5
+    - _Body: 0.35
     - _EyeStrength: 2
-    - _GlowMip: 2.5
-    - _KeyStrength: 0.8
-    - _LineGlow: 0.35
-    - _LineStrength: 1.2
-    - _NormalScale: 1
-    - _OrbGlow: 0.4
-    - _OrbStrength: 1.4
-    - _Shimmer: 0.25
-    - _ShimmerSpeed: 0.35
+    - _Flicker: 0.12
+    - _Glass: 0.3
+    - _GlintLength: 0.05
+    - _Glints: 2.2
+    - _Glitch: 0.12
+    - _GlitchShift: 0.025
+    - _LineStrength: 1.3
+    - _OrbStrength: 1.6
+    - _Rim: 0.45
+    - _RimCover: 0.35
+    - _RimPower: 3
+    - _ScanSpacing: 0.012
+    - _Scanlines: 0.25
+    - _Sweep: 0.3
     m_Colors:
     - _Amber: {r: 1, g: 0.62, b: 0.27999997, a: 1}
-    - _Base: {r: 0.012, g: 0.014, b: 0.02, a: 1}
     - _Hot: {r: 1, g: 0.88, b: 0.62, a: 1}
-    - _Key: {r: 0.75, g: 0.9, b: 1, a: 1}
+    - _Tint: {r: 0.02, g: 0.018, b: 0.016, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
