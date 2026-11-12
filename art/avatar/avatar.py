@@ -4,6 +4,7 @@ docs/avatar-feature, The body). Rerunnable:
     blender -b --factory-startup --python art/avatar/avatar.py -- build art/avatar/tripo3d-iris-fbx02.zip art/avatar/iris.blend
     blender -b --factory-startup --python art/avatar/avatar.py -- render art/avatar/iris.blend <dir>
     python3 art/avatar/avatar.py sheet <dir> art/avatar/Iris-front.jpg
+    blender -b --factory-startup --python art/avatar/avatar.py -- export art/avatar/iris.blend
 
 What Tripo gives, measured 2026-11-12: one connected mesh of 10.7k triangles, 1.0 m tall (+Z up, facing -Y, feet on
 z = 0), rigged with a Mixamo skeleton (mixamorig:*, 65 bones, 4 a finger counting the tips, toes, no eyes; at most 4
@@ -17,6 +18,8 @@ kept and nothing is baked:
   Tripo's painted highlights white, so they drop out by themselves). R the lines, G the chest orb and its rings, B the
   eyes, split by where they are on the texture (ORB, EYES), since the shader drives the three apart (presence).
 - iris-normal.png: Tripo's normal map as is (tangent space: its median is 0.5, 0.5, 1).
+
+Export: Iris.fbx and the two textures to quest/Assets/Avatar/, for ZrAvatarImport (Humanoid) and zr/Avatar.
 
 Render: the mesh from four sides as clay with wireframe, test poses as clay (tearing), and a preview of the look
 (Eevee: near-black glass, the mask lit amber); the sheet sets them beside the reference view. The look on the headset
@@ -40,6 +43,7 @@ EYES = (((2472, 1888), (2473, 2049)), 30)
 AMBER = (1.0, 0.62, 0.28)  # the orb's colour, zr's warm light
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+UNITY_DIR = os.path.join(HERE, "..", "..", "quest", "Assets", "Avatar")
 
 
 def load(path):
@@ -338,6 +342,27 @@ def sheet(folder, reference):
     print(f"sheets in {folder}")
 
 
+def export(blend, out=UNITY_DIR):
+    import shutil
+
+    import bpy
+    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(blend))
+    body, rig = bpy.data.objects["iris"], bpy.data.objects["iris-rig"]
+    os.makedirs(out, exist_ok=True)
+    for name, dest in (("iris-mask.png", "IrisMask.png"), ("iris-normal.png", "IrisNormal.png")):
+        shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(blend)), name), os.path.join(out, dest))
+    select(body, rig)
+    path = os.path.join(out, "Iris.fbx")
+    # Facing Unity's +Z: Blender's FBX export turns its -Y, where iris faces, into Unity's +Z. Tangents are Unity's
+    # own (MikkTSpace on import), as Tripo's normal map expects.
+    bpy.ops.export_scene.fbx(filepath=os.path.abspath(path), use_selection=True, object_types={"ARMATURE", "MESH"},
+                             apply_scale_options="FBX_SCALE_UNITS", axis_forward="-Z", axis_up="Y",
+                             mesh_smooth_type="OFF", add_leaf_bones=False, primary_bone_axis="Y",
+                             secondary_bone_axis="X", armature_nodetype="NULL", bake_anim=False,
+                             path_mode="STRIP", embed_textures=False)
+    print(f"iris: {os.path.normpath(path)} and its textures")
+
+
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
-    {"build": build, "render": render, "sheet": sheet}[args[0]](*args[1:])
+    {"build": build, "render": render, "sheet": sheet, "export": export}[args[0]](*args[1:])

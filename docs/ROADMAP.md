@@ -1081,7 +1081,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     slices: the body, motion, presence and place, iris drives it (A1-A8).)
     (2026-11-12, the body: the user's second Tripo model (`tripo3d-iris-fbx02.zip`) chosen, 10.7k triangles with a
     Mixamo rig; `avatar.py` builds `iris.blend`, `iris-mask.png` and `iris-normal.png` from it, keeping its UVs and
-    normal map; test poses tear nowhere. Next: `zr/Avatar` and the Humanoid import.)
+    normal map; test poses tear nowhere. `avatar.py export` and `ZrAvatarImport` (zr -> Import Avatar) bring it in
+    as a valid Humanoid (52 bones mapped) with `zr/Avatar` (opaque, one pass: dark glass, the Hub's reflection,
+    the mask's amber lines with their glow, the orb and eyes by parallax), standing on the Hub's deck; Look.txt
+    `iris` and `iris-head`. Next: the look on the headset with the user, A1's cost, an idle, out and in.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).
