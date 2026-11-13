@@ -8,9 +8,10 @@ router, plans, memory and privacy rules hold here unchanged unless this says oth
 
 The avatar is Claude's body in the user's space: iris, the session that is the orb today, able to stand beside the
 user, look at what they look at, point at a window and gesture, on what the user called "a common level". It is a
-companion like the fox, on the same stack (motion on the headset at 90 Hz, its own behaviour, plans from Claude), with
-one difference: the fox has its own mind and Claude corrects it; the avatar has no mind of its own beyond keeping its
-place and its manners. What it does on purpose is iris's.
+companion like the fox, on the same stack: motion on the headset at 90 Hz, a behaviour layer of its own, and the
+events it perceives routed to that layer, the small local model or Claude, who corrects any of them (the user's call,
+2026-11-13: "she should have her own in VR behavioral logic just like the fox"; this spec first gave it no mind of its
+own beyond keeping its place). Claude's plans beat its own mind, as they do the fox's.
 
 **Decided with the user, 2026-11-11**
 
@@ -91,39 +92,63 @@ any humanoid clip on any humanoid avatar, so clips need no per-rig retargeting:
 
 ## Behaviour
 
-Its own layer keeps it present and out of the way; it never decides to do anything else.
+Its own layer (`ZrAvatarMind`, plain C# tested like `ZrPetMind`) picks a behaviour about five times a second by
+utility over its needs and what it senses, with the fox's margin against flicker. It keeps her present, polite and
+curious, and brings her out and back by itself; anyone can call her out or send her back (the user's call,
+2026-11-13: "I should not be the only one to be able to call her").
 
-- **Out or in.** It is in the core (the orb) unless out. The user calls it out (a beckon at the core, or the wrist
-  hub's iris tile) and sends it back (the same tile, or a push-away). iris may step out on its own to show something
-  (a plan that points or says), and goes back when the plan ends unless the user called it. Out, it steps from the
-  core: the orb lifts and the body rezzes round it (the ball's dissolve and rebuild); in, the reverse.
-- **Its place.** Standing 1.2-2 m from the user, 30-60° to the side they last turned from, facing them; never in the
-  line from their eyes to the panel they're working in, never within 0.6 m of them, never inside the core's ledge
-  (the pet's rules, with a person's distance). It moves when its place goes bad, by walking, not sliding.
-- **Attention.** It looks at the user when they look at it (eye contact: its eyes' points on their head), at what
-  they point at, at the fox when it does something new, and otherwise near the user, idly. While iris reads the scene
-  or a window (`list_windows`, a look), it looks there: the orb's looking cone, from its eyes.
-- **Presence states** from the `claude` status module, as the orb: working shows in the chest orb's tempo and a
-  stiller body; waiting on the user, it turns to them; an error breaks its lines up for a moment; a finding aligns
-  them. With iris's session gone it goes back into the core and the orb sleeps.
+**Needs** (0-1, saved like the fox's): *company* (rises while she is in or unattended, falls while the user attends
+to her or she greets them), *curiosity* (rises over a quiet stretch and with desktop events, falls as she looks into
+one). She doesn't tire: she is light, not a body; the fox is the one that sleeps.
+
+| Behaviour | Wins when | Does |
+| --- | --- | --- |
+| In | nothing calls her out; the default | In the core: no body, the orb is her |
+| Out | company high and the user idle (no panel worked for a while), or anyone calls her (below) | Rezzes out of the core and walks to her place |
+| Rest | out, nothing else on | Stands at her place in her idle, glances at the user and at what moves |
+| Follow | her place has gone bad (the user moved off, or she is in the way) | Walks to a new place |
+| Watch | the user works a panel | Stays still and quiet, looks at the user or the panel now and then; after a long stretch of work (5 min) goes in by herself |
+| Greet | the user comes back (headset on after a pause) | Comes out if in, turns to them, waves |
+| Investigate | a desktop event (a window opens, a notification) | Turns to it and looks; out, she steps a little toward the panel |
+| Come | called by the user: a hand held out toward her | Comes out if in, walks to the user |
+| Leave | sent back: the triangle, the wrist hub's iris tile, or an intent; or the user away (headset off) | Walks to the core's edge and dissolves into it |
+| Intent | from the small LLM or Claude | As the fox's: a step or a behaviour for a while |
+
+**Calling her out and back.** The user: both hands' index fingers and thumbs touching in a triangle, held toward the
+core for a moment, toggles her (the user's gesture, 2026-11-13: the fox's beckon aimed at the core, tried first, was
+hard to hit, and a push-away at her is replaced by the same triangle); the wrist hub's iris tile toggles her too. The
+small LLM and Claude: an intent (`behave: out` / `behave: in`), or any plan step, which brings her out first. Her own
+mind: Out and Greet above. Out, she rezzes from the core (her hologram builds up from the feet, a hot edge where she
+is being drawn) with a sound, a rising shimmer and a bell as she is whole; in, she dissolves down with the reverse
+(`art/avatar/audio.py`).
+
+**Rules in every layer:** her place 1.2-2 m from the user, 30-60° to the side, facing them; never in the line from
+their eyes to the panel they work in, never within 0.6 m of them, never inside the core's ledge; she walks, never
+slides. **Attention:** she looks at the user when they look at her, at what they point at, at the fox when it does
+something new, otherwise near the user. **Presence** from the `claude` status module, as the orb: working shows in
+her orb's tempo; an error breaks her lines up for a moment; a finding aligns them; with iris's session gone she goes
+in and the orb sleeps.
 
 ## Claude in the loop
 
-New `zr-mcp` tools, served by `scene.rs` (its checks the one place where AI is allowed or refused):
+The fox's stack, made per companion rather than copied: the companion tools (`companion_state`, `companion_events`,
+`companion_plan`, `companion_persona`, `companion_look`) take which companion (`pet`, `iris`; the pet when left out),
+and the router and small LLM decide for both:
 
-| Tool | Does |
-| --- | --- |
-| `avatar_plan` | Steps for the next 2-15 s, as `companion_plan`: `go_to` (the user, a window's panel, the rail), `look_at` (the user, a window, the pet), `point_at` (a window at u, v; the pet), `gesture` (named), `say` (text), `wait`. Steps out first if it is in |
-| `avatar_say` | One `say`, for a reply without a plan |
-| `avatar_look` | A snapshot from its eyes (`ZrLook` at its head pose), panels as holes |
-| `avatar_state` | Out or in, where it stands from the user, what it is doing |
+- **The router** routes each event once, as now; an event routed `local` goes to both behaviour layers, each taking
+  it or not. The state line carries both companions.
+- **The small LLM** picks who acts and the intent, from a schema per kind (iris's adds `behave: out|in` and, from
+  slice 4, `gesture` and `say`), with her persona text beside the fox's.
+- **Claude**: plans, persona and route labels for either. iris's plan steps add `point_at` (a window at u, v; the pet),
+  `gesture` (named) and `say` (text) to the fox's; any step brings her out first.
+- `say` also stands alone (`companion_say`), for a reply without a plan.
 
 `say` shows text by its head, turned to the user, readable where it stands (letters at least as tall as a panel's at
 the same distance), held for a reading time (2 s plus 0.3 s a word), at most 280 characters; the newest replaces the
 last. It holds only what iris writes, under iris's privacy rules: a window's title or contents only if the user made
 that window visible to AI.
 
-The wire: the companion messages (`COMPANION`, `COMPANION_EVENT`, wire v14) with a companion id, the avatar being
+The wire: the companion messages (`COMPANION`, `COMPANION_EVENT`, wire v14) gain a companion id, the avatar being
 companion 2 (`companions` table, kind `avatar`); no new message types.
 
 ## Acceptance criteria
@@ -140,23 +165,27 @@ Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 whe
 | A6 | Privacy: with a canary window never made visible to AI open all session, its title appears in no `say`, snapshot, plan, log or memory row (as C3) |
 | A7 | The look and the motion: `./dev.sh look` against the chosen concept art, side by side kept; walking, turning, idling, pointing and the gestures the user's call |
 | A8 | Fail soft: with zr-host stopped, or iris's session ended, it goes back into the core within 5 s; no exceptions in logcat |
+| A9 | Her own mind: each behaviour in the table seen once on the headset, logged with what made it win; out on her own after the user idles, back on her own after 5 min of work |
+| A10 | The stack for two: an event routed `small` gets an intent for the right companion; a `companion_plan` for `iris` runs on her, one for the pet on the fox; the fox's own criteria (the companions spec) still met |
 
 ## Slices
 
-Each one tried on the headset before the next begins.
+Each one tried on the headset before the next begins. Reordered 2026-11-13, when she got a mind of her own.
 
 1. **The body.** Concept, reference views, mesh, `avatar.py`, the rig, `zr/Avatar`, import; standing in the Hub in
-   its idle, called out and sent back by hand. Exit: A1, A7's look.
-2. **Motion.** The capture clips, walking on the NavMesh, look-at, pointing, gestures. Exit: A7's motion.
-3. **Presence and place.** Its behaviour: out and in, its place by the user, attention, iris's states on its body.
-   Exit: A2, A3, A8.
-4. **iris drives it.** `avatar_plan`, `avatar_say`, `avatar_look`, `avatar_state`. Exit: A4, A5, A6.
+   her idle (`art/avatar/mocap.py`), rezzing out of the core and back into it, called by hand. Exit: A1, A7's look.
+2. **Her mind.** `ZrAvatarMind` with its tests, her needs and behaviours on the headset, her place, attention. Exit:
+   A2, A8, A9.
+3. **The stack for two.** Companion ids on the wire and in zr-host, the router's state line, the small LLM's schema
+   per kind, the companion tools' `companion` argument. Exit: A10.
+4. **Motion.** The capture clips, walking on the NavMesh, look-at, pointing, gestures. Exit: A7's motion.
+5. **iris's own.** `say`, the look from her eyes, presence on her body. Exit: A3, A4, A5, A6.
 
 ## Open questions
 
 Each has a recommendation, which this spec already assumes.
 
-1. **Who brings it out?** Recommended: the user, and iris only to show something, going back after.
+1. **Who brings it out?** Decided (the user, 2026-11-13): anyone. The user, her own mind, the small LLM and Claude.
 2. **Its height?** Recommended: 1.7 m fixed; the user's own height isn't known to zr (the headset knows the eyes').
 3. **Text or nothing until voice?** Recommended: text by its head, short; a reply longer than 280 characters belongs in
    the terminal.

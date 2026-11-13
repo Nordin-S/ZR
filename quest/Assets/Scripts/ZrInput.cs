@@ -172,6 +172,25 @@ public class ZrInput : MonoBehaviour
         return true;
     }
 
+    /// A tracked hand's index and thumb tips (any confidence: hands touching each other track less surely), for iris's
+    /// triangle (ZrAvatar). False with a controller on that side or the hand not tracked.
+    public static bool Tips(bool left, out Vector3 index, out Vector3 thumb)
+    {
+        index = thumb = default;
+        if (instance == null || OVRInput.IsControllerConnected(left ? OVRInput.Controller.LTouch : OVRInput.Controller.RTouch))
+            return false;
+        var hand = instance.hands[left ? 0 : 1];
+        if (hand == null || !hand.IsTracked)
+            return false;
+        var skeleton = left ? instance.leftSkeleton : instance.rightSkeleton;
+        Transform i = Bone(skeleton, OVRSkeleton.BoneId.XRHand_IndexTip), t = Bone(skeleton, OVRSkeleton.BoneId.XRHand_ThumbTip);
+        if (i == null || t == null)
+            return false;
+        index = i.position;
+        thumb = t.position;
+        return true;
+    }
+
     // Holding the ball (ZrBall): a controller's grip past the first to close, open again under the second; a tracked
     // hand's three outer fingers curled round it (Curl, less than a fist's FistCurl) or a firm pinch, and let go once
     // both are open. First guesses: what each measured is logged as the ball is grabbed and let go.

@@ -10,6 +10,9 @@
 // show through as a tangle of lines; after the panels' glass and borders (Transparent+10), so that depth doesn't cut
 // them out behind it. Behind a panel it fails the depth test against the panel's hole, as everything does.
 //
+// Rezzing out of the core and back (ZrAvatar: _Rez, per renderer, 0 gone to 1 whole): she builds up from the feet,
+// a bright edge where she is being drawn, and dissolves down the same way.
+//
 // From art/avatar/avatar.py: _Colour Tripo's colour texture; _Mask where the light runs (R lines, G orb and rings,
 // B eyes, A the lines' glow); uv1.x how far the vertex is from the heart along the body (metres).
 Shader "zr/Avatar"
@@ -38,6 +41,8 @@ Shader "zr/Avatar"
         _Flicker ("Flicker", Range(0, 1)) = 0.12
         _Glitch ("Interference: how often (0-1)", Range(0, 1)) = 0.12
         _GlitchShift ("Interference: how far a slice jumps (m)", Range(0, 0.1)) = 0.025
+        _Rez ("Rez: how much of her is drawn (ZrAvatar sets it)", Range(0, 1)) = 1
+        _Feet ("Her feet's height in the world (ZrAvatar sets it)", Float) = 0
     }
     SubShader
     {
@@ -54,8 +59,13 @@ Shader "zr/Avatar"
             float4 _Colour_ST;
             half4 _Tint, _Amber, _Hot;
             half _Body, _Glass, _LineStrength, _OrbStrength, _EyeStrength, _Rim, _RimCover, _RimPower, _Glints, _GlintGlow;
-            float _GlintLength, _Scanlines, _ScanSpacing, _Sweep, _Flicker, _Glitch, _GlitchShift;
+            float _GlintLength, _Scanlines, _ScanSpacing, _Sweep, _Flicker, _Glitch, _GlitchShift, _Rez, _Feet;
         CBUFFER_END
+
+        // How high she is drawn, metres above the feet: past her head when whole, so nothing is cut; and the edge's
+        // light just below it.
+        #define REZ_TOP 1.85
+        float RezAt() { return _Rez * (REZ_TOP + 0.1) - 0.05; }
 
         float Hash(float x) { return frac(sin(x * 127.1 + 311.7) * 43758.5453); }
         float Hash2(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
@@ -110,8 +120,8 @@ Shader "zr/Avatar"
             UNITY_SETUP_INSTANCE_ID(v);
             UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
             float3 p = TransformObjectToWorld(v.positionOS.xyz);
-            // The renderer's origin is at the feet.
-            float height = p.y - UNITY_MATRIX_M._m13;
+            // From her feet: a skinned renderer's matrix is its root bone's, at the hips, so the feet come from ZrAvatar.
+            float height = p.y - _Feet;
             float2 g = Glitch(height);
             p += TransformObjectToWorldDir(float3(1, 0, 0)) * g.y;
             o.positionWS = p;
@@ -133,7 +143,11 @@ Shader "zr/Avatar"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            half4 frag(Varyings i) : SV_Target { return 0; }
+            half4 frag(Varyings i) : SV_Target
+            {
+                clip(RezAt() - i.body.y);
+                return 0;
+            }
             ENDHLSL
         }
 
@@ -152,6 +166,8 @@ Shader "zr/Avatar"
             half4 frag(Varyings i) : SV_Target
             {
                 float t = _Time.y;
+                float rez = RezAt() - i.body.y;
+                clip(rez);
                 half3 c = SAMPLE_TEXTURE2D(_Colour, sampler_Colour, i.uv).rgb;
                 half4 m = SAMPLE_TEXTURE2D(_Mask, sampler_Mask, i.uv);
                 half3 n = normalize(i.normalWS);
@@ -199,6 +215,10 @@ Shader "zr/Avatar"
                     cover *= 0.6;
                 }
                 light *= flicker;
+                // Being drawn: a hot edge, fading a few centimetres down.
+                half edge = _Rez < 1 ? exp(-rez / 0.03) : 0;
+                light += _Hot.rgb * edge * 2;
+                cover = saturate(cover + edge * 0.3);
                 return half4(_Tint.rgb * cover + light, cover);
             }
             ENDHLSL

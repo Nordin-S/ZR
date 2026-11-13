@@ -2015,7 +2015,7 @@ Transform:
   m_CorrespondingSourceObject: {fileID: -1507272348210578208, guid: 6ea118e98ec70d30b826aca9b10cf443, type: 3}
   m_PrefabInstance: {fileID: 149682769}
   m_PrefabAsset: {fileID: 0}
---- !u!1001 &694288318
+--- !u!1001 &696562062
 PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
@@ -2079,15 +2079,23 @@ PrefabInstance:
       propertyPath: 'm_Materials.Array.data[0]'
       value: 
       objectReference: {fileID: 2100000, guid: 85324a8a7fe3cb0848f4c6bc2dfeaf4f, type: 2}
+    - target: {fileID: 5866666021909216657, guid: 9e95b842e12a3c29681f7626d263e6c1, type: 3}
+      propertyPath: m_Controller
+      value: 
+      objectReference: {fileID: 9100000, guid: 39c0e856d18def00c98d856bc0c76d3d, type: 2}
+    - target: {fileID: 5866666021909216657, guid: 9e95b842e12a3c29681f7626d263e6c1, type: 3}
+      propertyPath: m_ApplyRootMotion
+      value: 0
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: 9e95b842e12a3c29681f7626d263e6c1, type: 3}
---- !u!4 &694288319 stripped
+--- !u!4 &696562063 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 9e95b842e12a3c29681f7626d263e6c1, type: 3}
-  m_PrefabInstance: {fileID: 694288318}
+  m_PrefabInstance: {fileID: 696562062}
   m_PrefabAsset: {fileID: 0}
 --- !u!4 &738085272 stripped
 Transform:
@@ -8111,6 +8119,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1653771504}
+  - component: {fileID: 1653771505}
   m_Layer: 0
   m_Name: Avatar
   m_TagString: Untagged
@@ -8131,9 +8140,23 @@ Transform:
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
-  - {fileID: 694288319}
+  - {fileID: 696562063}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1653771505
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1653771503}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 23f9284199cf238f2a4c208e0075d2bd, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ZrAvatar
+  rez: {fileID: 8300000, guid: 77eb5eecddcf4b12293f06b7de77351d, type: 3}
+  derez: {fileID: 8300000, guid: 700008c239d725c7cb561a1510a1942e, type: 3}
 --- !u!4 &1695415135 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 4920534674809248111, guid: 6ea118e98ec70d30b826aca9b10cf443, type: 3}

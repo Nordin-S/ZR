@@ -36,6 +36,8 @@ public class ZrHandMenu : MonoBehaviour
     const float RingY = -0.03f, RingStep = 0.036f, RingWide = 0.12f, RingDeep = 0.06f, Disc = 0.032f;
     static readonly Vector2 CentreAt = new Vector2(0, 0.04f);
     static readonly Vector2 StatusAt = new Vector2(0.18f, 0.06f), MediaAt = new Vector2(0.18f, -0.03f), TileSize = new Vector2(0.12f, 0.07f);
+    // iris's tile under the media one: calls her out of the core and sends her back (avatar spec, Behaviour).
+    static readonly Vector2 IrisAt = new Vector2(0.18f, -0.095f), IrisSize = new Vector2(0.12f, 0.035f);
     // Taller than the spec's 0.07 m, for its gauges with their labels and the Wi-Fi line under them.
     static readonly Vector2 StatusSize = new Vector2(0.12f, 0.08f);
     static readonly Vector2 ToastAt = new Vector2(0, 0.11f), ToastSize = new Vector2(0.14f, 0.03f);
@@ -118,7 +120,8 @@ public class ZrHandMenu : MonoBehaviour
     // The plates behind: they take the ray, and are drawn as glass.
     readonly List<Button> plates = new List<Button>();
     Button[] rowButtons, ringButtons, mediaButtons;
-    Button toast;
+    Button toast, iris;
+    ZrAvatar avatar;
     Text clock, date, wifiLine, media;
     Text[] gaugeValues, gaugeLabels;
     Material[] gauges;
@@ -346,6 +349,13 @@ public class ZrHandMenu : MonoBehaviour
             string act = mediaActs[i];
             b.Action = () => desktop?.Act("media", act);
         }
+
+        var irisTile = Surface("iris", IrisAt, 0, TileYaw);
+        var irisCanvas = Canvas(irisTile, IrisSize);
+        Plate(irisTile, Vector2.zero, IrisSize, false);
+        iris = Add(irisTile, Vector2.zero, IrisSize - new Vector2(0.008f, 0.008f), Raise);
+        iris.Label = Label(irisCanvas, iris, 0.0085f, TextAnchor.MiddleCenter, 0);
+        iris.Action = () => avatar?.Toggle();
 
         var toastSlot = Surface("toast", ToastAt, 0, 0);
         var toastCanvas = Canvas(toastSlot, ToastSize);
@@ -675,6 +685,12 @@ public class ZrHandMenu : MonoBehaviour
         else
             toast.Label.text = "";
         toast.Quad.gameObject.SetActive(toast.Shown);
+        // Only where she is (the Hub).
+        if (avatar == null)
+            avatar = FindFirstObjectByType<ZrAvatar>();
+        iris.Shown = iris.Active = avatar != null;
+        iris.Label.text = avatar == null ? "" : avatar.Out ? "Send iris back" : "Call iris out";
+        iris.Quad.gameObject.SetActive(iris.Shown);
 
         void Gauge(int i, string label, string value, float fill)
         {

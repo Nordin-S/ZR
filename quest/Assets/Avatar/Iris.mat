@@ -35,6 +35,7 @@ Material:
     m_Floats:
     - _Body: 0.35
     - _EyeStrength: 2
+    - _Feet: 0
     - _Flicker: 0.12
     - _Glass: 0.3
     - _GlintGlow: 1.5
@@ -44,6 +45,7 @@ Material:
     - _GlitchShift: 0.025
     - _LineStrength: 1.1
     - _OrbStrength: 1.6
+    - _Rez: 1
     - _Rim: 0.45
     - _RimCover: 0.35
     - _RimPower: 3

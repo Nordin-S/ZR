@@ -1,5 +1,6 @@
 using System.Linq;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
@@ -50,6 +51,8 @@ public static class ZrAvatarImport
         var avatar = AssetDatabase.LoadAllAssetsAtPath(Dir + "Iris.fbx").OfType<Avatar>().FirstOrDefault();
         var human = model.humanDescription.human;
 
+        var controller = Clips(out var clipNames);
+
         var material = AssetDatabase.LoadAssetAtPath<Material>(Dir + "Iris.mat");
         if (material == null)
         {
@@ -78,15 +81,72 @@ public static class ZrAvatarImport
         skin.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         skin.receiveShadows = false;
         var animator = body.GetComponent<Animator>();
+        animator.runtimeAnimatorController = controller;
+        // Her clips' travel is baked into their poses; where she goes is ZrAvatar's to say.
+        animator.applyRootMotion = false;
+        // In the core until called out (ZrAvatar).
+        var behaviour = root.GetComponent<ZrAvatar>();
+        if (behaviour == null)
+            behaviour = root.AddComponent<ZrAvatar>();
+        behaviour.rez = AssetDatabase.LoadAssetAtPath<AudioClip>(Dir + "rez.wav");
+        behaviour.derez = AssetDatabase.LoadAssetAtPath<AudioClip>(Dir + "derez.wav");
         var head = animator.GetBoneTransform(HumanBodyBones.Head);
         var uv1 = new System.Collections.Generic.List<Vector2>();
         skin.sharedMesh.GetUVs(1, uv1);
-        string done = $"iris: heart distances {(uv1.Count > 0 ? $"0-{uv1.Max(u => u.x):F2} m" : "missing")}; avatar valid {avatar != null && avatar.isValid}, human {avatar != null && avatar.isHuman}, " +
+        string done = $"iris: clips {clipNames}; heart distances {(uv1.Count > 0 ? $"0-{uv1.Max(u => u.x):F2} m" : "missing")}; avatar valid {avatar != null && avatar.isValid}, human {avatar != null && avatar.isHuman}, " +
                       $"{human.Length} bones mapped; {skin.sharedMesh.vertexCount} vertices, " +
                       $"{skin.sharedMesh.triangles.Length / 3} triangles, {skin.bones.Length} bones, size {skin.sharedMesh.bounds.size}; " +
                       $"head at {(head != null ? head.position.ToString("F3") : "none")}, facing {root.transform.forward:F2}";
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene);
         return done;
+    }
+
+    /// Her capture clips (art/avatar/mocap.py: Assets/Avatar/Clips.fbx, CMU's skeleton) as Humanoid, so they play on
+    /// her through retargeting; each loops with its end blended into its start, the root's travel, turn and height
+    /// baked into the pose so she stays where ZrAvatar puts her. The controller starts in the idle.
+    static AnimatorController Clips(out string names)
+    {
+        var model = (ModelImporter)AssetImporter.GetAtPath(Dir + "Clips.fbx");
+        model.importCameras = false;
+        model.importLights = false;
+        model.importAnimation = true;
+        model.animationType = ModelImporterAnimationType.Human;
+        model.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+        model.animationCompression = ModelImporterAnimationCompression.Off;
+        model.clipAnimations = model.defaultClipAnimations.Select(c =>
+        {
+            // Blender names a take "<armature>|<action>".
+            c.name = c.takeName.Substring(c.takeName.LastIndexOf('|') + 1);
+            c.loopTime = true;
+            c.loopPose = true;
+            c.lockRootRotation = true;
+            c.lockRootHeightY = true;
+            c.lockRootPositionXZ = true;
+            c.keepOriginalOrientation = true;
+            c.keepOriginalPositionY = true;
+            c.keepOriginalPositionXZ = false;
+            return c;
+        }).ToArray();
+        model.SaveAndReimport();
+        var clips = AssetDatabase.LoadAllAssetsAtPath(Dir + "Clips.fbx").OfType<AnimationClip>()
+            .Where(c => !c.name.StartsWith("__preview__")).ToArray();
+        names = string.Join(", ", clips.Select(c => $"{c.name} {c.length:F1} s"));
+
+        AssetDatabase.DeleteAsset(Dir + "Iris.controller");
+        var controller = AnimatorController.CreateAnimatorControllerAtPath(Dir + "Iris.controller");
+        var machine = controller.layers[0].stateMachine;
+        foreach (var clip in clips)
+        {
+            var state = machine.AddState(clip.name);
+            state.motion = clip;
+            if (clip.name == "idle")
+                machine.defaultState = state;
+        }
+        // Her look-at (slice 4) is the Animator's own Humanoid IK.
+        var layers = controller.layers;
+        layers[0].iKPass = true;
+        controller.layers = layers;
+        return controller;
     }
 }
