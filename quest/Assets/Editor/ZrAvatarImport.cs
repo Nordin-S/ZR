@@ -23,6 +23,9 @@ public static class ZrAvatarImport
         var mask = (TextureImporter)AssetImporter.GetAtPath(Dir + "IrisMask.png");
         // Data, not colour; mipmapped, as the lines' glow is a lower mip of the mask.
         mask.sRGBTexture = false;
+        // A is the lines' glow, data like the rest: kept as it is, not treated as transparency.
+        mask.alphaSource = TextureImporterAlphaSource.FromInput;
+        mask.alphaIsTransparency = false;
         mask.mipmapEnabled = true;
         mask.textureCompression = TextureImporterCompression.CompressedHQ;
         mask.SaveAndReimport();

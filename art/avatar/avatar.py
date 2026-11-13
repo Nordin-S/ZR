@@ -20,7 +20,8 @@ kept and nothing is baked:
   normal map isn't used: a hologram shows no surface detail that its colour texture doesn't already paint.
 - iris-mask.png, on Tripo's UVs, from iris-colour.png: where the light runs, keyed on chroma (the lines are amber, the body grey, and
   Tripo's painted highlights white, so they drop out by themselves). R the lines, G the chest orb and its rings, B the
-  eyes, split by where they are on the texture (ORB, EYES), since the shader drives the three apart (presence).
+  eyes, split by where they are on the texture (ORB, EYES), since the shader drives the three apart (presence). A the
+  lines blurred (GLOW), the glow a glint spreads round its line: a low mip of R, which it was, showed its pixels.
 
 Export: Iris.fbx and the two textures to quest/Assets/Avatar/, for ZrAvatarImport (Humanoid) and zr/Avatar. A second
 UV set carries, in x, how far each vertex is from the heart (the chest orb) along the body in metres, so the shader's
@@ -41,6 +42,8 @@ HEIGHT = 1.7  # metres, the spec's (open question 2)
 TRIANGLES = 15000
 SIZE = 2048  # the mask, from Tripo's 4096 halved: the lines stay 4-5 px wide
 CHROMA = 0.2  # max - min of a pixel: the body ~0.02, the lines ~0.5
+GLOW = 6.0  # px at SIZE, the blur of the lines' glow (A); a line 3 px wide then peaks ~0.2, so it is lifted GLOW_GAIN
+GLOW_GAIN = 3.0
 # Where the orb (with its rings) and the eyes are on Tripo's 4096 texture, in pixels from the top left, and their
 # radii. Measured 2026-11-12 from the texture's bright amber spots; in the user's paint (2026-11-13) the outer ring
 # is ~190 px out.
@@ -127,8 +130,22 @@ def check(body):
     return tris, len(groups), flipped
 
 
+def blur(a, r):
+    """A Gaussian of sigma ~r, by three box passes each way (numpy only: Blender's Python has no scipy)."""
+    import numpy as np
+    w = max(1, int(round(r * 1.2)))
+    for axis in (0, 1):
+        for _ in range(3):
+            pad = [(w + 1, w) if i == axis else (0, 0) for i in range(2)]
+            c = np.cumsum(np.pad(a, pad, mode="edge"), axis=axis)
+            a = (np.take(c, np.arange(2 * w + 1, c.shape[axis]), axis=axis)
+                 - np.take(c, np.arange(0, c.shape[axis] - 2 * w - 1), axis=axis)) / (2 * w + 1)
+    return a
+
+
 def make_mask(colour, out):
-    """R lines, G orb and rings, B eyes: each the pixels amber enough, by where they are; at SIZE."""
+    """R lines, G orb and rings, B eyes: each the pixels amber enough, by where they are; A the lines' glow; at
+    SIZE."""
     import numpy as np
     from PIL import Image
     a = np.asarray(Image.open(colour).convert("RGB"), dtype=np.float32) / 255
@@ -148,7 +165,9 @@ def make_mask(colour, out):
     m = np.stack([amber * ~orb * ~eye, hot * orb, hot * eye], axis=2)
     k = n // SIZE
     m = m.reshape(SIZE, k, SIZE, k, 3).mean(axis=(1, 3))
-    Image.fromarray((m * 255 + 0.5).astype(np.uint8)).save(out)
+    glow = np.clip(blur(m[:, :, 0], GLOW) * GLOW_GAIN, 0, 1)
+    m = np.concatenate([m, glow[:, :, None]], axis=2)
+    Image.fromarray((m * 255 + 0.5).astype(np.uint8), "RGBA").save(out)
     return [float((m[:, :, c] > 0.5).mean()) for c in range(3)]
 
 

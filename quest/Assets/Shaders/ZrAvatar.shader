@@ -11,7 +11,7 @@
 // them out behind it. Behind a panel it fails the depth test against the panel's hole, as everything does.
 //
 // From art/avatar/avatar.py: _Colour Tripo's colour texture; _Mask where the light runs (R lines, G orb and rings,
-// B eyes); uv1.x how far the vertex is from the heart along the body (metres).
+// B eyes, A the lines' glow); uv1.x how far the vertex is from the heart along the body (metres).
 Shader "zr/Avatar"
 {
     Properties
@@ -160,7 +160,7 @@ Shader "zr/Avatar"
 
                 // Glints: four runs of light out from the heart, each fading in and out on its own clock; where a run
                 // has got to varies a little across the body (by the texture's place), so each line has its own. Each
-                // lights the glass round its line too, from a blurrier mip of the lines (the user wanted them more
+                // lights the glass round its line too, from the lines blurred (the mask's A; the user wanted them more
                 // pronounced, 2026-11-13).
                 float phase = Noise2(i.uv * 6) * 0.35;
                 half glint = 0;
@@ -170,7 +170,7 @@ Shader "zr/Avatar"
                     float life = sin(saturate(frac(t * (0.07 + 0.04 * Hash(k + 0.5)) + Hash(k * 1.9))) * PI);
                     glint += exp(-abs(i.body.x - at) / _GlintLength) * life;
                 }
-                half near = SAMPLE_TEXTURE2D_LOD(_Mask, sampler_Mask, i.uv, 2.5).r;
+                half near = m.a;
                 // The orb's slow heartbeat.
                 half beat = 1 + 0.3 * pow(0.5 + 0.5 * sin(t * 2.1), 8);
 
