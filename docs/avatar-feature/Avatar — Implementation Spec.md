@@ -82,10 +82,13 @@ orb's levels the way `ZrOrbPresence` drives the orb.
 **Animation.** Lesson of the fox: hand-made clips looked rigid; capture first. Unity's Humanoid retargeting plays
 any humanoid clip on any humanoid avatar, so clips need no per-rig retargeting:
 
-- Source: the CMU Motion Capture Database (free to use, not to resell) as BVH, through Blender to humanoid FBX
-  (`art/avatar/mocap.py`): idle (breathing, weight shifts), walk (0.5-1.4 m/s), turn on the spot, start and stop,
-  gestures (wave, nod, shake the head, shrug, open hand as when explaining, beckon, a thinking pose). The Bandai Namco
-  Research Motion Dataset (CC BY-NC) for what CMU lacks, as the fox's dog capture is non-commercial too.
+- Source: Rokoko's free mocap pack (royalty-free in projects; `art/avatar/rokoko.py` copies the takes used out of
+  it), each long take cut into her clips by `ZrAvatarImport`: idle and a second idle (weight shifts, breathing), arms
+  folded, talking, and the gestures wave, look into the distance (a hand shading the eyes), point and shrug; loops cut
+  where the pose comes back round. The walk from Quaternius' Universal Animation Library (CC0, through Blender:
+  `art/avatar/mocap.py`), as the free capture has no plain walk. Changed 2026-11-13: the CMU idle, then the library's
+  own idles, looked poor to the user (the library's read as a game's: a wide stance, clenched fists); the capture
+  reads as a person standing. Still missing: turn on the spot, start and stop, nod, beckon, a thinking pose.
 - On the headset (`ZrAvatar`): Mecanim with clips switched by inertialization (as the pet); look-at (head and eyes)
   and the pointing arm by the Animator's own Humanoid IK (`SetLookAtPosition`, `SetIKPosition`), feet held to the
   floor by its foot IK; walking by the NavMesh the pet uses (agent radius 0.25 m), speed matched to the clip.

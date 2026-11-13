@@ -1,8 +1,8 @@
 using UnityEngine;
 
 /// iris's body in the Hub (avatar spec, The body and Behaviour; slice 1): in the core until called out, then standing
-/// at her place by the user in her idle, until sent back. Out, she rezzes up from the feet (zr/Avatar _Rez); in, she
-/// dissolves down and her renderer and Animator stop, so in she costs nothing.
+/// at her place by the user, waving to them as she is whole and then in her idle, until sent back. Out, she rezzes up
+/// from the feet (zr/Avatar _Rez); in, she dissolves down and her renderer and Animator stop, so in she costs nothing.
 ///
 /// Called by hand for now (her own mind, the small LLM and Claude call her too from slices 2 and 3): both hands' index
 /// fingers and thumbs touching in a triangle, held toward the core for a moment, call her out and send her back (the
@@ -111,6 +111,9 @@ public class ZrAvatar : MonoBehaviour
         {
             drawn = Mathf.MoveTowards(drawn, target, Time.deltaTime / (Out ? RezOut : RezIn));
             Apply();
+            // Whole: she greets the user with a wave (spec, Greet), then her idle (the clip hands back by itself).
+            if (drawn == 1 && animator != null)
+                animator.CrossFadeInFixedTime("wave", 0.4f);
         }
     }
 
