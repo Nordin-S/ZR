@@ -117,6 +117,23 @@ one). She doesn't tire: she is light, not a body; the fox is the one that sleeps
 | Leave | sent back: the triangle, the wrist hub's iris tile, or an intent; or the user away (headset off) | Walks to the core's edge and dissolves into it |
 | Intent | from the small LLM or Claude | As the fox's: a step or a behaviour for a while |
 
+**As built (slice 2, 2026-11-13).** `ZrAvatarMind` (tests in `quest/CompanionTests/AvatarTests.cs`) with `ZrAvatar`
+carrying it out. In or out frames the rest: from In only Out can win, and out only Leave takes her back. Coming out
+always ends in a greeting, so calling her out gets a wave. Her clips: Rest the two idles, Watch arms folded, Greet the
+wave, Investigate the look (a hand shading her eyes) toward the event's panel or toast. Attention is the Animator's
+Humanoid look-at, at the user, or at the worked panel for most of the time while she watches. Until slice 4 gives her a
+walk, Follow and Come move her by dissolving and rezzing at the new place in under a second; she never slides. Her
+place stays at least 1 m from every panel, and with a panel worked she faces halfway between the user and it: on the
+headset, near a panel to her side, looking at it twisted her body and head. It goes bad when a panel comes within
+0.8 m, the worked one is more than 95° round, or she hides part of it for a second, judged by rays through her body
+like the fox's (a band round the line to the panel's middle missed wide panels). Working a panel lasts 4 s past the
+ray leaving it, as the ray comes and goes between clicks and she flickered between watching and resting. A new place
+holds at least 3 s, and one that broke a rule (none kept them all) holds until the user moves 0.5 m or works another
+panel: re-placing at once looped, 17 moves in 17 s. Present
+means zr-host connected (`ZrDesktop.Connected`, new) and the `claude` module awake, the orb's own reading. Without
+both she leaves and won't come out, and a call shows a toast saying she is asleep. Not yet: her needs saved (with
+the stack for two, slice 3), Intent (slice 3).
+
 **Calling her out and back.** The user: both hands' index fingers and thumbs touching in a triangle, held toward the
 core for a moment, toggles her (the user's gesture, 2026-11-13: the fox's beckon aimed at the core, tried first, was
 hard to hit, and a push-away at her is replaced by the same triangle); the wrist hub's iris tile toggles her too. The

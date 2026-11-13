@@ -1085,6 +1085,12 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     as a valid Humanoid (52 bones mapped) with `zr/Avatar` (opaque, one pass: dark glass, the Hub's reflection,
     the mask's amber lines with their glow, the orb and eyes by parallax), standing on the Hub's deck; Look.txt
     `iris` and `iris-head`. Next: the look on the headset with the user, A1's cost, an idle, out and in.)
+    (2026-11-13, her mind (the spec's slice 2): `ZrAvatarMind`, needs and utility scores like the fox's, 19 tests in
+    `quest/CompanionTests/AvatarTests.cs`; she comes out on a call, the user's return, a hand held out or loneliness,
+    greets, rests, watches work, looks into desktop events, keeps a place clear of the user's way and of panels, and
+    goes in after 5 min of work, when sent back, or without zr-host and her session (A8). Headset: every behaviour
+    logged with its reason; the user: "much better" after the watch flicker and the in-the-way check were fixed.
+    Open: A1's cost, her needs saved and Intent (the stack for two), the walk.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

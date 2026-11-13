@@ -42,6 +42,7 @@ static class Tests
         AThrowCutsAnIntent();
         FetchGivesUp();
         PlaysWithTheBallAlone();
+        AvatarTests.Run();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -535,7 +536,7 @@ static class Tests
         Check("stroking keeps its own rate", Math.Abs(stroked.Affection - (0.2f + 1f / 8)) < 1e-4);
     }
 
-    static void Check(string what, bool ok, string detail = "")
+    internal static void Check(string what, bool ok, string detail = "")
     {
         if (ok)
             passed++;

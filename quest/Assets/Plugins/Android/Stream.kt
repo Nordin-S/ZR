@@ -701,6 +701,9 @@ class Windows(private val host: String, private val port: Int, private val key: 
         }
     }
 
+    /** Whether the window-list connection to the host is up (iris goes back into the core without it). */
+    fun connected(): Boolean = out != null
+
     /** Now in host time (Clock sync), or 0 before the clock is synced. */
     fun hostNow(): Long = clock.offset?.let { System.nanoTime() + it } ?: 0L
 

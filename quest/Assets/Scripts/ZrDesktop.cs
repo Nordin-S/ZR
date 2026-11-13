@@ -66,6 +66,9 @@ public class ZrDesktop : MonoBehaviour
     /// COMPANION_EVENT to the host: false while there's no connection (the pet keeps its state on the headset then).
     public bool SendCompanion(string json) => windows != null && windows.Call<bool>("companion", json);
 
+    /// Whether the host is connected now (false off the headset).
+    public bool Connected => windows != null && windows.Call<bool>("connected");
+
     /// Now in host time (proto/wire.md, Clock sync, on the window-list connection), 0 until synced or off the headset.
     public long HostNow() => windows != null ? windows.Call<long>("hostNow") : 0;
 
