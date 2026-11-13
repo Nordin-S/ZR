@@ -300,7 +300,12 @@ pub fn eval() -> anyhow::Result<()> {
 /// turn printed with its unix ms, so a stream's numbers can be split by them.
 pub fn bench(secs: u64, ab: Option<u64>) -> anyhow::Result<()> {
     let r = router()?;
-    let character = Companions::open().character();
+    // Both companions, as with iris's session up: the longer prompt and schema, the worst case for R3.
+    let companions = Companions::open();
+    let (fox, iris) = (
+        companions.character(crate::companion::PET),
+        companions.character(crate::companion::IRIS),
+    );
     let db = Companions::file()?;
     let mut texts: Vec<(String, String)> = db
         .prepare(
@@ -324,6 +329,8 @@ pub fn bench(secs: u64, ab: Option<u64>) -> anyhow::Result<()> {
     }
     let (mut route_ms, mut small_ms) = (Vec::new(), Vec::new());
     let (mut valid, mut asked, mut late, mut failed) = (0, 0, 0, Vec::new());
+    // Who each valid answer gave the event to, and a few of them to read by eye.
+    let (mut for_iris, mut seen) = (0, Vec::new());
     let start = Instant::now();
     let mut on = None;
     let (mut i, mut next_small) = (0usize, Duration::ZERO);
@@ -357,14 +364,22 @@ pub fn bench(secs: u64, ab: Option<u64>) -> anyhow::Result<()> {
         if now >= next_small {
             next_small = now + Duration::from_secs(2);
             // A longer deadline than zr-host's, to see the tail: over 1.5 s counts as late.
-            let (intent, ms) = small::ask(kind, text, &character, Duration::from_secs(5));
+            let (intent, ms) = small::ask(kind, text, &fox, Some(&iris), Duration::from_secs(5));
             asked += 1;
             small_ms.push(ms);
             if ms > small::DEADLINE.as_secs_f64() * 1000.0 {
                 late += 1;
             }
             match intent {
-                Ok(_) => valid += 1,
+                Ok((who, intent)) => {
+                    valid += 1;
+                    if who == companion::IRIS {
+                        for_iris += 1;
+                    }
+                    if seen.len() < 8 {
+                        seen.push(format!("{text:.60} -> {intent}"));
+                    }
+                }
                 Err(e) => failed.push(format!("small: {e:#}")),
             }
         }
@@ -385,6 +400,13 @@ pub fn bench(secs: u64, ab: Option<u64>) -> anyhow::Result<()> {
         pct(&mut small_ms, 0.95),
         small_ms.last().copied().unwrap_or(f64::NAN)
     );
+    println!(
+        "  given to iris: {for_iris}/{valid}, to the fox: {}",
+        valid - for_iris
+    );
+    for s in &seen {
+        println!("  {s}");
+    }
     failed.sort();
     failed.dedup();
     for f in failed.iter().take(5) {

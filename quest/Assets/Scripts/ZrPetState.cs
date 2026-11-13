@@ -72,6 +72,8 @@ public class ZrPetState
 [Serializable]
 public class ZrCompanionMessage
 {
+    // Which companion it is for: 1 (or left out, 0) the pet, 2 iris.
+    public int companion;
     public string type, kind, app_id;
     public long id, sent_ns, updated;
     public int window;

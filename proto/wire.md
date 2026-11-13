@@ -125,6 +125,17 @@ if it has one, and `intent` one of `go_to` (`target`: `user`, `event` or `rail`)
 `outcome` `done`, `cut` (a gesture at the pet, or a newer intent), `expired` or `refused`, kept as that intent's
 outcome in `companions.db`.
 
+Since the avatar's slice 3 (the stack for two, same version): two companions, each a row of `companions`: the pet
+(id 1, kind `fox`) and iris (id 2, kind `avatar`). `state`, `persona`, `plan`, `look` and `intent` carry `companion`,
+its id, either way; a message without it is the pet's, as before. The host sends both states on connect, the pet's
+first. Desktop events carry none: both companions get them. iris's state is `{"type":"state","companion":2,"kind":
+"avatar","name":"iris","state":{"company","curiosity","behaviour","environment","present"},"tracking","updated"}`
+(`present`: her session up), sent every 5 s and on each behaviour change; her behaviour changes, intent and plan
+outcomes are the pet's messages with `"companion":2`. Her intents: `behave` (`behaviour` `out` or `in`, no seconds),
+`go_to` (`target` `user`), `look_at` (`user` or `event`, `seconds`), `wait`; her plan steps the same, with
+targets `user`, `rail` (look only) and `window`, and no `emote`. The small LLM offers her only while her last state
+says `present`.
+
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or
 resizing a panel, and when a resize from a handle shifts it. The host keeps the pose per app, with the window's size

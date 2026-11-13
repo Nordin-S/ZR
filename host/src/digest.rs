@@ -72,7 +72,13 @@ pub struct Row {
 
 /// The digest of `rows` (oldest first, all after the last digest), the stretch from `from_ms` to `now_ms`; None if
 /// nothing happened in it but the pet going about its own business.
-pub fn build(rows: &[Row], state: &Value, from_ms: i64, now_ms: i64) -> Option<String> {
+pub fn build(
+    rows: &[Row],
+    state: &Value,
+    iris: &Value,
+    from_ms: i64,
+    now_ms: i64,
+) -> Option<String> {
     let happened = |r: &&Row| r.route.is_some() || r.source == "small" || r.source == "claude";
     let first = rows.iter().find(happened)?;
     let (first, last) = (rows[0].id.min(first.id), rows[rows.len() - 1].id);
@@ -273,6 +279,9 @@ pub fn build(rows: &[Row], state: &Value, from_ms: i64, now_ms: i64) -> Option<S
     }
 
     out.push(pet(rows, state, from_ms, now_ms));
+    if !iris.is_null() {
+        out.push(iris_line(rows, iris, from_ms, now_ms));
+    }
     if !failed.is_empty() {
         out.push(format!("Failed: {}.", failed.join("; ")));
     }
@@ -290,9 +299,51 @@ pub fn build(rows: &[Row], state: &Value, from_ms: i64, now_ms: i64) -> Option<S
 
 /// The pet over the stretch: its share of time in each behaviour, how often it changed, and its needs now.
 fn pet(rows: &[Row], state: &Value, from_ms: i64, now_ms: i64) -> String {
+    let (shares, changes) = shares(rows, crate::companion::PET, state, from_ms, now_ms);
+    let s = &state["state"];
+    let need = |k: &str| {
+        s[k].as_f64()
+            .map(|v| format!("{k} {v:.2}"))
+            .unwrap_or_else(|| format!("{k} ?"))
+    };
+    format!(
+        "Pet: {shares}; {changes} behaviour changes. Needs now: {}, {}, {}, {}; in the {}.",
+        need("energy"),
+        need("curiosity"),
+        need("affection"),
+        need("play"),
+        s["environment"].as_str().unwrap_or("?")
+    )
+}
+
+/// iris over the stretch, as the pet (avatar spec, the stack for two).
+fn iris_line(rows: &[Row], state: &Value, from_ms: i64, now_ms: i64) -> String {
+    let (shares, changes) = shares(rows, crate::companion::IRIS, state, from_ms, now_ms);
+    let s = &state["state"];
+    let need = |k: &str| {
+        s[k].as_f64()
+            .map(|v| format!("{k} {v:.2}"))
+            .unwrap_or_else(|| format!("{k} ?"))
+    };
+    format!(
+        "iris: {shares}; {changes} behaviour changes. Needs now: {}, {}.",
+        need("company"),
+        need("curiosity")
+    )
+}
+
+/// Companion `who`'s share of the stretch in each behaviour, from its behaviour changes, and how many there were.
+fn shares(rows: &[Row], who: i64, state: &Value, from_ms: i64, now_ms: i64) -> (String, usize) {
     let changes: Vec<&Row> = rows
         .iter()
-        .filter(|r| r.source == "headset" && r.kind == "behaviour")
+        .filter(|r| {
+            r.source == "headset"
+                && r.kind == "behaviour"
+                && r.body["companion"]
+                    .as_i64()
+                    .unwrap_or(crate::companion::PET)
+                    == who
+        })
         .collect();
     let s = &state["state"];
     let mut time: HashMap<String, i64> = HashMap::new();
@@ -316,21 +367,7 @@ fn pet(rows: &[Row], state: &Value, from_ms: i64, now_ms: i64) -> String {
         .iter()
         .map(|(b, t)| format!("{b} {}%", (t * 100 + total / 2) / total))
         .collect();
-    let need = |k: &str| {
-        s[k].as_f64()
-            .map(|v| format!("{k} {v:.2}"))
-            .unwrap_or_else(|| format!("{k} ?"))
-    };
-    format!(
-        "Pet: {}; {} behaviour changes. Needs now: {}, {}, {}, {}; in the {}.",
-        shares.join(", "),
-        changes.len(),
-        need("energy"),
-        need("curiosity"),
-        need("affection"),
-        need("play"),
-        s["environment"].as_str().unwrap_or("?")
-    )
+    (shares.join(", "), changes.len())
 }
 
 /// The first LISTED, and how many more.
@@ -398,8 +435,8 @@ mod tests {
                 json!({"from": "explore", "to": "rest"}),
             ),
         ];
-        assert!(build(&rows, &state(), 0, 600_000).is_none());
-        assert!(build(&[], &state(), 0, 600_000).is_none());
+        assert!(build(&rows, &state(), &Value::Null, 0, 600_000).is_none());
+        assert!(build(&[], &state(), &Value::Null, 0, 600_000).is_none());
     }
 
     #[test]
@@ -492,7 +529,7 @@ mod tests {
                 json!({"id": 99, "outcome": "refused"}),
             ),
         ];
-        let d = build(&rows, &state(), 0, 600_000).unwrap();
+        let d = build(&rows, &state(), &Value::Null, 0, 600_000).unwrap();
         for want in [
             "the last 10 min, events 3-13 (companion_events after 2",
             "Routed 5: claude 2, small 2, local 1, ignore 0.",
@@ -531,7 +568,7 @@ mod tests {
                 r
             })
             .collect();
-        let d = build(&rows, &state(), 0, 600_000).unwrap();
+        let d = build(&rows, &state(), &Value::Null, 0, 600_000).unwrap();
         assert!(d.len() <= MOST_CHARS, "{}", d.len());
         assert!(d.contains(" and 492 more"), "{d}");
     }

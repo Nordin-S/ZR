@@ -91,9 +91,11 @@ fn handle(line: &str) -> Option<Value> {
                     take them off. In windows on a panel and visible to AI you can also type, press keys and \
                     click; you can't see their contents yet, so prefer what keys alone do reliably (a command in \
                     a terminal, a shortcut). You can't change what is visible to AI. \
-                    The companion is a pet (a fox) in the user's VR space with a behaviour layer of its own; a \
-                    router sends each event it perceives to that layer, a small local model or you. You can read \
-                    its state and event log, tell it what to do for a few seconds, correct the router's routes and shape its persona.",
+                    Two companions live in the user's VR space, each with a behaviour layer of its own: a pet (a \
+                    fox), and iris, your own body there (a figure of light who comes out of the core). A router \
+                    sends each event they perceive to those layers, a small local model or you. You can read their \
+                    state and event log, tell either what to do for a few seconds, correct the router's routes and \
+                    shape their personas; the companion tools take which (pet or iris; the pet when left out).",
             })
         }
         "ping" => json!({}),
@@ -106,6 +108,11 @@ fn handle(line: &str) -> Option<Value> {
 
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// The companion tools' `companion` argument (avatar spec, the stack for two).
+fn companion() -> Value {
+    json!({ "type": "string", "enum": ["pet", "iris"], "description": "Which companion; the pet when left out" })
 }
 
 fn tools() -> Value {
@@ -201,12 +208,18 @@ fn tools() -> Value {
         },
         {
             "name": "companion_state",
-            "description": "The pet: its kind and name, what it is doing (behaviour), which environment it is in, \
-                its needs (0-1: energy, curiosity, affection, play; low affection is lonely), where it is from the \
-                user's head (from_head, the same terms as list_windows' panels) and its newest events. It comes \
-                from the state the headset sends every 5 s and on change (state_age_s); without a headset \
-                connected since zr-host started, from_head is missing.",
-            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "description": "A companion: its kind and name, what it is doing (behaviour), which environment it is \
+                in, its needs (0-1; the pet's energy, curiosity, affection, play, low affection lonely; iris's \
+                company, her want of it, and curiosity), where it is from the user's head (from_head, the same \
+                terms as list_windows' panels) and the newest events. For iris also present: whether her session \
+                is up (without it she stays in the core). It comes from the state the headset sends every 5 s \
+                and on change (state_age_s); without a headset connected since zr-host started, from_head is \
+                missing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "companion": companion() },
+                "additionalProperties": false,
+            },
             "annotations": { "readOnlyHint": true },
         },
         {
@@ -248,9 +261,9 @@ fn tools() -> Value {
         },
         {
             "name": "companion_persona",
-            "description": "Set who the pet is. text is its character, the start of the small local model's \
+            "description": "Set who a companion is. text is its character, part of the small local model's \
                 prompt on every event routed to it (who it is, how it carries itself; at most 800 characters; \
-                what it can do is added after it, fixed). rates scale how fast each need drifts by itself, \
+                what it can do is added after it, fixed). The pet's rates (not iris's) scale how fast each need drifts by itself, \
                 0.5-2 times the default: energy (how fast it tires), curiosity (how fast it grows curious and \
                 wanders), affection (how fast it gets lonely alone) and play (how fast it grows playful). What the \
                 user does to it (stroking, attention, play) keeps its own rates. Values not given stay as they \
@@ -259,6 +272,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "companion": companion(),
                     "text": { "type": ["string", "null"], "maxLength": 800 },
                     "rates": {
                         "type": ["object", "null"],
@@ -279,8 +293,13 @@ fn tools() -> Value {
             "description": "What the pet sees now: a small picture (512x288) from its head along its gaze. It \
                 shows the environment and where panels are, as dark holes: never a window's content, and none \
                 of the user's menus, notifications or keyboard. Use it when where the pet is or what is around \
-                it matters; companion_state says most of it in words. Needs the headset on and running.",
-            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+                it matters; companion_state says most of it in words. Needs the headset on and running. The pet \
+                only: iris has no look from her eyes yet.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "companion": companion() },
+                "additionalProperties": false,
+            },
             "annotations": { "readOnlyHint": true },
         },
         {
@@ -295,10 +314,14 @@ fn tools() -> Value {
                 of what the user started with it (a call, a stroke, a greeting), and the small model's choices \
                 wait until it ends. A gesture at the pet cuts it; a step that can't start or doesn't finish ends \
                 it there (aborted, with the step). The reply says whether it started and how long that took; how \
-                it ended is the plan's outcome in companion_events. A newer plan replaces one going.",
+                it ended is the plan's outcome in companion_events. A newer plan replaces one going. \
+                iris's steps are her own: behave (behaviour: out of the core or in; no seconds), go_to (the user \
+                or a window's panel: she moves by it, without walking yet), look_at and wait; no emote. Any step \
+                but behave in brings her out first, and a plan for her refuses while her session is down.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "companion": companion(),
                     "steps": {
                         "type": "array",
                         "minItems": 1,
@@ -310,7 +333,8 @@ fn tools() -> Value {
                                     "enum": ["go_to", "look_at", "behave", "emote", "wait"] },
                                 "target": { "type": "string", "enum": ["user", "rail", "window"] },
                                 "window": { "type": "integer" },
-                                "behaviour": { "type": "string", "enum": ["rest", "explore", "play", "sleep"] },
+                                "behaviour": { "type": "string",
+                                    "enum": ["rest", "explore", "play", "sleep", "out", "in"] },
                                 "emote": { "type": "string", "enum": ["chirp", "query", "content", "sigh",
                                     "ears_perk", "ears_flat", "tail_wag", "play_bow", "stretch", "look_around"] },
                                 "seconds": { "type": "integer", "minimum": 1, "maximum": 15 },
@@ -542,7 +566,7 @@ fn tools() -> Value {
 fn call(params: &Value) -> Value {
     let args = &params["arguments"];
     if params["name"] == "companion_look" {
-        return match ask(json!({ "op": "companion_look" })) {
+        return match ask(json!({ "op": "companion_look", "companion": args["companion"] })) {
             Ok(v) => json!({ "content": [
                 { "type": "image", "data": v["jpeg_base64"], "mimeType": "image/jpeg" },
                 { "type": "text", "text": "From the pet's eyes; dark rectangles are panels." },
@@ -579,7 +603,9 @@ fn call(params: &Value) -> Value {
         Some("show_window") => {
             ask(json!({ "op": "show", "window": args["window"], "on_panel": args["on_panel"] }))
         }
-        Some("companion_state") => ask(json!({ "op": "companion_state" })),
+        Some("companion_state") => {
+            ask(json!({ "op": "companion_state", "companion": args["companion"] }))
+        }
         Some("companion_events") => ask(json!({
             "op": "companion_events",
             "after_id": args["after_id"],
@@ -587,7 +613,7 @@ fn call(params: &Value) -> Value {
             "limit": args["limit"],
         })),
         Some("companion_persona") => {
-            let mut req = json!({ "op": "companion_persona" });
+            let mut req = json!({ "op": "companion_persona", "companion": args["companion"] });
             for key in ["text", "rates"] {
                 if let Some(v) = args.get(key) {
                     req[key] = v.clone();
@@ -597,6 +623,7 @@ fn call(params: &Value) -> Value {
         }
         Some("companion_plan") => ask(json!({
             "op": "companion_plan",
+            "companion": args["companion"],
             "steps": args["steps"],
             "seconds": args["seconds"],
         })),

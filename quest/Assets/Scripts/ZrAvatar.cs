@@ -22,6 +22,13 @@ using UnityEngine;
 /// the user, 2026-11-13). It goes bad if she hides the worked panel a moment, a panel comes too near, or the worked one
 /// is too far round from where she faces. The log has each behaviour with what made it win (A9) and each stretch
 /// she spends in the user's way, too near them or on the ledge (A2).
+///
+/// Slice 3, the stack for two: she is companion 2 on the wire (proto/wire.md). Her needs are saved by the host every
+/// 5 s and on each change (her state; the host's copy, if newer, is taken as it comes on each connection: without the
+/// host she can't come out, so the headset keeps none of its own). The small LLM's intents and Claude's plans for her
+/// run here one step at a time: behave out or in, go_to the user (a blink to 1 m) or a window's panel (a place beside
+/// it), look_at, wait; reported done, cut (the user called, sent back or held a hand out), expired or refused, as the
+/// fox's. Her behaviour changes go to the host's log, an investigation with the desktop event it answers.
 public class ZrAvatar : MonoBehaviour
 {
     // The triangle: index tips within Touch m of each other and thumb tips too, the index tips Apex to ApexMax m above
@@ -47,6 +54,11 @@ public class ZrAvatar : MonoBehaviour
     // Never nearer the user than this (spec); her place is bad nearer than PlaceNear or farther than PlaceFar, or in
     // their way for InWayBad s.
     const float TooNear = 0.6f, PlaceNear = 0.9f, PlaceFar = 2.6f, InWayBad = 1;
+    // Her state to the host this often (s), as the fox's.
+    const float SaveEvery = 5;
+    // A step given up (expired) this long (s) past its own seconds when it hasn't ended; the step id of a plan's.
+    const float StepMost = 10;
+    const long PlanStep = -1;
     // Seconds to rez out and dissolve back in, and each half of a move to a new place.
     const float RezOut = 1.4f, RezIn = 1f, Blink = 0.4f;
     // Seconds between thoughts; a look at her (within AttendDegrees for AttendSeconds) is attention; a headset pause of
@@ -102,12 +114,23 @@ public class ZrAvatar : MonoBehaviour
     bool placedBroken;
     ZrStream placedPanel;
 
-    [System.Serializable]
-    class Message
-    {
-        public string type, kind;
-        public int window;
-    }
+    // Her saved state (unix ms), whether the host's has come on this connection, and when it was last sent.
+    long updated;
+    bool reconciled;
+    float savedAt;
+    // The desktop event she looks into (its id, for the host's log).
+    long answering;
+    // The intent or plan step going (intentId, PlanStep for a plan's; 0 none), when it came and when it began, and
+    // whether its move is over.
+    long intentId;
+    ZrStep step;
+    float stepAt, stepBegan = -1;
+    bool stepMoved;
+    long planId;
+    ZrStep[] planSteps;
+    int planAt;
+    float planUntil;
+    bool stepNext;
 
     void Start()
     {
@@ -135,6 +158,10 @@ public class ZrAvatar : MonoBehaviour
         sound.maxDistance = 10;
         sound.dopplerLevel = 0;
         Apply();
+        // The host sends her state once, on connect, which is before her environment's scene loads: without it she
+        // never reconciles, so never saves nor reports.
+        if (desktop != null && desktop.CompanionState(2) != null)
+            FromHost(desktop.CompanionState(2));
     }
 
     void OnDestroy()
@@ -157,6 +184,7 @@ public class ZrAvatar : MonoBehaviour
             return;
         }
         Debug.Log($"zr: iris called {(@out ? "out" : "back")} ({by})");
+        Cut();
         mind.Call(@out);
         thinkAt = 0;
     }
@@ -171,21 +199,286 @@ public class ZrAvatar : MonoBehaviour
 
     void FromHost(string json)
     {
-        Message m;
+        ZrCompanionMessage m;
         try
         {
-            m = JsonUtility.FromJson<Message>(json);
+            m = JsonUtility.FromJson<ZrCompanionMessage>(json);
         }
         catch (System.Exception)
         {
             return;
         }
-        if (m == null || m.type != "event" || (m.kind != "window_opened" && m.kind != "notification"))
+        if (m == null)
             return;
-        var panel = m.kind == "window_opened" ? desktop.PanelOf(m.window) : null;
-        eventAt = panel != null ? panel.transform.position : ToastSpot();
-        mind.Notice();
+        if (m.type == "event")
+        {
+            if (m.kind != "window_opened" && m.kind != "notification")
+                return;
+            var panel = m.kind == "window_opened" ? desktop.PanelOf(m.window) : null;
+            eventAt = panel != null ? panel.transform.position : ToastSpot();
+            answering = m.id;
+            mind.Notice();
+            thinkAt = 0;
+            return;
+        }
+        if (m.companion != 2)
+            return;
+        if (m.type == "state")
+        {
+            reconciled = true;
+            var st = JsonUtility.FromJson<ZrAvatarState>(json);
+            if (st != null && st.updated > updated && st.state != null)
+            {
+                mind.Company = st.state.company;
+                mind.Curiosity = st.state.curiosity;
+                updated = st.updated;
+                Debug.Log($"zr: iris restored (company {mind.Company:F2}, curiosity {mind.Curiosity:F2})");
+            }
+            else
+                Save();  // ours is newer, or the host has none
+        }
+        else if (m.type == "intent")
+        {
+            // Claude's plan comes first: the small LLM's choices wait until it ends, as the fox's.
+            if (planId != 0)
+                ReportIntent(m.id, "refused");
+            else
+                BeginStep(new ZrStep { intent = m.intent, target = m.target, behaviour = m.behaviour, window = m.window,
+                                       seconds = m.seconds }, m.id);
+        }
+        else if (m.type == "plan")
+            Plan(m);
+    }
+
+    void Save()
+    {
+        savedAt = Time.time;
+        if (!reconciled || desktop == null || rig == null)
+            return;
+        updated = ZrPetState.Now();
+        Vector3 t = rig.trackingSpace.InverseTransformPoint(transform.position);
+        desktop.SendCompanion(JsonUtility.ToJson(new ZrAvatarState
+        {
+            updated = updated,
+            tracking = new[] { t.x, t.y, t.z },
+            state = new ZrAvatarState.Body
+            {
+                company = mind.Company, curiosity = mind.Curiosity, present = Present(),
+                behaviour = mind.Current.ToString().ToLowerInvariant(), environment = gameObject.scene.name,
+            },
+        }));
+    }
+
+    // An intent, or a plan's step: one she can carry out (refused if not, or without her session), replacing one going
+    // (reported cut).
+    bool BeginStep(ZrStep s, long id)
+    {
+        bool known = s.intent == "behave" ? s.behaviour == "out" || s.behaviour == "in"
+            : s.intent == "go_to" ? s.target == "user" || s.target == "event"
+            : s.intent == "look_at" || s.intent == "wait";
+        if (!known || !Present())
+        {
+            ReportIntent(id, "refused");
+            return false;
+        }
+        if (intentId != 0 && intentId != PlanStep)
+            ReportIntent(intentId, "cut");
+        intentId = id;
+        step = s;
+        stepAt = Time.time;
+        stepBegan = -1;
+        stepMoved = false;
+        mind.Ask(s.intent != "behave" ? ZrAvatarMind.Behaviour.Intent
+                 : s.behaviour == "out" ? ZrAvatarMind.Behaviour.Out : ZrAvatarMind.Behaviour.Leave);
         thinkAt = 0;
+        Debug.Log($"zr: iris asked {s.intent} {s.target}{s.behaviour} {(s.seconds > 0 ? s.seconds + " s" : "")} " +
+                  $"({(id == PlanStep ? $"plan {planId} step {planAt}" : $"intent {id}")})");
+        return true;
+    }
+
+    // The step going: begun once the mind takes it up, ended when done or given up on.
+    void StepTick(Vector3 eye)
+    {
+        if (intentId == 0)
+            return;
+        var b = mind.Current;
+        bool whole = drawn >= 1 && moving == 0;
+        string outcome = null;
+        if (!Present())
+            outcome = "refused";
+        else if (step.intent == "behave")
+        {
+            if (step.behaviour == "out" ? mind.IsOut && whole && b != ZrAvatarMind.Behaviour.Out : b == ZrAvatarMind.Behaviour.In)
+                outcome = "done";
+        }
+        else if (b == ZrAvatarMind.Behaviour.Intent)
+        {
+            if (stepBegan < 0)
+            {
+                stepBegan = Time.time;
+                if (step.intent == "go_to")
+                {
+                    moving = 1;
+                    Sound(derez, 0.35f);
+                }
+            }
+            if (step.intent == "go_to" ? stepMoved : Time.time - stepBegan >= Mathf.Max(step.seconds, 1))
+                outcome = "done";
+        }
+        if (outcome == null && Time.time - stepAt > StepMost + step.seconds)
+            outcome = "expired";
+        if (outcome != null)
+            EndStep(outcome);
+    }
+
+    void EndStep(string outcome)
+    {
+        long id = intentId;
+        intentId = 0;
+        mind.Drop();
+        if (mind.Current == ZrAvatarMind.Behaviour.Intent)
+            mind.Finished(ZrAvatarMind.Behaviour.Intent);
+        ReportIntent(id, outcome);
+    }
+
+    // A plan from the host: it replaces one going (reported cut) and takes over from an intent going.
+    void Plan(ZrCompanionMessage m)
+    {
+        if (planId != 0)
+            EndPlan("cut");
+        if (intentId != 0 && intentId != PlanStep)
+            EndStep("cut");
+        intentId = 0;
+        planId = m.id;
+        planSteps = m.steps ?? new ZrStep[0];
+        planAt = 0;
+        planUntil = Time.time + Mathf.Clamp(m.seconds, 2, 15);
+        stepNext = false;
+        Debug.Log($"zr: iris plan {m.id}: {planSteps.Length} steps in {m.seconds} s");
+        if (planSteps.Length == 0)
+            EndPlan("refused");
+        else if (PlanStepBegin())
+            ReportPlan(m.id, "started");
+    }
+
+    // Starts the plan's step planAt; false if it couldn't, and the plan is then over.
+    bool PlanStepBegin()
+    {
+        var s = planSteps[planAt];
+        if (s.target == "window" && (desktop == null || desktop.PanelOf(s.window) == null))
+        {
+            Debug.Log($"zr: iris plan {planId}: window {s.window} isn't on a panel");
+            EndPlan("aborted");
+            return false;
+        }
+        var e = new ZrStep { intent = s.intent, target = s.target == "window" ? "event" : s.target, behaviour = s.behaviour,
+                             window = s.window, seconds = s.seconds };
+        if (s.target == "window")
+            eventAt = desktop.PanelOf(s.window).transform.position;
+        if (!BeginStep(e, PlanStep))
+        {
+            if (planId != 0)
+                EndPlan("refused");
+            return false;
+        }
+        return planId != 0;
+    }
+
+    void PlanTick()
+    {
+        if (planId == 0)
+            return;
+        if (Time.time > planUntil)
+        {
+            if (intentId == PlanStep)
+            {
+                intentId = 0;
+                mind.Drop();
+                if (mind.Current == ZrAvatarMind.Behaviour.Intent)
+                    mind.Finished(ZrAvatarMind.Behaviour.Intent);
+            }
+            EndPlan("expired");
+            return;
+        }
+        if (stepNext && intentId == 0)
+        {
+            stepNext = false;
+            PlanStepBegin();
+        }
+    }
+
+    // A step ended: on to the next if it was done, else the plan ends there.
+    void StepEnded(string outcome)
+    {
+        if (planId == 0)
+            return;
+        if (outcome != "done")
+            EndPlan(outcome == "cut" ? "cut" : outcome == "expired" ? "expired" : "aborted");
+        else if (++planAt >= planSteps.Length)
+            EndPlan("done");
+        else
+            stepNext = true;
+    }
+
+    void EndPlan(string outcome)
+    {
+        long id = planId;
+        planId = 0;
+        planSteps = null;
+        stepNext = false;
+        ReportPlan(id, outcome);
+    }
+
+    // The user called her, sent her back or held a hand out: what she was asked is cut short.
+    void Cut()
+    {
+        if (intentId != 0)
+            EndStep("cut");
+        if (planId != 0)
+            EndPlan("cut");
+    }
+
+    void ReportPlan(long id, string outcome)
+    {
+        Debug.Log($"zr: iris plan {id} {outcome} at step {planAt}");
+        Report(new ZrAvatarReport { type = "plan", id = id, outcome = outcome, step = planAt });
+    }
+
+    void ReportIntent(long id, string outcome)
+    {
+        if (id == PlanStep)
+        {
+            StepEnded(outcome);
+            return;
+        }
+        Debug.Log($"zr: iris intent {id} {outcome}");
+        Report(new ZrAvatarReport { type = "intent", id = id, outcome = outcome });
+    }
+
+    void Report(ZrAvatarReport r)
+    {
+        if (desktop == null)
+            return;
+        r.at = desktop.HostNow();
+        desktop.SendCompanion(JsonUtility.ToJson(r));
+    }
+
+    // What a step looks at: the user, the event's or window's panel (else where the event showed), or the deck's edge
+    // beyond her.
+    Vector3 StepTarget(Vector3 eye)
+    {
+        if (step.target == "event")
+        {
+            var panel = desktop != null && step.window != 0 ? desktop.PanelOf(step.window) : null;
+            return panel != null ? panel.transform.position : eventAt;
+        }
+        if (step.target == "rail" && area != null)
+        {
+            Vector3 outward = Flat(transform.position - area.transform.position);
+            outward = outward.sqrMagnitude > 1e-4f ? outward.normalized : transform.forward;
+            return area.transform.position + outward * area.radius + Vector3.up * 1.2f;
+        }
+        return eye;
     }
 
     // Where a notification shows: ahead of the user, a little up; near enough to look toward.
@@ -231,6 +524,10 @@ public class ZrAvatar : MonoBehaviour
         Senses(eye);
         if (Time.time >= thinkAt)
             Think(eye);
+        StepTick(eye);
+        PlanTick();
+        if (Time.time - savedAt >= SaveEvery)
+            Save();
         Carry(eye);
         Watched(eye);
     }
@@ -263,7 +560,10 @@ public class ZrAvatar : MonoBehaviour
             any |= beckonFor[i] >= BeckonHold;
         }
         if (any && !beckoned)
+        {
             Debug.Log("zr: iris beckoned");
+            Cut();
+        }
         beckoned = any;
     }
 
@@ -284,12 +584,18 @@ public class ZrAvatar : MonoBehaviour
         returned = false;
         var b = mind.Think(ThinkSeconds, s);
         if (b != was)
-            Begin(b, eye);
+            Begin(was, b, eye);
     }
 
-    void Begin(ZrAvatarMind.Behaviour b, Vector3 eye)
+    void Begin(ZrAvatarMind.Behaviour was, ZrAvatarMind.Behaviour b, Vector3 eye)
     {
         Debug.Log($"zr: iris {b.ToString().ToLowerInvariant()} ({mind.Why})");
+        Report(new ZrAvatarReport
+        {
+            type = "behaviour", from = was.ToString().ToLowerInvariant(), to = b.ToString().ToLowerInvariant(),
+            @event = b == ZrAvatarMind.Behaviour.Investigate ? answering : 0,
+        });
+        Save();
         switch (b)
         {
             case ZrAvatarMind.Behaviour.Out:
@@ -330,7 +636,10 @@ public class ZrAvatar : MonoBehaviour
             drawn = Mathf.MoveTowards(drawn, 0, dt / Blink);
             if (drawn <= 0)
             {
-                Place(eye, b == ZrAvatarMind.Behaviour.Come ? ComeDistance : PlaceDistance);
+                var by = b == ZrAvatarMind.Behaviour.Intent && step != null && step.target == "event" && desktop != null
+                    ? desktop.PanelOf(step.window) : null;
+                Place(eye, b == ZrAvatarMind.Behaviour.Come || b == ZrAvatarMind.Behaviour.Intent && by == null
+                          ? ComeDistance : PlaceDistance, by);
                 moving = 2;
                 Sound(rez, 0.35f);
             }
@@ -341,7 +650,11 @@ public class ZrAvatar : MonoBehaviour
             if (drawn >= 1)
             {
                 moving = 0;
-                mind.Finished(b);
+                // A step's move is the step's to end (StepTick).
+                if (b == ZrAvatarMind.Behaviour.Intent)
+                    stepMoved = true;
+                else
+                    mind.Finished(b);
             }
         }
         else
@@ -383,6 +696,7 @@ public class ZrAvatar : MonoBehaviour
         Vector3 at = b switch
         {
             ZrAvatarMind.Behaviour.Investigate => eventAt,
+            ZrAvatarMind.Behaviour.Intent when step != null && step.intent == "look_at" => StepTarget(eye),
             ZrAvatarMind.Behaviour.Watch when panel != null && Mathf.Repeat(Time.time, 9) < 6.5f => panel.transform.position,
             _ => eye,
         };
@@ -412,13 +726,15 @@ public class ZrAvatar : MonoBehaviour
     // Her place by the user: the first of the angles that lands on the deck (pushed back 0.3 m at most), hides no panel,
     // is clear of the panels and not too near them, and from which the worked panel is not too far round; else the one
     // that breaks fewest of those.
-    void Place(Vector3 eye, float distance)
+    // `by`, a panel she was asked to go to: the angles from the line to it rather than from where the user faces, and
+    // turned between them and it.
+    void Place(Vector3 eye, float distance, ZrStream by = null)
     {
         Vector3 user = eye;
         user.y = transform.position.y;
-        Vector3 forward = Flat(rig.centerEyeAnchor.forward);
+        Vector3 forward = by != null ? Flat(by.transform.position - eye) : Flat(rig.centerEyeAnchor.forward);
         forward = forward.sqrMagnitude > 1e-4f ? forward.normalized : Vector3.forward;
-        var panel = WorkingPanel();
+        var panel = by != null ? by : WorkingPanel();
         Vector3 at = Vector3.zero;
         Quaternion facing = transform.rotation;
         int fewest = int.MaxValue;
@@ -610,4 +926,33 @@ public class ZrAvatar : MonoBehaviour
             Call(!mind.IsOut, "the triangle");
         }
     }
+}
+
+/// iris's state for the host (proto/wire.md, companion 2): her needs, what she does, whether her session is up.
+[System.Serializable]
+public class ZrAvatarState
+{
+    public string type = "state", kind = "avatar", name = "iris";
+    public int companion = 2;
+    public long updated;
+    public float[] tracking;
+    public Body state;
+
+    [System.Serializable]
+    public class Body
+    {
+        public float company, curiosity;
+        public string behaviour, environment;
+        public bool present;
+    }
+}
+
+/// COMPANION_EVENT from iris: a behaviour change (`from`, `to`, `event`), or how an intent or plan went (`id`,
+/// `outcome`, a plan's `step`).
+[System.Serializable]
+public class ZrAvatarReport
+{
+    public string type, from, to, outcome;
+    public int companion = 2, step;
+    public long id, at, @event;
 }

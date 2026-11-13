@@ -221,12 +221,15 @@ fn request(
             Ok(json!({ "ok": true }))
         }
         Some("companion_state") => {
+            let who = companion::named(&req["companion"])?;
             let head = windows.lock().unwrap().view().map(|v| v.head);
             let mut c = companions.lock().unwrap();
-            c.looked_at("pet");
+            if who == companion::PET {
+                c.looked_at("pet");
+            }
             let (recent, _) = c.events(None, None, 5)?;
-            let mut state = pet(c.last(), head.as_ref(), recent);
-            state["persona"] = c.persona();
+            let mut state = pet(who, c.last(who), head.as_ref(), recent);
+            state["persona"] = c.persona(who);
             Ok(state)
         }
         Some("companion_persona") => {
@@ -239,10 +242,12 @@ fn request(
             if patch.is_empty() {
                 bail!("nothing to set: text, rates or both");
             }
-            let persona = companions
-                .lock()
-                .unwrap()
-                .set_persona(&Value::Object(patch), "claude")?;
+            let who = companion::named(&req["companion"])?;
+            let persona =
+                companions
+                    .lock()
+                    .unwrap()
+                    .set_persona(who, &Value::Object(patch), "claude")?;
             Ok(json!({ "persona": persona }))
         }
         Some("companion_events") => {
@@ -256,11 +261,15 @@ fn request(
         }
         // What the pet sees holds no window content and none of the user's own things (ZrPetEyes): it may go out.
         Some("companion_look") => {
+            if companion::named(&req["companion"])? != companion::PET {
+                bail!("iris has no look from her eyes yet (avatar spec, slice 5)");
+            }
             companions.lock().unwrap().looked_at("pet");
             Ok(json!({ "jpeg_base64": companion::Companions::look(companions)? }))
         }
         Some("companion_plan") => {
-            let (steps, named) = crate::plan::steps(&req["steps"])?;
+            let who = companion::named(&req["companion"])?;
+            let (steps, named) = crate::plan::steps(&req["steps"], who == companion::IRIS)?;
             let seconds = crate::plan::seconds(&req["seconds"])?;
             {
                 let w = windows.lock().unwrap();
@@ -270,7 +279,7 @@ fn request(
                         .with_context(|| format!("window {id} isn't on a panel"))?;
                 }
             }
-            companion::Companions::plan(companions, steps, seconds)
+            companion::Companions::plan(companions, who, steps, seconds)
         }
         Some("route_label") => {
             let event = req["event"].as_i64().context("no event id")?;
@@ -385,23 +394,33 @@ fn scene(registry: &windows::Registry) -> Value {
 
 /// The pet as AI sees it (companion_state): from the state the headset last sent, with where it is from the head
 /// as for panels, and the newest events.
-fn pet(last: &Value, head: Option<&Pose>, recent: Vec<Value>) -> Value {
+/// A companion as `companion_state` gives it: the pet with its four needs, or iris with hers and whether her
+/// session is up.
+fn pet(who: i64, last: &Value, head: Option<&Pose>, recent: Vec<Value>) -> Value {
+    let key = if who == companion::IRIS {
+        "iris"
+    } else {
+        "pet"
+    };
     if last.is_null() {
-        return json!({ "pet": null, "why": "the headset hasn't sent the pet's state yet", "recent": recent });
+        return json!({ key: null, "why": format!("the headset hasn't sent {key}'s state yet"), "recent": recent });
     }
     let st = &last["state"];
+    let needs: &[&str] = if who == companion::IRIS {
+        &["company", "curiosity"]
+    } else {
+        &companion::RATES
+    };
     let mut pet = json!({
         "kind": last["kind"],
         "name": last["name"],
         "behaviour": st["behaviour"],
         "environment": st["environment"],
-        "needs": {
-            "energy": round_need(&st["energy"]),
-            "curiosity": round_need(&st["curiosity"]),
-            "affection": round_need(&st["affection"]),
-            "play": round_need(&st["play"]),
-        },
+        "needs": needs.iter().map(|&n| (n.to_string(), round_need(&st[n]))).collect::<serde_json::Map<_, _>>(),
     });
+    if who == companion::IRIS {
+        pet["present"] = st["present"].clone();
+    }
     if let Some(updated) = last["updated"].as_i64() {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -421,7 +440,7 @@ fn pet(last: &Value, head: Option<&Pose>, recent: Vec<Value>) -> Value {
         pet["from_head"] =
             json!({ "azimuth_deg": round(az), "elevation_deg": round(el), "distance_m": round(d) });
     }
-    json!({ "pet": pet, "recent": recent })
+    json!({ key: pet, "recent": recent })
 }
 
 fn round_need(v: &Value) -> Value {
@@ -605,16 +624,16 @@ mod tests {
         let last = json!({"kind": "fox", "name": "Fox", "updated": 1,
             "state": {"behaviour": "rest", "environment": "Hub", "energy": 0.9017, "x": 9.0, "z": 9.0},
             "tracking": [-1.5, 0.0, -1.0]});
-        let p = pet(&last, Some(&head(0.0)), Vec::new());
+        let p = pet(companion::PET, &last, Some(&head(0.0)), Vec::new());
         assert_eq!(p["pet"]["needs"]["energy"], 0.9);
         assert_eq!(p["pet"]["from_head"]["azimuth_deg"], -90.0);
         assert!(p["pet"]["from_head"]["elevation_deg"].as_f64().unwrap() < -30.0);
         assert!(
-            pet(&last, None, Vec::new())["pet"]
+            pet(companion::PET, &last, None, Vec::new())["pet"]
                 .get("from_head")
                 .is_none()
         );
-        assert!(pet(&Value::Null, None, Vec::new())["pet"].is_null());
+        assert!(pet(companion::PET, &Value::Null, None, Vec::new())["pet"].is_null());
     }
 
     #[test]

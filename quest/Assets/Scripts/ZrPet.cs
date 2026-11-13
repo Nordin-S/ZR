@@ -308,8 +308,8 @@ public class ZrPet : MonoBehaviour
         if (desktop != null)
         {
             desktop.Companion += FromHost;
-            if (desktop.CompanionState != null)
-                FromHost(desktop.CompanionState);
+            if (desktop.CompanionState(1) != null)
+                FromHost(desktop.CompanionState(1));
         }
     }
 
@@ -383,6 +383,9 @@ public class ZrPet : MonoBehaviour
             Debug.LogWarning($"zr: pet: bad COMPANION ({e.Message})");
             return;
         }
+        // iris's (avatar spec, the stack for two): ZrAvatar's. Events have no companion: both take them.
+        if (m.companion > 1)
+            return;
         if (m.type == "state" || m.type == "persona")
             Persona(m.persona);
         if (m.type == "state")

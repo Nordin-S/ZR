@@ -171,6 +171,25 @@ that window visible to AI.
 The wire: the companion messages (`COMPANION`, `COMPANION_EVENT`, wire v14) gain a companion id, the avatar being
 companion 2 (`companions` table, kind `avatar`); no new message types.
 
+**As built (slice 3, 2026-11-14).** iris is companion 2 on the wire and in zr-host (`proto/wire.md`): her own saved
+row (company, curiosity, behaviour, whether her session is up), her own persona (text only), plans and intents
+carrying the id; messages without one stay the fox's, and both states go to the headset on connect (she reads hers
+when her scene loads, after the connection). The state line adds "; iris is ..." once she has a state (the router
+still embeds only the event part); the digest gets a line for her. The small LLM is one call whose schema holds
+both, iris's options only while her session is up; her intents have names of their own (`iris_out`, `iris_in`,
+`iris_come`, `iris_look`, `iris_wait`, mapped back to behave, go_to, look_at, wait) rather than a `companion`
+field, which at ~50-65 ms a constrained token made every answer about 1 s slower. On the headset an intent or
+step scores 0.9 in her mind (`Intent`; asked out or in as `Out`/`Leave`); a call or a hand held out (now 1) cuts
+it. Her plan steps so far: behave out/in, go_to the user or a window, look_at, wait; `point_at`, `gesture` and
+`say` come with slices 4 and 5, and `companion_look` refuses her until slice 5 gives her eyes.
+A10 partly met. Plans on the headset: iris's five steps (out, to the user, look 3 s, wait 2 s, in) started 13 ms
+after zr-host sent them and ended done; the fox's three, 4 ms, done. The small LLM: every answer valid (`route-bench`,
+22/22), but p95 1.8 s with both companions against 1.4 s for the fox alone under the same load, past R3's 1.5 s;
+live, both environment changes routed `small` missed the deadline (1513 and 1556 ms) and fell back to `local`, as
+the fox's had before this slice. The GPU was shared with the Unity editor, Blender and voice models (5 of 6 GB),
+where slice 2 met R3 at p95 ~1.0 s. Left for a performance pass (the user, 2026-11-14): R3 with both companions,
+and an event routed `small` seen giving iris an intent live; the parsing of her answers is under test.
+
 ## Acceptance criteria
 
 Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 where it says so.

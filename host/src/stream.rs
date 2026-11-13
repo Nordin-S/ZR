@@ -358,8 +358,10 @@ fn list(
     for (module, state) in modules {
         status_message(&module, &state).send(&mut sock)?;
     }
-    let (pet, companion_events) = companions.lock().unwrap().subscribe();
-    companion_message(&pet).send(&mut sock)?;
+    let (states, companion_events) = companions.lock().unwrap().subscribe();
+    for state in &states {
+        companion_message(state).send(&mut sock)?;
+    }
     // One queue for all, so none waits on another.
     let (tx, out) = mpsc::channel();
     forward(changes, tx.clone(), Out::Window);
@@ -1229,11 +1231,13 @@ mod tests {
             wire::APPS,
             "the launcher's apps follow the initial list"
         );
-        assert_eq!(
-            read_message(&mut to_host)[0],
-            wire::COMPANION,
-            "then the pet's saved state"
-        );
+        for who in ["the pet's", "iris's"] {
+            assert_eq!(
+                read_message(&mut to_host)[0],
+                wire::COMPANION,
+                "then {who} saved state"
+            );
+        }
         // Changes after the initial list follow on the same connection; an unnamed window is only listed.
         registry
             .lock()
@@ -1280,7 +1284,9 @@ mod tests {
             [wire::WINDOW, 1, 0, 0, 0, wire::SHOWN, 0]
         );
         assert_eq!(read_message(&mut headset)[0], wire::APPS);
-        assert_eq!(read_message(&mut headset)[0], wire::COMPANION);
+        for _ in crate::companion::COMPANIONS {
+            assert_eq!(read_message(&mut headset)[0], wire::COMPANION);
+        }
 
         // The user lets AI see it: confirmed with the flag set.
         Message::new(wire::AI)
@@ -1388,7 +1394,9 @@ mod tests {
             "the saved pose follows the window"
         );
         assert_eq!(read_message(&mut headset)[0], wire::APPS);
-        assert_eq!(read_message(&mut headset)[0], wire::COMPANION);
+        for _ in crate::companion::COMPANIONS {
+            assert_eq!(read_message(&mut headset)[0], wire::COMPANION);
+        }
         // A new title is announced, but the panel stays where the user has it now.
         registry.lock().unwrap().sync([("1f", "kitty", "b")]);
         assert_eq!(read_message(&mut headset)[0], wire::WINDOW);

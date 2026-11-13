@@ -25,6 +25,10 @@ static class AvatarTests
         GiveUps();
         NoFlicker();
         SaysWhy();
+        AskedOutAndIn();
+        AnIntentBringsHerOutFirst();
+        TheUserBeatsAnIntent();
+        NoSessionNoAsks();
     }
 
     static ZrAvatarMind.Senses Here() => new ZrAvatarMind.Senses { Present = true };
@@ -295,6 +299,74 @@ static class AvatarTests
             l = b;
         }
         Tests.Check("nothing happening, she doesn't change", c == 0, c.ToString());
+    }
+
+    static void AskedOutAndIn()
+    {
+        var m = new ZrAvatarMind();
+        var s = Here();
+        m.Ask(B.Out);
+        Tests.Check("asked out, she comes", Run(m, s, Tick) == B.Out && m.Why == "asked out", m.Why);
+        m.Finished(B.Out);
+        m.Finished(B.Greet);
+        Run(m, s, Tick);
+        m.Ask(B.Leave);
+        Tests.Check("asked in, she goes", Run(m, s, Tick) == B.Leave && m.Why == "asked in", m.Why);
+        m.Finished(B.Leave);
+        s.Quiet = 1000;
+        Tests.Check("asked in, she stays in a while", Run(m, s, 240) == B.In, $"{m.Company:F2}");
+        var w = OutAndRested(Here());
+        var t = Here();
+        t.Working = true;
+        Run(w, t, 1);
+        w.Ask(B.Leave);
+        Tests.Check("asked in beats watching", Run(w, t, Tick) == B.Leave);
+    }
+
+    static void AnIntentBringsHerOutFirst()
+    {
+        var m = new ZrAvatarMind();
+        var s = Here();
+        m.Ask(B.Intent);
+        Tests.Check("a step while in: out first", Run(m, s, Tick) == B.Out);
+        m.Finished(B.Out);
+        Tests.Check("then her greeting", Run(m, s, Tick) == B.Greet);
+        m.Finished(B.Greet);
+        Tests.Check("then the step", Run(m, s, Tick) == B.Intent, m.Current.ToString());
+        Tests.Check("the step holds", Run(m, s, 20) == B.Intent);
+        m.Finished(B.Intent);
+        Tests.Check("done, she rests", Run(m, s, Tick) == B.Rest);
+        var w = OutAndRested(Here());
+        var t = Here();
+        t.Working = true;
+        Run(w, t, 1);
+        w.Ask(B.Intent);
+        Tests.Check("a step beats watching", Run(w, t, Tick) == B.Intent);
+        w.Drop();
+        Tests.Check("dropped, she watches again", Run(w, t, Tick) == B.Watch);
+    }
+
+    static void TheUserBeatsAnIntent()
+    {
+        var s = Here();
+        var m = OutAndRested(s);
+        m.Ask(B.Intent);
+        Run(m, s, Tick);
+        s.Beckoned = true;
+        Tests.Check("a hand held out beats a step", Run(m, s, Tick) == B.Come);
+        var n = OutAndRested(Here());
+        n.Ask(B.Intent);
+        Run(n, Here(), Tick);
+        n.Call(false);
+        Tests.Check("sent back beats a step", Run(n, Here(), Tick) == B.Leave);
+    }
+
+    static void NoSessionNoAsks()
+    {
+        var m = new ZrAvatarMind();
+        m.Ask(B.Out);
+        Run(m, new ZrAvatarMind.Senses(), 1);
+        Tests.Check("without her session an ask is dropped", Run(m, Here(), Tick) == B.In);
     }
 
     static void SaysWhy()

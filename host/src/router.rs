@@ -106,9 +106,51 @@ pub fn describe(kind: &str, body: &Value) -> String {
     }
 }
 
-/// Where the user is and what the pet is doing, in words (an embedding reads words better than numbers), from the
-/// state the headset last sent.
-pub fn state_line(state: &Value) -> String {
+/// Where the user is and what the companions are doing, in words (an embedding reads words better than numbers),
+/// from the states the headset last sent: the fox's, then iris's once the headset has sent hers (avatar spec, the
+/// stack for two). The router matches only what happened, before it (`event_part`); the small LLM and Claude read it.
+pub fn state_line(pet: &Value, iris: &Value) -> String {
+    let fox = fox_line(pet);
+    if iris.is_null() {
+        return format!("{fox}.");
+    }
+    format!("{fox}; {}.", iris_line(iris))
+}
+
+/// iris: asleep without her session, in the core, or out and what she does; lonely or curious when she is.
+fn iris_line(state: &Value) -> String {
+    let s = &state["state"];
+    if s["present"] == false {
+        return "iris is asleep".into();
+    }
+    let doing = match s["behaviour"].as_str().unwrap_or("in") {
+        "in" => "in the core",
+        "out" => "coming out of the core",
+        "leave" => "going back into the core",
+        "follow" => "moving to a new place by the user",
+        "watch" => "out, watching the user work at a panel",
+        "greet" => "out, greeting the user",
+        "investigate" => "out, looking into something new",
+        "come" => "coming to the user's hand",
+        "intent" => "out, busy with something she was asked",
+        _ => "out, standing by the user",
+    };
+    let need = |k: &str| s[k].as_f64().unwrap_or(0.5);
+    let mut moods = Vec::new();
+    if need("company") > 0.7 {
+        moods.push("lonely");
+    }
+    if need("curiosity") > 0.55 {
+        moods.push("curious");
+    }
+    if moods.is_empty() {
+        format!("iris is {doing}")
+    } else {
+        format!("iris is {doing}, {}", moods.join(" and "))
+    }
+}
+
+fn fox_line(state: &Value) -> String {
     let s = &state["state"];
     let doing = match s["behaviour"].as_str().unwrap_or("rest") {
         "follow" => "following the user",
@@ -149,7 +191,7 @@ pub fn state_line(state: &Value) -> String {
     } else {
         format!(", {}", moods.join(" and "))
     };
-    format!("In the {place}; the fox is {doing}{mood}.")
+    format!("In the {place}; the fox is {doing}{mood}")
 }
 
 pub struct Example {
@@ -592,7 +634,10 @@ mod tests {
             &json!({"app_id": "firefox", "window": 3, "shown": true}),
         );
         assert_eq!(t, "a new firefox window opened on a panel");
-        assert_eq!(event_part(&format!("{t}. {}", state_line(&Value::Null))), t);
+        assert_eq!(
+            event_part(&format!("{t}. {}", state_line(&Value::Null, &Value::Null))),
+            t
+        );
         assert_eq!(prefixed(&t), format!("classification: {t}"));
         assert_eq!(
             describe("notification", &json!({})),
@@ -601,11 +646,21 @@ mod tests {
         let s = state_line(
             &json!({"state": {"behaviour": "sleep", "energy": 0.1, "curiosity": 0.2,
                                                "affection": 0.6, "play": 0.7, "environment": "Void"}}),
+            &Value::Null,
         );
         assert_eq!(s, "In the Void; the fox is asleep, tired and playful.");
         assert_eq!(
-            state_line(&Value::Null),
+            state_line(&Value::Null, &Value::Null),
             "In the Hub; the fox is resting by the user."
+        );
+        let iris = |st: Value| state_line(&Value::Null, &json!({"state": st}));
+        assert_eq!(
+            iris(json!({"behaviour": "watch", "company": 0.8, "curiosity": 0.2, "present": true})),
+            "In the Hub; the fox is resting by the user; iris is out, watching the user work at a panel, lonely."
+        );
+        assert_eq!(
+            iris(json!({"behaviour": "in", "present": false})),
+            "In the Hub; the fox is resting by the user; iris is asleep."
         );
     }
 

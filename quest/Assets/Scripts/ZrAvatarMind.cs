@@ -10,9 +10,13 @@ using System;
 /// takes her back in (sent back, five minutes of the user's work, or her session gone), held until she has dissolved.
 /// Out always ends in a greeting. Her session gone (zr-host stopped, or herdr's `iris` ended) beats everything: she is
 /// light, and without iris there is nobody to show (A8). Each change says what made it win (Why), for the log (A9).
+///
+/// Slice 3, the stack for two: the small LLM and Claude ask her (Ask) to come out, go in, or take a step (Intent: go
+/// to, look at, wait), which ZrAvatar carries out and ends (Finished). Asked, she ranks below what the user started
+/// with her (a call, a hand held out, a greeting) and above what she would do by herself, as the fox's intents do.
 public class ZrAvatarMind
 {
-    public enum Behaviour { In, Out, Rest, Follow, Watch, Greet, Investigate, Come, Leave }
+    public enum Behaviour { In, Out, Rest, Follow, Watch, Greet, Investigate, Come, Leave, Intent }
 
     // Rates per second, tuned on the headset. Company, her want of it: grows in the core or out unattended (from 0 to
     // OutCompany in about 8 minutes), met while the user attends to her or she greets them.
@@ -49,7 +53,7 @@ public class ZrAvatarMind
         public bool PlaceBad;   // her place broke the rules: too near or far from the user, or in their way
     }
 
-    bool greeting, coming, calledOut, sentBack;
+    bool greeting, coming, calledOut, sentBack, askedOut, askedIn, intending;
     float beckoned, noticed, worked, breakFor;
 
     /// The user's call (the triangle, the wrist hub's tile): out, or back in. Out without her session, she stays in.
@@ -58,6 +62,18 @@ public class ZrAvatarMind
         calledOut = @out && !IsOut;
         sentBack = !@out && IsOut;
     }
+
+    /// Asked by the small LLM or Claude: Out to come out, Leave to go in, Intent for a step of theirs. Without her
+    /// session it is dropped, as a call is.
+    public void Ask(Behaviour b)
+    {
+        askedOut = b == Behaviour.Out && !IsOut;
+        askedIn = b == Behaviour.Leave && IsOut;
+        intending = b == Behaviour.Intent;
+    }
+
+    /// What she was asked, dropped (a step cut, expired or given up on).
+    public void Drop() => askedOut = askedIn = intending = false;
 
     /// Whether she is out of the core or on her way out (her body drawn, or being drawn).
     public bool IsOut => Current != Behaviour.In && Current != Behaviour.Leave;
@@ -78,13 +94,13 @@ public class ZrAvatarMind
         switch (b)
         {
             case Behaviour.Out:
-                calledOut = false;
+                calledOut = askedOut = false;
                 // Whoever brought her out, she says hello.
                 greeting = true;
                 Switch(Behaviour.Rest, "out");
                 break;
             case Behaviour.Leave:
-                sentBack = false;
+                sentBack = askedIn = false;
                 Switch(Behaviour.In, "dissolved");
                 break;
             case Behaviour.Greet:
@@ -92,6 +108,9 @@ public class ZrAvatarMind
                 break;
             case Behaviour.Come:
                 coming = false;
+                break;
+            case Behaviour.Intent:
+                intending = false;
                 break;
             case Behaviour.Investigate:
                 noticed = 0;
@@ -132,9 +151,10 @@ public class ZrAvatarMind
         if (!s.Present)
         {
             calledOut = coming = greeting = false;
+            Drop();
             noticed = 0;
         }
-        if (sentBack)
+        if (sentBack || askedIn)
         {
             // Sent back, she doesn't come straight out again by herself.
             Company = 0;
@@ -184,6 +204,9 @@ public class ZrAvatarMind
                     return 0.95f;
                 if (coming && beckoned > 0)
                     return 0.93f;
+                // Asked out, or asked a step: any step brings her out first.
+                if (askedOut || intending)
+                    return 0.9f;
                 return Company >= OutCompany && s.Quiet >= OutQuiet && !s.Working ? 0.6f : 0;
             case Behaviour.Leave:
                 if (leaving)
@@ -192,6 +215,8 @@ public class ZrAvatarMind
                     return 0;
                 if (!s.Present || sentBack)
                     return 1;
+                if (askedIn)
+                    return 0.9f;
                 return whole && worked >= WorkLong ? 0.85f : 0;
         }
         if (!whole)
@@ -205,12 +230,15 @@ public class ZrAvatarMind
             case Behaviour.Greet:
                 return greeting ? 0.95f : 0;
             case Behaviour.Come:
-                return coming && (beckoned > 0 || Current == Behaviour.Come) ? 0.93f : 0;
+                // The user's say, as a call is: it needs no margin over a step she was asked.
+                return coming && (beckoned > 0 || Current == Behaviour.Come) ? 1 : 0;
             case Behaviour.Follow:
                 // Above Watch by more than Margin: at 0.8 it never beat watching, and she stood in the user's way.
                 return s.PlaceBad || Current == Behaviour.Follow && Since < FollowGiveUp ? 0.85f : 0;
             case Behaviour.Investigate:
                 return noticed > 0 && Curiosity >= Curious ? 0.88f : 0;
+            case Behaviour.Intent:
+                return intending ? 0.9f : 0;
         }
         return 0;
     }
@@ -221,9 +249,12 @@ public class ZrAvatarMind
         {
             case Behaviour.Out:
                 return calledOut ? "called out by the user" : greeting ? "the user is back" : coming ? "a hand held out to her"
-                    : $"lonely (company {Company:F2}), the user idle {s.Quiet:F0} s";
+                    : askedOut || intending ? "asked out" : $"lonely (company {Company:F2}), the user idle {s.Quiet:F0} s";
             case Behaviour.Leave:
-                return !s.Present ? "her session is gone" : sentBack ? "sent back by the user" : $"the user has worked {worked / 60:F0} min";
+                return !s.Present ? "her session is gone" : sentBack ? "sent back by the user" : askedIn ? "asked in"
+                    : $"the user has worked {worked / 60:F0} min";
+            case Behaviour.Intent:
+                return "asked";
             case Behaviour.Rest:
                 return "nothing else on";
             case Behaviour.Watch:

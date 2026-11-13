@@ -1091,6 +1091,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     goes in after 5 min of work, when sent back, or without zr-host and her session (A8). Headset: every behaviour
     logged with its reason; the user: "much better" after the watch flicker and the in-the-way check were fixed.
     Open: A1's cost, her needs saved and Intent (the stack for two), the walk.)
+    (2026-11-14, the stack for two (the spec's slice 3): iris is companion 2 in zr-host, on the wire and in the
+    MCP tools' `companion` argument; her needs saved by the host, the state line and digest name her, the small LLM
+    picks who acts. A10: `companion_plan` runs on each, done on the headset; the small LLM's answers all valid but
+    p95 1.8 s with both against R3's 1.5 s under a shared GPU, so live events routed `small` fell back to `local`.
+    The user accepted the miss for a performance pass. Open: A1's cost, R3 for two, the walk.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

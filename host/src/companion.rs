@@ -28,8 +28,29 @@ use crate::{environment, herdr, notifications, status, theme};
 
 pub type Shared = Arc<Mutex<Companions>>;
 
-/// The one pet of slice 1; more kinds and pets get rows of their own later.
-const PET: i64 = 1;
+/// The companions, each a row of its own (avatar spec, the stack for two): the pet, and iris's avatar. Messages
+/// either way carry `companion` (its id); one without is the pet's, as before iris.
+pub const PET: i64 = 1;
+pub const IRIS: i64 = 2;
+pub const COMPANIONS: [i64; 2] = [PET, IRIS];
+
+/// A companion by the name the tools take (`pet`, `iris`; the pet when left out).
+pub fn named(name: &Value) -> anyhow::Result<i64> {
+    match name {
+        Value::Null => Ok(PET),
+        Value::String(n) if n == "pet" => Ok(PET),
+        Value::String(n) if n == "iris" => Ok(IRIS),
+        other => anyhow::bail!("companion {other}: pet or iris"),
+    }
+}
+
+/// The companion a message is for or from.
+fn of(m: &Value) -> i64 {
+    m["companion"].as_i64().unwrap_or(PET)
+}
+
+/// iris's persona: only her character (the small LLM's prompt); her needs' drift isn't Claude's to scale.
+const IRIS_PERSONA: [&str; 1] = ["text"];
 
 /// The needs whose drift the persona may scale (ZrPetMind.Drift), and by how much at most either way.
 pub const RATES: [&str; 4] = ["energy", "curiosity", "affection", "play"];
@@ -52,8 +73,8 @@ pub struct Companions {
     sent: HashMap<i64, u64>,
     /// Where events go to be routed; None until `route` starts the router (and in tests), then the fixed table.
     router: Option<Sender<Pending>>,
-    /// The pet's state as last saved, for the router's state line.
-    last: Value,
+    /// Each companion's state as last saved, for the router's state line and `companion_state`.
+    last: HashMap<i64, Value>,
     /// Where events routed `claude` go to interrupt `iris` (herdr.rs); None until the bridge starts, and in tests.
     claude: Option<Sender<herdr::Interrupt>>,
     /// Looks asked of the headset (`companion_look`), by id: the parts come so far, and who waits for them.
@@ -119,7 +140,7 @@ impl Companions {
             subscribers: Vec::new(),
             sent: HashMap::new(),
             router: None,
-            last: Value::Null,
+            last: HashMap::new(),
             claude: None,
             looks: HashMap::new(),
             next_look: 0,
@@ -133,10 +154,14 @@ impl Companions {
             session: herdr::State::Absent,
             finished: None,
         };
-        c.last = c
-            .state_message()
-            .and_then(|m| serde_json::from_str(&m).ok())
-            .unwrap_or(Value::Null);
+        for who in COMPANIONS {
+            if let Some(m) = c
+                .state_message(who)
+                .and_then(|m| serde_json::from_str(&m).ok())
+            {
+                c.last.insert(who, m);
+            }
+        }
         c
     }
 
@@ -157,23 +182,28 @@ impl Companions {
         Ok(db)
     }
 
-    /// The saved pet as a COMPANION message (`updated` 0 when none is saved, so the headset knows it has heard
-    /// from the host before it keeps its own), and every message after it.
-    pub fn subscribe(&mut self) -> (String, Receiver<String>) {
+    /// Each saved companion as a COMPANION message, the pet's first (`updated` 0 when none is saved, so the
+    /// headset knows it has heard from the host before it keeps its own), and every message after them.
+    pub fn subscribe(&mut self) -> (Vec<String>, Receiver<String>) {
         let (tx, rx) = mpsc::channel();
         self.subscribers.push(tx);
-        let state = self
-            .state_message()
-            .unwrap_or_else(|| json!({"type": "state", "updated": 0}).to_string());
-        (state, rx)
+        let states = COMPANIONS
+            .iter()
+            .map(|&who| {
+                self.state_message(who).unwrap_or_else(|| {
+                    json!({"type": "state", "companion": who, "updated": 0}).to_string()
+                })
+            })
+            .collect();
+        (states, rx)
     }
 
-    fn state_message(&self) -> Option<String> {
+    fn state_message(&self, who: i64) -> Option<String> {
         let db = self.db.as_ref()?;
         let row = db
             .query_row(
                 "SELECT kind, name, state, persona, updated FROM companions WHERE id = ?1",
-                [PET],
+                [who],
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -185,12 +215,13 @@ impl Companions {
                 },
             )
             .optional()
-            .inspect_err(|e| println!("companions: can't read the pet: {e}"))
+            .inspect_err(|e| println!("companions: can't read companion {who}: {e}"))
             .ok()??;
         let (kind, name, state, persona, updated) = row;
         Some(
             json!({
                 "type": "state",
+                "companion": who,
                 "kind": kind,
                 "name": name,
                 "state": serde_json::from_str::<Value>(&state).unwrap_or(Value::Null),
@@ -431,19 +462,22 @@ impl Companions {
         }
     }
 
-    /// The small LLM's intent for event `event`: logged with the prompt it answered, then sent to the headset to
-    /// carry out (with the event's window, for a target `event`).
+    /// The small LLM's intent for event `event`, for companion `who`: logged with the prompt it answered, then sent
+    /// to the headset to carry out (with the event's window, for a target `event`).
+    #[allow(clippy::too_many_arguments)]
     pub fn intend(
         &mut self,
         event: i64,
         kind: &str,
         body: &Value,
+        who: i64,
         intent: Value,
         ms: f64,
         prompt: &str,
     ) {
         let mut logged = intent.clone();
         logged["event"] = json!(event);
+        logged["companion"] = json!(who);
         logged["ms"] = json!(ms);
         logged["model"] = json!(crate::small::MODEL);
         logged["prompt"] = json!(prompt);
@@ -454,6 +488,7 @@ impl Companions {
         );
         let mut message = intent;
         message["type"] = json!("intent");
+        message["companion"] = json!(who);
         message["id"] = json!(id);
         message["event"] = json!(event);
         message["on"] = json!(kind);
@@ -463,23 +498,28 @@ impl Companions {
         self.broadcast(message.to_string());
     }
 
-    /// The router's state line, from the state the headset last sent.
+    /// The router's state line, from the states the headset last sent.
     pub fn state_line(&self) -> String {
-        router::state_line(&self.last)
+        router::state_line(self.last(PET), self.last(IRIS))
     }
 
-    /// The state the headset last sent, as it sent it (`Null` before any).
-    pub fn last(&self) -> &Value {
-        &self.last
+    /// The state the headset last sent for companion `who`, as it sent it (`Null` before any).
+    pub fn last(&self, who: i64) -> &Value {
+        self.last.get(&who).unwrap_or(&Value::Null)
     }
 
-    /// The persona values set so far (`companion_persona`): `text`, the small LLM's character, and `rates`, each
-    /// need's drift scaled. What isn't set is the default.
-    pub fn persona(&self) -> Value {
+    /// Whether iris can act: her last state says her session is up. The small LLM offers her only then.
+    pub fn iris_present(&self) -> bool {
+        self.last(IRIS)["state"]["present"] == true
+    }
+
+    /// The persona values set so far for companion `who` (`companion_persona`): `text`, the small LLM's character,
+    /// and the pet's `rates`, each need's drift scaled. What isn't set is the default.
+    pub fn persona(&self, who: i64) -> Value {
         self.db
             .as_ref()
             .and_then(|db| {
-                db.query_row("SELECT persona FROM companions WHERE id = ?1", [PET], |r| {
+                db.query_row("SELECT persona FROM companions WHERE id = ?1", [who], |r| {
                     r.get::<_, String>(0)
                 })
                 .optional()
@@ -490,22 +530,30 @@ impl Companions {
             .unwrap_or_else(|| json!({}))
     }
 
-    /// The small LLM's character: the persona's, else the default.
-    pub fn character(&self) -> String {
-        self.persona()["text"]
+    /// Companion `who`'s character for the small LLM: the persona's, else the default.
+    pub fn character(&self, who: i64) -> String {
+        let default = if who == IRIS {
+            crate::small::IRIS_CHARACTER
+        } else {
+            crate::small::CHARACTER
+        };
+        self.persona(who)["text"]
             .as_str()
-            .unwrap_or(crate::small::CHARACTER)
+            .unwrap_or(default)
             .to_string()
     }
 
-    /// Sets persona values (`companion_persona`), null putting one back to its default: saved, logged with who set
-    /// it, and sent to the headset. The persona as it now is.
-    pub fn set_persona(&mut self, patch: &Value, by: &str) -> anyhow::Result<Value> {
+    /// Sets companion `who`'s persona values (`companion_persona`), null putting one back to its default: saved,
+    /// logged with who set it, and sent to the headset. The persona as it now is.
+    pub fn set_persona(&mut self, who: i64, patch: &Value, by: &str) -> anyhow::Result<Value> {
         let patch = patch
             .as_object()
             .context("persona values must be an object")?;
-        let mut persona = self.persona();
+        let mut persona = self.persona(who);
         for (key, v) in patch {
+            if who == IRIS && !IRIS_PERSONA.contains(&key.as_str()) {
+                anyhow::bail!("{key:?} isn't one of iris's persona values: text");
+            }
             match key.as_str() {
                 "text" => match v {
                     Value::Null => {}
@@ -540,15 +588,18 @@ impl Companions {
         let db = self.db.as_ref().context("no companions database")?;
         let saved = db.execute(
             "UPDATE companions SET persona = ?1 WHERE id = ?2",
-            params![persona.to_string(), PET],
+            params![persona.to_string(), who],
         )?;
         if saved == 0 {
-            anyhow::bail!("the pet hasn't been saved yet: the headset sends it once it runs");
+            anyhow::bail!("the companion hasn't been saved yet: the headset sends it once it runs");
         }
         let mut logged = Value::Object(patch.clone());
         logged["by"] = json!(by);
+        logged["companion"] = json!(who);
         self.log("claude", "persona", &logged);
-        self.broadcast(json!({"type": "persona", "persona": persona}).to_string());
+        self.broadcast(
+            json!({"type": "persona", "companion": who, "persona": persona}).to_string(),
+        );
         Ok(persona)
     }
 
@@ -590,7 +641,12 @@ impl Companions {
 
     /// Claude's plan (`companion_plan`, steps checked by plan.rs): logged, sent to the headset, and how it began
     /// once the headset says (started, or ended at once), waiting at most PLAN_WAIT. C2: started within 1 s.
-    pub fn plan(shared: &Shared, steps: Vec<Value>, seconds: i64) -> anyhow::Result<Value> {
+    pub fn plan(
+        shared: &Shared,
+        who: i64,
+        steps: Vec<Value>,
+        seconds: i64,
+    ) -> anyhow::Result<Value> {
         let (tx, rx) = mpsc::channel();
         let id = {
             let mut c = shared.lock().unwrap();
@@ -601,13 +657,14 @@ impl Companions {
                 .log(
                     "claude",
                     "plan",
-                    &json!({"steps": steps, "seconds": seconds}),
+                    &json!({"companion": who, "steps": steps, "seconds": seconds}),
                 )
                 .context("the plan couldn't be logged")?;
             let sent = monotonic_ns();
             c.plans.insert(id, (sent, Some(tx)));
             c.broadcast(
-                json!({"type": "plan", "id": id, "seconds": seconds, "steps": steps}).to_string(),
+                json!({"type": "plan", "companion": who, "id": id, "seconds": seconds, "steps": steps})
+                    .to_string(),
             );
             id
         };
@@ -811,7 +868,8 @@ impl Companions {
             .inspect_err(|e| println!("companions: no digest: {e}"))
             .ok()?;
         let last = rows.last()?.id;
-        crate::digest::build(&rows, &self.last, from_ms, unix_ms()).map(|t| (t, last))
+        crate::digest::build(&rows, self.last(PET), self.last(IRIS), from_ms, unix_ms())
+            .map(|t| (t, last))
     }
 
     /// A digest sent to `iris`: logged, so the next starts where it ended across restarts, and what went is on record
@@ -966,9 +1024,13 @@ impl Companions {
     }
 
     fn save(&mut self, m: &Value) -> anyhow::Result<()> {
+        let who = of(m);
+        if !COMPANIONS.contains(&who) {
+            anyhow::bail!("state of companion {who}, which isn't one");
+        }
         let updated = m["updated"].as_i64().context("state without updated")?;
-        if updated >= self.last["updated"].as_i64().unwrap_or(0) {
-            self.last = m.clone();
+        if updated >= self.last(who)["updated"].as_i64().unwrap_or(0) {
+            self.last.insert(who, m.clone());
         }
         let Some(db) = &self.db else {
             return Ok(());
@@ -979,7 +1041,7 @@ impl Companions {
         db.execute(
             "INSERT INTO companions (id, kind, name, state, persona, updated) VALUES (?1, ?2, ?3, ?4, '{}', ?5)
              ON CONFLICT(id) DO UPDATE SET kind = ?2, name = ?3, state = ?4, updated = ?5 WHERE ?5 >= updated",
-            params![PET, kind, name, m["state"].to_string(), updated],
+            params![who, kind, name, m["state"].to_string(), updated],
         )?;
         Ok(())
     }
@@ -1274,17 +1336,57 @@ mod tests {
     #[test]
     fn the_newer_state_is_kept_and_sent_on_connect() {
         let mut c = memory();
-        let none: Value = serde_json::from_str(&c.subscribe().0).unwrap();
+        let none: Value = serde_json::from_str(&c.subscribe().0[0]).unwrap();
         assert_eq!(none["updated"], 0);
         c.headset(&state(200, 0.5)).unwrap();
         c.headset(&state(100, 0.9)).unwrap();
-        let m: Value = serde_json::from_str(&c.subscribe().0).unwrap();
+        let m: Value = serde_json::from_str(&c.subscribe().0[0]).unwrap();
         assert_eq!(m["state"]["energy"], 0.5);
         assert_eq!(m["updated"], 200);
         assert_eq!(m["persona"], json!({}));
         c.headset(&state(300, 0.25)).unwrap();
-        let m: Value = serde_json::from_str(&c.subscribe().0).unwrap();
+        let m: Value = serde_json::from_str(&c.subscribe().0[0]).unwrap();
         assert_eq!(m["state"]["energy"], 0.25);
+    }
+
+    #[test]
+    fn iris_has_her_own_state_and_persona() {
+        let mut c = memory();
+        let iris = |updated: i64, company: f64| {
+            json!({"type": "state", "companion": IRIS, "kind": "avatar", "name": "iris", "updated": updated,
+                   "state": {"company": company, "curiosity": 0.2, "behaviour": "watch", "present": true}})
+            .to_string()
+        };
+        c.headset(&state(100, 0.5)).unwrap();
+        let (states, _) = c.subscribe();
+        let none: Value = serde_json::from_str(&states[1]).unwrap();
+        assert_eq!(
+            (none["companion"].as_i64(), none["updated"].as_i64()),
+            (Some(IRIS), Some(0))
+        );
+        assert!(!c.iris_present());
+        c.headset(&iris(150, 0.8)).unwrap();
+        let (states, _) = c.subscribe();
+        let pet: Value = serde_json::from_str(&states[0]).unwrap();
+        let her: Value = serde_json::from_str(&states[1]).unwrap();
+        assert_eq!(pet["state"]["energy"], 0.5, "the pet's row is its own");
+        assert_eq!(her["state"]["company"], 0.8);
+        assert_eq!(her["kind"], "avatar");
+        assert!(c.iris_present());
+        assert!(
+            c.state_line()
+                .ends_with("; iris is out, watching the user work at a panel, lonely.")
+        );
+        assert!(
+            c.set_persona(IRIS, &json!({"rates": {"energy": 1.0}}), "claude")
+                .is_err()
+        );
+        c.set_persona(IRIS, &json!({"text": "iris, quiet"}), "claude")
+            .unwrap();
+        assert_eq!(c.character(IRIS), "iris, quiet");
+        assert_eq!(c.character(PET), crate::small::CHARACTER);
+        assert!(named(&json!("fox")).is_err());
+        assert_eq!(named(&Value::Null).unwrap(), PET);
     }
 
     #[test]
@@ -1492,7 +1594,7 @@ mod tests {
         let shared: Shared = Arc::new(Mutex::new(memory()));
         let steps = vec![json!({"intent": "emote", "emote": "chirp"})];
         assert!(
-            Companions::plan(&shared, steps.clone(), 5).is_err(),
+            Companions::plan(&shared, PET, steps.clone(), 5).is_err(),
             "no headset"
         );
         let (_, rx) = shared.lock().unwrap().subscribe();
@@ -1512,7 +1614,7 @@ mod tests {
                 id
             })
         };
-        let begun = Companions::plan(&shared, steps, 5).unwrap();
+        let begun = Companions::plan(&shared, PET, steps, 5).unwrap();
         let id = headset.join().unwrap();
         assert_eq!(begun["plan"], id);
         assert!(begun["started_ms"].as_f64().unwrap() >= 40.0, "{begun}");
@@ -1531,7 +1633,7 @@ mod tests {
         assert!(
             format!(
                 "{:#}",
-                c.set_persona(&json!({"text": "a shy fox"}), "claude")
+                c.set_persona(PET, &json!({"text": "a shy fox"}), "claude")
                     .unwrap_err()
             )
             .contains("hasn't been saved")
@@ -1545,35 +1647,42 @@ mod tests {
             json!({"text": "x".repeat(801)}),
             json!({"mood": 1}),
         ] {
-            assert!(c.set_persona(&bad, "claude").is_err(), "{bad}");
+            assert!(c.set_persona(PET, &bad, "claude").is_err(), "{bad}");
         }
-        assert_eq!(c.character(), crate::small::CHARACTER);
+        assert_eq!(c.character(PET), crate::small::CHARACTER);
         c.set_persona(
+            PET,
             &json!({"text": "a shy fox", "rates": {"affection": 2.0}}),
             "claude",
         )
         .unwrap();
         let p = c
             .set_persona(
+                PET,
                 &json!({"rates": {"play": 0.5, "affection": null}}),
                 "claude",
             )
             .unwrap();
         assert_eq!(p, json!({"text": "a shy fox", "rates": {"play": 0.5}}));
-        assert_eq!(c.character(), "a shy fox");
+        assert_eq!(c.character(PET), "a shy fox");
         let sent: Value = serde_json::from_str(&rx.try_iter().last().unwrap()).unwrap();
-        assert_eq!(sent, json!({"type": "persona", "persona": p}));
+        assert_eq!(
+            sent,
+            json!({"type": "persona", "companion": 1, "persona": p})
+        );
         // On the next connection with the state, and kept when the headset saves its state.
         c.headset(&state(200, 0.4)).unwrap();
-        let m: Value = serde_json::from_str(&c.subscribe().0).unwrap();
+        let m: Value = serde_json::from_str(&c.subscribe().0[0]).unwrap();
         assert_eq!(m["persona"], p);
         let (log, _) = c.events(None, None, 1).unwrap();
         assert_eq!(log[0]["kind"], "persona");
         assert_eq!(log[0]["body"]["by"], "claude");
-        c.set_persona(&json!({"text": null}), "claude").unwrap();
-        assert_eq!(c.character(), crate::small::CHARACTER);
+        c.set_persona(PET, &json!({"text": null}), "claude")
+            .unwrap();
+        assert_eq!(c.character(PET), crate::small::CHARACTER);
         assert_eq!(
-            c.set_persona(&json!({"rates": null}), "claude").unwrap(),
+            c.set_persona(PET, &json!({"rates": null}), "claude")
+                .unwrap(),
             json!({})
         );
     }
