@@ -103,12 +103,13 @@ public class ZrAvatar : MonoBehaviour
     // Her chest above her feet (m).
     const float Chest = 1.2f;
 
-    // Her eyes from her head bone (m: up, and forward along her gaze), as the model's lights sit.
-    const float EyesUp = 0.07f, EyesForward = 0.1f;
+    // Her eyes' lights in her head bone's own frame, from the mask's eye channel on the model (measured 2026-11-14):
+    // placed from her gaze, the glows sat inside her head and below her eyes, as her head turns only part of the way.
+    static readonly Vector3 LeftEye = new Vector3(-0.083f, 0.103f, -0.041f), RightEye = new Vector3(-0.094f, 0.100f, 0.023f);
     // Claude looking: a glow on each eye, facing the viewer (a cone from them looked strange, 2026-11-14; the eyes'
-    // own light was already too bright to brighten visibly): apart (m), across (m), at strength, drawn this much
-    // nearer the viewer so her head's depth doesn't cut them.
-    const float EyeApart = 0.032f, EyeGlowSize = 0.07f, EyeGlowStrength = 1.6f, EyeGlowPull = 0.06f;
+    // own light was already too bright to brighten visibly): across (m), at strength, drawn this much nearer the
+    // viewer so her head's depth doesn't cut them.
+    const float EyeGlowSize = 0.07f, EyeGlowStrength = 1.6f, EyeGlowPull = 0.06f;
     // Her heart's beat at rest (radians a second, zr/Avatar's), kept in time with the orb's pulse (ZrCoreMotion).
     const float HeartRate = 2.1f;
 
@@ -125,13 +126,13 @@ public class ZrAvatar : MonoBehaviour
     public bool Whole => drawn >= 1;
     /// Her eyes, and where they look (avatar spec, The design: two points of light, its cameras).
     public Vector3 Eyes => headBone != null
-        ? headBone.position + Vector3.up * EyesUp + Gaze * EyesForward
+        ? headBone.TransformPoint((LeftEye + RightEye) / 2)
         : transform.position + Vector3.up * 1.6f;
     public Vector3 Gaze
     {
         get
         {
-            Vector3 from = headBone != null ? headBone.position + Vector3.up * EyesUp : transform.position + Vector3.up * 1.6f;
+            Vector3 from = Eyes;
             Vector3 d = look != null && look.weight > 0.5f ? look.target - from : transform.forward;
             return d.sqrMagnitude > 1e-4f ? d.normalized : transform.forward;
         }
@@ -412,9 +413,8 @@ public class ZrAvatar : MonoBehaviour
         if (!on)
             return;
         eyeGlow.SetFloat("_Strength", EyeGlowStrength * level);
-        Vector3 gaze = Gaze, right = Vector3.Cross(Vector3.up, gaze).normalized;
-        eyeGlows[0].position = Eyes - right * EyeApart;
-        eyeGlows[1].position = Eyes + right * EyeApart;
+        eyeGlows[0].position = headBone.TransformPoint(LeftEye);
+        eyeGlows[1].position = headBone.TransformPoint(RightEye);
     }
 
     // What she sees, for Claude: from her eyes along her gaze; in the core she has none.
