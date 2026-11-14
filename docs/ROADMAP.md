@@ -1103,10 +1103,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     (2026-11-14, iris's own (the spec's slice 5): `say` as a plan step and `companion_say`, a card above her head (or
     the orb) for its reading time, refused if it names a window not visible to AI; `companion_look` from her eyes; the
     orb's presence on her body (heartbeat on the orb's pulse, waver, break-up, alignment, dimming) and the orb dimmed
-    while she is out. Built, not yet on the headset. Measurements wait for one pass after all features (the user,
+    while she is out. On the headset 2026-11-14: the card in the hub's glass above her head, eye glows on her eyes
+    when Claude looks while she is out, the error's break-up seen; the heartbeat not noticed. Measurements wait for one pass after all features (the user,
     2026-11-14): A1, A3-A6, R3 for two.)
     (2026-11-14, Play (the spec's Play, the user's pick): iris plays fetch with the fox, her light flick rather than a
-    captured throw; three throws fetched back to her on the headset.)
+    captured throw; three throws fetched back to her on the headset; aimed by simulating the ball, all on the deck, the user: "looks okey".)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).
