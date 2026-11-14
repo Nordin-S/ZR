@@ -21,8 +21,8 @@ MonoBehaviour:
     clip: {fileID: 8218400515908310177, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: trot
     clip: {fileID: -2184190209536758343, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
-  - name: canter
-    clip: {fileID: 9042374119393553639, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: run
+    clip: {fileID: 388909027898481552, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: sit_down
     clip: {fileID: 4106915123677069933, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: sit
@@ -51,6 +51,12 @@ MonoBehaviour:
     clip: {fileID: -6673140147404975420, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   - name: ears_flat
     clip: {fileID: -3805660561175769421, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: sniff
+    clip: {fileID: -5422521878468150392, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: forage
+    clip: {fileID: 5136494913296656779, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
+  - name: pounce
+    clip: {fileID: -8106449139138497097, guid: 35f3c0700c5389b36a751d5bb54ddfe4, type: 3}
   sounds:
   - name: chirp
     clip: {fileID: 8300000, guid: 17a455f35e9d9e22dbd2bea34a6863d6, type: 3}
@@ -60,11 +66,11 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: 1bf45a8f1b78fe49496da07f7bd60de2, type: 3}
   - name: sigh
     clip: {fileID: 8300000, guid: 4f9c4a73b73ccf62d9b87b859fcb4380, type: 3}
-  walkSpeed: 0.409
-  trotSpeed: 0.846
-  runSpeed: 2.777
+  walkSpeed: 0.386
+  trotSpeed: 1.001
+  runSpeed: 1.985
   radius: 0.15
-  height: 0.5
-  frontToes: 0.041
-  hindToes: 0.048
+  height: 0.64
+  frontToes: 0.046
+  hindToes: 0.054
   mouth: {x: 0, y: 0.115, z: -0.025}

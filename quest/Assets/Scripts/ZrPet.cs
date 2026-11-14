@@ -59,7 +59,7 @@ public class ZrPet : MonoBehaviour
     // speeds up and slows.
     const float TurnWalking = 120, TurnTrotting = 80, TurnOnSpot = 90, Accel = 2.5f, Decel = 2f;
     // Further than RunFrom to go when it hurries (coming, greeting, after the ball and back with it), it runs, at
-    // RunShare of the canter's speed; nearer, it trots, and under 2 m walks.
+    // RunShare of the run's speed; nearer, it trots, and under 2 m walks.
     const float RunFrom = 4, RunShare = 0.8f;
     // Its turning speeds up and slows at this many degrees a second per second, and eases into the heading at this
     // rate per second: no turn starts or stops dead.
@@ -149,6 +149,9 @@ public class ZrPet : MonoBehaviour
     string pose;
     bool wandering;
     float exploreUntil;
+    // Exploring, at each spot first: its nose to the ground (Quaternius's clips, 2026-11-14), or nothing.
+    string nosing;
+    static readonly string[] Nosings = { "sniff", "forage", null };
     float lookYaw, lookPitch, lookWeight;
     Vector3? lookAt;
     float? leadYaw;  // walking, degrees its head leads the turn by
@@ -989,6 +992,7 @@ public class ZrPet : MonoBehaviour
                 lookedFor = 0;
                 wandering = false;
                 exploreUntil = 0;
+                nosing = null;
                 greetAt = null;
                 comeAt = null;
                 sniffedFor = 0;
@@ -1354,8 +1358,19 @@ public class ZrPet : MonoBehaviour
                     wandering = true;
                 }
                 else if (!Moving && exploreUntil == 0)
+                {
                     exploreUntil = Time.time + 7;
-                if (exploreUntil > 0 && Time.time < exploreUntil)
+                    nosing = Nosings[Random.Range(0, Nosings.Length)];
+                }
+                if (nosing != null && exploreUntil > 0)
+                {
+                    // Its nose where the clip puts it, not turned to anything; the look out comes after, as long.
+                    pose = nosing;
+                    exploreUntil = Time.time + 7;
+                    if (playing == nosing && posedFor > kind.Find(nosing).length)
+                        nosing = null;
+                }
+                else if (exploreUntil > 0 && Time.time < exploreUntil)
                 {
                     Vector3 c = area.transform.position;
                     pose = Faced(transform.position + (transform.position - new Vector3(c.x, transform.position.y, c.z)))
@@ -1670,7 +1685,8 @@ public class ZrPet : MonoBehaviour
                 break;
             case Game.Bat:
             {
-                // A bow at it, then a swipe that sends it off ahead, a little aside; and after it again.
+                // A bow at it or a pounce on it (Quaternius's leap, 2026-11-14), then a swipe that sends it off ahead, a
+                // little aside; and after it again.
                 Vector3 b = ball.Position, ground = new Vector3(b.x, transform.position.y, b.z);
                 lookAt = b;
                 if (!ball.Free)
@@ -1678,13 +1694,14 @@ public class ZrPet : MonoBehaviour
                     game = Game.Chase;
                     break;
                 }
-                if (pose != "play_bow")
+                if (pose != "play_bow" && pose != "pounce")
                 {
                     if (Faced(ground))
-                        pose = "play_bow";
+                        pose = Random.value < 0.5f ? "pounce" : "play_bow";
                     break;
                 }
-                if (posedFor < kind.Find("play_bow").length * 0.6f)
+                // The swipe as the bow is held, or as the pounce lands.
+                if (playing != pose || posedFor < kind.Find(pose).length * (pose == "pounce" ? 0.75f : 0.6f))
                     break;
                 Vector3 dir = Quaternion.Euler(0, Random.Range(-35f, 35f), 0) * Flat(ground - transform.position);
                 ball.Nudge(dir * Random.Range(1.2f, 2.4f) + Vector3.up * Random.Range(0.5f, 1.5f));
@@ -1931,9 +1948,9 @@ public class ZrPet : MonoBehaviour
             {
                 // Between two gaits' speeds, a little either way so it doesn't flicker.
                 float walkTrot = (kind.walkSpeed + kind.trotSpeed) / 2, trotRun = (kind.trotSpeed + kind.runSpeed) / 2;
-                bool run = pace > (playing == "canter" ? trotRun - 0.1f : trotRun + 0.1f);
-                bool trot = !run && pace > (playing == "trot" || playing == "canter" ? walkTrot - 0.05f : walkTrot + 0.05f);
-                Play(run ? "canter" : trot ? "trot" : "walk", pace / (run ? kind.runSpeed : trot ? kind.trotSpeed : kind.walkSpeed));
+                bool run = pace > (playing == "run" ? trotRun - 0.1f : trotRun + 0.1f);
+                bool trot = !run && pace > (playing == "trot" || playing == "run" ? walkTrot - 0.05f : walkTrot + 0.05f);
+                Play(run ? "run" : trot ? "trot" : "walk", pace / (run ? kind.runSpeed : trot ? kind.trotSpeed : kind.walkSpeed));
             }
             else if (posture == Posture.Stand)
                 Play(pose != null && PostureOf(pose) == Posture.Stand ? pose : "idle");
@@ -1994,10 +2011,14 @@ public class ZrPet : MonoBehaviour
         layers.SetInputWeight(2, ears.IsValid() ? earsWeight : 0);
     }
 
+    // Its paws' height, for its hologram's scanlines and interference (zr/Fox): its renderer's matrix is the hips'.
+    static readonly int FeetId = Shader.PropertyToID("_ZrPetFeet");
+
     void LateUpdate()
     {
         if (!enabled || hips == null || abHidden)
             return;
+        Shader.SetGlobalFloat(FeetId, transform.position.y);
         Inertialize();
         Bend();
         Plant();

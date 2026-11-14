@@ -1,29 +1,14 @@
-"""The user's Tripo fox (foxy.zip, Tripo's download as is) fixed for the companions spec's pet. Rerunnable:
+"""The pet fox (companions spec, The pet): the user's second Tripo fox (art/pets/fox2.blend, 2026-11-14), a furry
+model whose texture (fox-colour.jpg) paints its light, rigged and animated here. Rerunnable:
 
-    blender -b --factory-startup --python art/pets/fox.py -- fix art/pets/foxy.zip art/pets/fox.blend
+    blender -b --factory-startup --python art/pets/fox.py -- take art/pets/fox2.blend art/pets/fox.blend
 
-Tripo's frame is kept: +X forward (the nose), +Z up, the feet on z = 0, metres, 1.0 m from nose to the tail's back.
-Its auto-rig is dropped: 40 bones (the spec allows 29), many unnamed, the leg chains ending 4-6 cm under the feet,
-and 4,066 of the 4,594 vertices weighted to the tail; the fox is re-rigged after these fixes. The fixes, the user's
-list of 2026-11-08:
+takes its mesh into the frame the rest assumes: +X forward (the nose), +Z up, the feet on z = 0, metres, 1.0 m from
+nose to the tail's tip, its material and UVs kept. 7,072 triangles (budget 8k): one body and 455 loose fur cards. The
+first fox (foxy.zip, 2026-11-08) was a faceted low-poly model fixed up here; the user found it, and how it moved,
+short of what they wanted, and this one replaced it.
 
-- The small extra tail: a cone pointing back out of the rump under the big tail's root (the 9 vertices Tripo's
-  bone_33 drove). Cut at the rump and the hole filled.
-- The big tail's chamfers: thin strips (median edge 0.7 mm, 4,564 faces under 3 mm across) between its flat facets,
-  8,116 of the model's 9,236 triangles. Welding the tail's vertices within WELD leaves the facets meeting at clean
-  edges; the holes the weld opens where the curl folds are filled.
-- The back legs splay out ~33 degrees from the hip to the feet (y +-0.065 at the hip, +-0.17 at the feet; the front
-  legs stand at +-0.07). Below the hip each slice of the leg is moved in by the splay at its height, so the legs
-  stand straight under the hips with the feet where they were along the body and on the floor, and narrowed across
-  by the slant's cosine so they come out no wider than they were along their own axis.
-
-Then triangulated (the look is triangle facets with glowing edges), flat shaded, normals outward. Budget (spec, The
-pet): <= 8k triangles, printed. Review renders, the fixed model by the concept:
-
-    blender -b --factory-startup --python art/pets/fox.py -- render art/pets/foxy.zip art/pets/fox.blend <dir>
-    python3 art/pets/fox.py sheet <dir> art/fox-concept.png
-
-The rig, after the user's OK on the fixed model (2026-11-08), into the same file (a rig already there is replaced):
+The rig, into the same file (a rig already there is replaced):
 
     blender -b --factory-startup --python art/pets/fox.py -- rig art/pets/fox.blend [<dir> for test poses]
 
@@ -31,9 +16,10 @@ The rig, after the user's OK on the fixed model (2026-11-08), into the same file
 the hock to the ball of the foot and its toes; upper arm, forearm, the front paw from the wrist to the ball and its
 toes) and six down the tail, named the same for every kind of pet so clips map by name (spec, Kinds are swappable).
 The toes are their own bone so they lie flat on the floor while the paw above them tilts: as one bone from wrist or
-hock to the toes' tip, a sitting fox's hind toes pointed 4.5 cm into the floor. The joints are read off the fixed model's side view on a
-5 cm grid; the tail's follow its own centre line, Tripo's tail chain recentred in each cross-section, which rode high
-in the lower curl. Weights are Blender's automatic (bone heat). Test poses render the rig bending each part.
+hock to the toes' tip, a sitting fox's hind toes pointed 4.5 cm into the floor. The joints are read off the model's side view on a
+5 cm grid; the tail's follow its own centre line, recentred in each cross-section. Weights are Blender's automatic
+(bone heat) for the body; each fur card takes those of the body's vertex nearest it, as bone heat leaves loose parts
+unweighted or to whatever bone is nearest in a straight line. Test poses render the rig bending each part.
 
 The clips (spec, Animation), baked into the same file as one action each, after the rig. Most are the dog motion
 capture retargeted (art/pets/mocap.py: where to get it, and how), from its folder of BVH takes; the rest are made by
@@ -47,156 +33,60 @@ hand (CLIPS, below). A list of names bakes only those:
 With a dir, every other frame of each clip is rendered side on and from above (frames renders the clips already
 baked), and clip-sheet makes a GIF per clip and view and one sheet. Each clip prints how far its legs reach for their
 feet (1.00 straight).
+
+To the headset (then zr -> Import Pet Fox in the editor):
+
+    blender -b --factory-startup --python art/pets/fox.py -- export art/pets/fox.blend
 """
 
 import math
 import os
 import sys
-import tempfile
-import zipfile
-
-TAIL_X = -0.06  # the tail is everything behind this
-WELD = 0.006  # metres: the chamfer strips are under 3 mm across; the facets they separate are 2-6 cm
-HIP_Z = 0.19  # the belly's height at the hips, where the back legs leave the body
-HIP_Y = 0.065  # half the back legs' spacing at the hips, as the front legs'
-SPLAY = 0.64  # the back legs' outward run per metre down from the hip (0.105 m over 0.165 m)
-LEG_X = (-0.12, 0.2)  # the back legs' extent along the body
-# The extra tail's cone, tip to the ring before the rump: the big tail is above it, and dips this low only further back.
-EXTRA_TAIL = dict(x=(-0.08, 0.002), z=0.23, y=0.04)
 
 
-def load(path):
+def take(source, out):
+    import math
+
     import bpy
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    folder = tempfile.mkdtemp(prefix="zr-fox-")
-    with zipfile.ZipFile(path) as z:
-        z.extractall(folder)
-    fbx = next(os.path.join(r, f) for r, _, fs in os.walk(folder) for f in fs if f.lower().endswith(".fbx"))
-    bpy.ops.import_scene.fbx(filepath=fbx)
-    o = next(x for x in bpy.context.scene.objects if x.type == "MESH")
-    o.parent = None
-    for x in list(bpy.context.scene.objects):
-        if x is not o:
-            bpy.data.objects.remove(x)
-    for a in list(bpy.data.armatures):
-        bpy.data.armatures.remove(a)
-    o.modifiers.clear()
-    o.vertex_groups.clear()
+    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(source))
+    o = next(x for x in bpy.data.objects if x.type == "MESH")
+    for x in [x for x in bpy.data.objects if x is not o]:
+        bpy.data.objects.remove(x)
+    # Tripo's frame is Y up facing -Y; turned to this file's, +X forward and Z up.
+    o.rotation_euler = (math.pi / 2, 0, math.pi / 2)
     bpy.context.view_layer.objects.active = o
     o.select_set(True)
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    return o
-
-
-def triangles(bm):
-    return sum(len(f.verts) - 2 for f in bm.faces)
-
-
-def open_edges(bm):
-    return sum(1 for e in bm.edges if not e.is_manifold)
-
-
-def cut_extra_tail(bm):
-    import bmesh
-    e = EXTRA_TAIL
-    cone = [v for v in bm.verts if e["x"][0] < v.co.x < e["x"][1] and v.co.z < e["z"] and abs(v.co.y) < e["y"]]
-    ring = {x for v in cone for f in v.link_faces for x in f.verts} - set(cone)
-    bmesh.ops.delete(bm, geom=cone, context="VERTS")
-    # Only the cut's rim: the tail has open edges of its own until it's welded.
-    rim = [x for x in bm.edges if x.is_boundary and all(v in ring for v in x.verts)]
-    lid = bmesh.ops.holes_fill(bm, edges=rim, sides=0)["faces"]
-    # A fan from the rim's centre sits flush; a beauty fill of the ring folded into a crease.
-    bmesh.ops.poke(bm, faces=lid)
-    print(f"fox: extra tail cut, {len(cone)} vertices")
-
-
-def weld_tail(bm):
-    import bmesh
-    before = triangles(bm)
-    tail = [v for v in bm.verts if v.co.x < TAIL_X]
-    bmesh.ops.remove_doubles(bm, verts=tail, dist=WELD)
-    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges[:], dist=WELD / 2)
-    # Faces the weld folded onto each other (an edge with 3+ faces): drop the extras, then fill what's open.
-    for _ in range(3):
-        crowded = [e for e in bm.edges if len(e.link_faces) > 2]
-        if not crowded:
-            break
-        # Of each crowded edge's faces, the smallest go: they're what's left of a strip.
-        doomed = set()
-        for e in crowded:
-            fs = sorted(e.link_faces, key=lambda f: f.calc_area())
-            doomed.update(fs[:len(fs) - 2])
-        bmesh.ops.delete(bm, geom=list(doomed), context="FACES_ONLY")
-        loose = [v for v in bm.verts if not v.link_faces]
-        bmesh.ops.delete(bm, geom=loose, context="VERTS")
-    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
-    bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context="EDGES")
-    print(f"fox: tail welded, {before} triangles to {triangles(bm)}, {open_edges(bm)} open edges left")
-
-
-def straighten_back_legs(bm):
-    from mathutils import Vector
-    cos = 1 / (1 + SPLAY * SPLAY) ** 0.5
-    moved = 0
-    for v in bm.verts:
-        x, y, z = v.co
-        if not (LEG_X[0] < x < LEG_X[1]) or z >= HIP_Z or abs(y) < 0.01:
-            continue
-        side = 1 if y > 0 else -1
-        depth = HIP_Z - z
-        centre = HIP_Y + SPLAY * depth  # the leg's centre line at this height, as Tripo made it
-        # Narrow only within the leg; up at the hip the slice is the body's flank, so ease it in over 4 cm.
-        k = min(depth / 0.04, 1)
-        width = 1 - (1 - cos) * k
-        v.co = Vector((x, side * (HIP_Y + (abs(y) - centre) * width), z))
-        moved += 1
-    print(f"fox: back legs straightened, {moved} vertices")
-
-
-def fix(zip_path, out):
-    import bmesh
-    import bpy
-    o = load(zip_path)
-    bm = bmesh.new()
-    bm.from_mesh(o.data)
-    print(f"fox: Tripo's mesh {triangles(bm)} triangles, {open_edges(bm)} open edges")
-    cut_extra_tail(bm)
-    weld_tail(bm)
-    straighten_back_legs(bm)
-    bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    for f in bm.faces:
-        f.smooth = False
-    bm.to_mesh(o.data)
-    o.data.update()
-    if o.data.has_custom_normals:  # Tripo's smooth normals would round off the facets
-        bpy.ops.mesh.customdata_custom_splitnormals_clear()
     o.name = o.data.name = "fox"
-    n = triangles(bm)
-    dims = tuple(round(x, 3) for x in o.dimensions)
-    print(f"fox: {n} triangles (budget 8000), {open_edges(bm)} open edges, {dims} m")
-    bm.free()
+    o.data.uv_layers[0].name = "uv"
+    image = next(n.image for n in o.active_material.node_tree.nodes if n.type == "TEX_IMAGE")
+    image.filepath = "//" + COLOUR
+    o.data.calc_loop_triangles()
+    print(f"fox: {len(o.data.loop_triangles)} triangles (budget 8000), {tuple(round(x, 3) for x in o.dimensions)} m")
     s = bpy.context.scene.unit_settings
     s.system, s.length_unit = "METRIC", "CENTIMETERS"
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(out))
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(out), relative_remap=False)
     print(f"fox: {out}")
 
 
+COLOUR = "fox-colour.jpg"  # the texture, next to the .blend: Tripo's 4096 px base colour as it came
+
+
 # The fox's joints in its frame (x forward, z up, metres), read off the side view; legs at +-y, left is +y.
-SPINE = [("hips", (0.05, 0.25), (0.15, 0.24)), ("spine", (0.15, 0.24), (0.24, 0.245)),
-         ("chest", (0.24, 0.245), (0.31, 0.26)), ("neck", (0.31, 0.26), (0.37, 0.34)),
-         ("head", (0.37, 0.34), (0.50, 0.31))]
+SPINE = [("hips", (-0.06, 0.375), (0.06, 0.375)), ("spine", (0.06, 0.375), (0.18, 0.38)),
+         ("chest", (0.18, 0.38), (0.30, 0.40)), ("neck", (0.30, 0.40), (0.37, 0.50)),
+         ("head", (0.37, 0.50), (0.50, 0.475))]
 # Per leg: the shoulder or hip, elbow or knee, wrist or hock, the ball of the foot (where the toes bend, read off the
 # paws' side view) and the toes' tip.
-FRONT = dict(y=0.068, joints=[(0.31, 0.22), (0.265, 0.135), (0.33, 0.06), (0.35, 0.016), (0.39, 0.008)],
+FRONT = dict(y=0.038, joints=[(0.31, 0.33), (0.27, 0.235), (0.295, 0.05), (0.315, 0.016), (0.36, 0.005)],
              names=("upperarm", "forearm", "frontpaw", "fronttoes"), parent="chest")
-HIND = dict(y=0.065, joints=[(0.05, 0.21), (0.035, 0.13), (-0.03, 0.155), (-0.045, 0.035), (-0.005, 0.009)],
+HIND = dict(y=0.044, joints=[(-0.025, 0.335), (0.03, 0.26), (-0.05, 0.165), (-0.04, 0.02), (0.0125, 0.006)],
             names=("thigh", "shin", "hindpaw", "hindtoes"), parent="hips")
-EAR_BASE = (0.36, 0.045, 0.40)
-# Tripo's tail chain (x, z), root to tip, which the tail's joints are recentred from.
-TAIL_CHAIN = [(-0.01, 0.300), (-0.050, 0.309), (-0.160, 0.273), (-0.278, 0.257), (-0.384, 0.277), (-0.435, 0.352),
-              (-0.412, 0.422), (-0.353, 0.470), (-0.270, 0.497), (-0.196, 0.501), (-0.125, 0.485), (-0.062, 0.442),
-              (-0.012, 0.405)]
+EAR_BASE = (0.385, 0.04, 0.56)
+EAR = dict(x=0.3, z=0.56)  # an ear's vertices are above z and ahead of x; its tip is the highest
+# The tail's line (x, z), root to tip, which its joints are recentred from; its vertices are those behind TAIL_X.
+TAIL_CHAIN = [(-0.06, 0.39), (-0.10, 0.355), (-0.15, 0.31), (-0.25, 0.277), (-0.35, 0.25), (-0.45, 0.225), (-0.497, 0.2)]
+TAIL_X = -0.085
 TAIL_BONES = 6
 
 
@@ -204,7 +94,7 @@ def tail_joints(mesh):
     """TAIL_BONES + 1 joints along the tail, evenly spaced, each the middle of the tail's cross-section there."""
     from mathutils import Vector
     chain = [Vector((x, 0, z)) for x, z in TAIL_CHAIN]
-    tail = [v.co for v in mesh.vertices if v.co.x < TAIL_X or v.co.z > 0.33 and v.co.x < 0.05]
+    tail = [v.co for v in mesh.vertices if v.co.x < TAIL_X]
 
     def centred(p, t):
         near = [v for v in tail if abs((v - p).dot(t)) < 0.012 and (v - p).length < 0.11]
@@ -267,7 +157,7 @@ def rig(blend, poses=None):
             js = [(x, sy * leg["y"], z) for x, z in leg["joints"]]
             for k, name in enumerate(leg["names"]):
                 bone(f"{name}.{side}", js[k], js[k + 1], f"{leg['names'][k - 1]}.{side}" if k else leg["parent"], k > 0)
-        ears = [v.co for v in o.data.vertices if v.co.z > 0.42 and v.co.x > 0.25 and sy * v.co.y > 0]
+        ears = [v.co for v in o.data.vertices if v.co.z > EAR["z"] and v.co.x > EAR["x"] and sy * v.co.y > 0]
         tip = max(ears, key=lambda v: v.z)
         bone(f"ear.{side}", (EAR_BASE[0], sy * EAR_BASE[1], EAR_BASE[2]), tip, "head")
     js = tail_joints(o.data)
@@ -275,17 +165,94 @@ def rig(blend, poses=None):
         bone(f"tail.{k + 1}", js[k], js[k + 1], f"tail.{k}" if k else "hips", k > 0)
     bpy.ops.object.mode_set(mode="OBJECT")
     print(f"fox: rig {len(arm.bones)} bones (budget 29)")
+    # Bone heat finds no solution on Tripo's mesh (its body isn't closed), so it weights a closed copy, the body
+    # remeshed in voxels, and each vertex takes the weights of the copy's nearest.
+    proxy = o.copy()
+    proxy.data = o.data.copy()
+    bpy.context.scene.collection.objects.link(proxy)
+    remesh = proxy.modifiers.new("remesh", "REMESH")
+    remesh.mode, remesh.voxel_size = "VOXEL", PROXY_VOXEL
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = proxy
+    proxy.select_set(True)
+    bpy.ops.object.modifier_apply(modifier="remesh")
+    a.select_set(True)
+    bpy.context.view_layer.objects.active = a
+    bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    weights_from(proxy, o)
+    bpy.data.objects.remove(proxy)
     bpy.ops.object.select_all(action="DESELECT")
     o.select_set(True)
     a.select_set(True)
     bpy.context.view_layer.objects.active = a
-    bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    bpy.ops.object.parent_set(type="ARMATURE_NAME")
+    cards_weighted(o)
     unweighted = sum(1 for v in o.data.vertices if not any(g.weight > 0.01 for g in v.groups))
     print(f"fox: automatic weights, {unweighted} of {len(o.data.vertices)} vertices left unweighted")
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(blend))
     print(f"fox: {blend}")
     if poses:
         test_poses(a, o, poses)
+
+
+PROXY_VOXEL = 0.01  # m: closes the body's gaps; at 6 mm (30k vertices) bone heat failed again
+
+
+def weights_from(proxy, o):
+    """Each of o's vertices weighted as proxy's vertex nearest it."""
+    from mathutils.kdtree import KDTree
+    pv = proxy.data.vertices
+    tree = KDTree(len(pv))
+    for v in pv:
+        tree.insert(v.co, v.index)
+    tree.balance()
+    names = {g.index: g.name for g in proxy.vertex_groups}
+    for v in o.data.vertices:
+        near = pv[tree.find(v.co)[1]]
+        for g in near.groups:
+            name = names[g.group]
+            group = o.vertex_groups.get(name) or o.vertex_groups.new(name=name)
+            group.add([v.index], g.weight, "REPLACE")
+
+
+def cards_weighted(o):
+    """Each loose fur card weighted as the body's vertex nearest its middle."""
+    from mathutils import Vector
+    from mathutils.kdtree import KDTree
+    me = o.data
+    links = [[] for _ in me.vertices]
+    for e in me.edges:
+        a, b = e.vertices
+        links[a].append(b)
+        links[b].append(a)
+    island, parts = [-1] * len(me.vertices), []
+    for v in range(len(me.vertices)):
+        if island[v] >= 0:
+            continue
+        island[v], stack, part = len(parts), [v], []
+        while stack:
+            x = stack.pop()
+            part.append(x)
+            for y in links[x]:
+                if island[y] < 0:
+                    island[y] = len(parts)
+                    stack.append(y)
+        parts.append(part)
+    body = max(parts, key=len)
+    tree = KDTree(len(body))
+    for v in body:
+        tree.insert(me.vertices[v].co, v)
+    tree.balance()
+    for part in parts:
+        if part is body:
+            continue
+        mid = sum((me.vertices[v].co for v in part), Vector()) / len(part)
+        near = me.vertices[tree.find(mid)[1]]
+        for g in o.vertex_groups:
+            g.remove(part)
+        for g in near.groups:
+            o.vertex_groups[g.group].add(part, g.weight, "REPLACE")
+    print(f"fox: {len(parts) - 1} fur cards weighted as the body next to them")
 
 
 # Each test pose bends one part, so a bad weight shows as a tear or a part dragged along. (bone, x, y, z degrees in the
@@ -321,7 +288,7 @@ def test_poses(a, o, out):
         for b, x, y, z in rot:
             a.pose.bones[b].rotation_euler = tuple(math.radians(v) for v in (x, y, z))
         for view, d in (("side", (0.15, -1, 0.2)), ("front", (1, -0.6, 0.35))):
-            cam = camera(scene, d, (0.0, 0, 0.26), 1.25)
+            cam = camera(scene, d, (0.0, 0, 0.32), 1.25)
             scene.render.filepath = os.path.join(out, f"pose-{name}-{view}.png")
             bpy.ops.render.render(write_still=True)
             bpy.data.objects.remove(cam)
@@ -346,7 +313,7 @@ LEGS = {f"{leg}.{side}": tuple(f"{n}.{side}" for n in d["names"])
         for leg, d in (("front", FRONT), ("hind", HIND)) for side in "LR"}
 # The tail's bones' directions at rest in the side view, degrees from forward towards up, unwrapped down the chain
 # (it curls back over itself); clips() checks them against the rig.
-TAIL_REST = (-168.7, -177.5, -228.1, -315.8, -357.3, -390.5)
+TAIL_REST = (-153.3, -141.3, -160.0, -162.7, -160.3, -160.5)
 
 
 def zero(v):
@@ -417,21 +384,23 @@ def breathe(t, period=3.2, depth=1.0):
 
 
 # Held poses the clips are made of.
-# Asleep, curled up: the body bent round to the left, the head down on the floor looking back along the left side, the
+# Asleep, curled up (the hips lowered 0.22 m, from 0.375): the body bent round to the left, the head down on the floor looking back along the left side, the
 # ears back, the tail wrapped forward round the left to the nose; the legs tucked under by their bones, as the body
 # bends out of their plane.
 TUCK = {"upperarm": (-35, 0, 0), "forearm": (-125, 0, 0), "frontpaw": (60, 0, 0),
         "thigh": (70, 0, 0), "shin": (-95, 0, 0), "hindpaw": (100, 0, 0)}
-SLEEP = {"hips": (0, -0.15), "feet": {leg: None for leg in LEGS},
+SLEEP = {"hips": (0, -0.22), "feet": {leg: None for leg in LEGS},
          "rot": {"spine": (0, 0, 25), "chest": (0, 0, 25), "neck": (-35, 0, 55), "head": (-20, 0, 30),
-                 "ear.L": (-30, 0, 0), "ear.R": (-30, 0, 0),
+                 "ear.L": (30, 0, 0), "ear.R": (30, 0, 0),
                  **{f"{b}.{side}": r for b, r in TUCK.items() for side in "LR"},
                  **tail_line(-160, -180, -180, -180, -180, -180, side=(0, 30, 45, 50, 50, 45))}}
 BOW = {"hips": (-0.01, -0.02), "feet": {"front.L": (0.07, 0, 25), "front.R": (0.07, 0, 25)},
        "rot": {"hips": (-16, 0, 0), "spine": (-4, 0, 0), "chest": (-6, 0, 0), "neck": (22, 0, 0), "head": (5, 0, 0),
-               "ear.L": (10, 0, 0), "ear.R": (10, 0, 0), "tail.1": (-15, 0, 0)}}
-EARS_PERK = {"rot": {"ear.L": (14, 0, -6), "ear.R": (14, 0, 6)}}
-EARS_FLAT = {"rot": {"ear.L": (-55, 0, 15), "ear.R": (-55, 0, -15)}}
+               "ear.L": (-10, 0, 0), "ear.R": (-10, 0, 0), "tail.1": (-15, 0, 0)}}
+# The ears' turns: + lays them back (this fox's stand upright; the first fox's leaned forward, and its signs were the
+# other way round).
+EARS_PERK = {"rot": {"ear.L": (-14, 0, -6), "ear.R": (-14, 0, 6)}}
+EARS_FLAT = {"rot": {"ear.L": (55, 0, 15), "ear.R": (55, 0, -15)}}
 
 
 def sleep(t):
@@ -439,9 +408,9 @@ def sleep(t):
 
 
 def look_around(t):
-    left = {"rot": {"neck": (4, 0, 35), "head": (2, 0, 25), "ear.L": (10, 0, 0), "ear.R": (10, 0, 0)}}
-    right = {"rot": {"neck": (4, 0, -35), "head": (2, 0, -25), "ear.L": (10, 0, 0), "ear.R": (10, 0, 0)}}
-    up = {"rot": {"neck": (18, 0, 5), "head": (12, 0, 5), "ear.L": (15, 0, -5), "ear.R": (15, 0, 5)}}
+    left = {"rot": {"neck": (4, 0, 35), "head": (2, 0, 25), "ear.L": (-10, 0, 0), "ear.R": (-10, 0, 0)}}
+    right = {"rot": {"neck": (4, 0, -35), "head": (2, 0, -25), "ear.L": (-10, 0, 0), "ear.R": (-10, 0, 0)}}
+    up = {"rot": {"neck": (18, 0, 5), "head": (12, 0, 5), "ear.L": (-15, 0, -5), "ear.R": (-15, 0, 5)}}
     return add(breathe(t), keys(t, [(0, {}), (0.5, left), (1.4, left), (2.0, right), (2.9, right), (3.4, up),
                                     (3.8, up), (4.4, {})]))
 
@@ -466,7 +435,7 @@ def play_bow(t):
 
 def stretch(t):
     reach = add(BOW, {"hips": (-0.02, -0.02), "feet": {"front.L": (0.02, 0, 0), "front.R": (0.02, 0, 0)},
-                      "rot": {"neck": (-10, 0, 0), "head": (15, 0, 0), "ear.L": (-20, 0, 0), "ear.R": (-20, 0, 0)}})
+                      "rot": {"neck": (-10, 0, 0), "head": (15, 0, 0), "ear.L": (20, 0, 0), "ear.R": (20, 0, 0)}})
     forward = {"hips": (0.05, -0.01), "rot": {"hips": (-4, 0, 0), "neck": (10, 0, 0), "head": (-5, 0, 0)},
                "feet": {"hind.R": (-0.12, 0.03, -40)}}
     return keys(t, [(0, {}), (0.6, reach), (1.5, reach), (2.1, forward), (2.7, forward), (3.4, {})])
@@ -567,13 +536,23 @@ def mocap(blend, folder, out=None, only=None):
     joints = {leg: np.array(bones[b[2]].head_local) for leg, b in LEGS.items()}
     balls = {leg: np.array(bones[b[3]].head_local) for leg, b in LEGS.items()}
     toes = {leg: np.array(bones[b[3]].tail_local) for leg, b in LEGS.items()}
-    rig = mc.Rig(folder, np.array(rest["hips"].translation), roots, joints, balls, toes, TAIL_BONES)
-    print(f"fox: mocap scale {rig.scale:.3f}, time x{rig.speedup:.3f}, legs "
-          + ", ".join(f"{leg} {s:.3f}" for leg, s in rig.limb_scale.items()))
     chain = list(mc.TORSO) + [f"tail.{k}" for k in range(1, TAIL_BONES + 1)]
-    body = mc.Body(rig, {b: np.array(m) for b, m in rest.items()},
-                   {b.name: b.parent.name if b.parent else None for b in bones}, LEGS,
-                   {b.name: b.length for b in bones}, tail_radius(a, bpy.data.objects["fox"]), chain)
+    radius = tail_radius(a, bpy.data.objects["fox"])
+    sources = {}
+
+    def source(take_name):
+        """The rig and body for the take's source, the dog's capture or Quaternius's fox, each from its own rest."""
+        quaternius = take_name.startswith("Q_")
+        if quaternius not in sources:
+            rig = mc.Rig(folder, mc.QREF if quaternius else mc.REF, np.array(rest["hips"].translation), roots, joints,
+                         balls, toes, TAIL_BONES)
+            print(f"fox: {'quaternius' if quaternius else 'mocap'} scale {rig.scale:.3f}, time x{rig.speedup:.3f}, legs "
+                  + ", ".join(f"{leg} {s:.3f}" for leg, s in rig.limb_scale.items()))
+            body = mc.Body(rig, {b: np.array(m) for b, m in rest.items()},
+                           {b.name: b.parent.name if b.parent else None for b in bones}, LEGS,
+                           {b.name: b.length for b in bones}, radius, chain)
+            sources[quaternius] = rig, body
+        return sources[quaternius]
     targets = leg_ik(a)
 
     def solve(p, leans=None):
@@ -654,12 +633,17 @@ def mocap(blend, folder, out=None, only=None):
     for name, (take_name, t0, t1, kind) in mc.CLIPS.items():
         if only and name not in only.split(","):
             continue
-        take = takes.get(take_name) or takes.setdefault(take_name, mc.Take(os.path.join(folder, take_name + ".bvh")))
+        take = takes.get(take_name) or takes.setdefault(take_name, mc.Take(mc.take_path(folder, take_name)))
+        rig, body = source(take_name)
         take.still = mc.STILL.get(name, mc.Take.still)
         loops = kind != "once"
-        if kind == "stride":
-            period = mc.stride_period(take, t0, t1)
-            start, length, err = mc.loop_cut(take, t0, t1, period)
+        moving = kind in ("stride", "cycle")
+        if moving:
+            if kind == "cycle":
+                period, (start, length, err) = t1 - t0, (t0, t1 - t0, 0)
+            else:
+                period = mc.stride_period(take, t0, t1)
+                start, length, err = mc.loop_cut(take, t0, t1, period)
             # Its frame moves with it: the hips' and heading's average over a stride, so what's left is the body's
             # sway about where it is going.
             frame = take.follow(take.j["Hips"][1], period)
@@ -671,7 +655,8 @@ def mocap(blend, folder, out=None, only=None):
             r = rig.use("hind")
         frames = max(2, round(length / rig.speedup * FPS))
         step = length / frames
-        poses = [mc.Pose(take, start + i * step, frame(start + i * step), r) for i in range(frames + 1)]
+        nod = mc.NOD.get(name, mc.HEAD_NOD)
+        poses = [mc.Pose(take, start + i * step, frame(start + i * step), r, nod) for i in range(frames + 1)]
         if loops:
             # Ends meet: what is left between the last frame and the first is spread over the loop.
             last, first = poses[-1], poses[0]
@@ -685,7 +670,7 @@ def mocap(blend, folder, out=None, only=None):
             poses = poses[:-1]
         for p in poses:
             body.place(p)
-        speed = mc.lock(poses, 1 / FPS, loops, kind == "stride", {leg: toes[leg][2] for leg in LEGS})
+        speed = mc.lock(poses, 1 / FPS, loops, moving, {leg: toes[leg][2] for leg in LEGS})
         for p in poses:
             body.fit(p)
         poses = mc.settle(poses, loops)
@@ -702,7 +687,7 @@ def mocap(blend, folder, out=None, only=None):
             reach(a, targets, worst)
             samples.append(sample(a))
         bake(a, targets, name, samples, loops)
-        speed = f", {speed:.3f} m/s, stride {period / rig.speedup:.2f} s" if kind == "stride" else ""
+        speed = f", {speed:.3f} m/s, stride {period / rig.speedup:.2f} s" if moving else ""
         report.append(f"fox: mocap {name} ({take_name} {start:.2f}+{length:.2f} s, seam {err:.3f}): {frames} frames"
                       f"{' looped' if loops else ''}{speed}; IK reach at most: {reaches(worst)}")
     leg_ik_done(a)
@@ -881,7 +866,7 @@ def clip_frames(a, out, only=None):
         a.animation_data.action = act
         os.makedirs(os.path.join(out, name), exist_ok=True)
         for view, d, ortho in (("side", (0, -1, 0.1), True), ("above", (0.7, -0.7, 1.0), True)):
-            cam = camera(scene, d, (0, 0, 0.2), 1.35, ortho)
+            cam = camera(scene, d, (0, 0, 0.3), 1.35, ortho)
             for f in range(0, round(act.frame_range[1]) + 1, 2):
                 scene.frame_set(f)
                 scene.render.filepath = os.path.join(out, name, f"{view}-{f:03d}.png")
@@ -923,118 +908,30 @@ def clip_sheet(out):
     print(f"fox: {os.path.join(out, 'clips.png')} and a GIF per clip and view")
 
 
-# The export to the headset (zr/Fox, quest/Assets/Pets/Fox/): the mesh, the rig and every clip as a take, the fox
-# facing Unity's +Z. Two UV sets carry what the shader draws from, as it has no textures:
-#   uv0  the corner's barycentric coordinates (1,0), (0,1) or (0,0), so the shader knows how far a pixel is from each
-#        edge of its triangle;
-#   uv1  x: where on the fox the vertex is, 0 at the nose to 1 at the tail's tip along the spine and tail (legs from
-#        where they join, a little further on towards the paws), for the colour running orange to violet; y: which of
-#        the triangle's edges glow, bits 1, 2, 4 for the edges opposite corners 0, 1, 2, and 8 if it is an eye. An edge
-#        glows if it is a crease of more than EDGE_ANGLE degrees: flatter ones run across near-flat parts, and the
-#        concept's lines are the body's folds.
-# Normals are smooth, so the glow round the body (the shader's aura) grows out along them without cracks; the facets'
-# flat normals the shader works out per pixel.
-EDGE_ANGLE = 20
-EYE = (0.45, 0.369)  # x, z: the recess above the snout on either side of the head; the eye is the surface there
-EYE_RADIUS = 0.018
-WIDTH = 0.81  # the fox narrowed across, mesh and rig: the user's call in the Hub (2026-11-08), it looked too wide
+# The export to the headset (zr/Fox, quest/Assets/Pets/Fox/): the mesh with its UVs, the rig and every clip as a take,
+# the fox facing Unity's +Z; its texture, made TEXTURE px (Tripo's 4096 is 64 MB in the headset's memory as it came,
+# 5 MB at this size compressed); and its light, as iris's (art/avatar/avatar.py): uv1.x how far the vertex is from
+# HEART, metres, for the glints running out along it, and FoxMask.png from the user's mask of its glowing lines
+# (fox-mask.png, 2026-11-14, painted over the 2048 px texture): R the lines, A them blurred GLOW px, the glow round them.
+TEXTURE = 2048
+HEART = (0.25, 0, 0.36)  # the chest's middle
+MASK = "fox-mask.png"
+GLOW = 12
 UNITY_DIR = "quest/Assets/Pets/Fox"
-
-
-def along(o, a):
-    """uv1.x per vertex: from its bone weights, each bone's span of the nose-to-tail line, projected."""
-    from mathutils import Vector
-    bones = a.data.bones
-    path = [bones["head"].tail_local, bones["head"].head_local, bones["neck"].head_local, bones["chest"].head_local,
-            bones["spine"].head_local, bones["hips"].head_local] + \
-           [bones[f"tail.{k}"].head_local for k in range(1, TAIL_BONES + 1)] + [bones[f"tail.{TAIL_BONES}"].tail_local]
-    lengths = [0.0]
-    for p, q in zip(path, path[1:]):
-        lengths.append(lengths[-1] + (q - p).length)
-    at = {tuple(round(c, 5) for c in p): s / lengths[-1] for p, s in zip(path, lengths)}
-
-    def t_of(p):
-        return at[tuple(round(c, 5) for c in p)]
-
-    span = {}
-    for b in bones:
-        if b.name in ("hips",) or b.name.split(".")[0] in ("head", "neck", "chest", "spine", "tail"):
-            span[b.name] = (t_of(b.head_local), t_of(b.tail_local))
-    for side in "LR":
-        span[f"ear.{side}"] = (span["head"][0] * 0.8, span["head"][0] * 0.8)
-        for leg, root in ((FRONT, "chest"), (HIND, "hips")):
-            start = sum(span[root]) / 2 if root == "chest" else span["hips"][0]
-            for k, name in enumerate(leg["names"]):
-                n = len(leg["names"])
-                span[f"{name}.{side}"] = (start + 0.15 * k / n, start + 0.15 * (k + 1) / n)
-    groups = {g.index: g.name for g in o.vertex_groups}
-    out = []
-    for v in o.data.vertices:
-        total, t = 0.0, 0.0
-        for g in v.groups:
-            name = groups[g.group]
-            if name not in span or g.weight <= 0:
-                continue
-            b = bones[name]
-            d = b.tail_local - b.head_local
-            f = max(0.0, min(1.0, (v.co - b.head_local).dot(d) / d.length_squared))
-            t0, t1 = span[name]
-            t += g.weight * (t0 + (t1 - t0) * f)
-            total += g.weight
-        out.append(t / total if total else 0.0)
-    return out
 
 
 def export(blend, out=UNITY_DIR):
     import math
 
-    import bmesh
     import bpy
     bpy.ops.wm.open_mainfile(filepath=os.path.abspath(blend))
     o, a = bpy.data.objects["fox"], bpy.data.objects["fox-rig"]
-    t = along(o, a)
-    me = o.data
-    for uv in list(me.uv_layers):
-        me.uv_layers.remove(uv)
-    bary, glow = me.uv_layers.new(name="bary"), me.uv_layers.new(name="glow")
-    bm = bmesh.new()
-    bm.from_mesh(me)
-    bm.edges.ensure_lookup_table()
-    glowing = {e.index for e in bm.edges
-               if len(e.link_faces) != 2 or math.degrees(e.calc_face_angle()) > EDGE_ANGLE}
-    bm.free()
-    edge_of = {tuple(sorted(e.vertices)): e.index for e in me.edges}
-    eyes = []
-    for sy in (1, -1):
-        near = [v for v in me.vertices if abs(v.co.x - EYE[0]) < 0.012 and abs(v.co.z - EYE[1]) < 0.012 and sy * v.co.y > 0]
-        eyes.append(max(near, key=lambda v: sy * v.co.y).co.copy())
-    eye_faces = 0
-    for p in me.polygons:
-        vs, ls = list(p.vertices), list(p.loop_indices)
-        mask = 0
-        for i in range(3):  # the edge opposite corner i joins the other two
-            if edge_of[tuple(sorted((vs[(i + 1) % 3], vs[(i + 2) % 3])))] in glowing:
-                mask |= 1 << i
-        if any((p.center - e).length < EYE_RADIUS for e in eyes):
-            mask |= 8
-            eye_faces += 1
+    for p in o.data.polygons:
         p.use_smooth = True
-        for i, li in enumerate(ls):
-            bary.data[li].uv = ((1, 0), (0, 1), (0, 0))[i]
-            glow.data[li].uv = (t[vs[i]], mask)
-    print(f"fox: {len(glowing)} of {len(me.edges)} edges glow (creases over {EDGE_ANGLE} degrees); "
-          f"eyes {eye_faces} triangles at {[tuple(round(c, 3) for c in e) for e in eyes]}")
-    # Narrowed in the rest pose itself, not by a scale on the exported fox: under an uneven scale a bone turned
-    # sideways (the head, asleep) would be squashed along its length.
-    bpy.ops.object.select_all(action="DESELECT")
-    a.scale = (1, WIDTH, 1)
-    a.select_set(True)
-    bpy.context.view_layer.objects.active = a
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    o.select_set(True)
-    a.select_set(False)
-    bpy.context.view_layer.objects.active = o
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    from mathutils import Vector
+    heart = o.data.uv_layers.new(name="heart")
+    for loop in o.data.loops:
+        heart.data[loop.index].uv = ((o.data.vertices[loop.vertex_index].co - Vector(HEART)).length, 0)
     # Facing Unity's +Z: Blender's FBX export turns its -Y into Unity's +Z, and the fox faces +X.
     a.rotation_euler = (0, 0, -math.pi / 2)
     bpy.ops.object.select_all(action="DESELECT")
@@ -1050,19 +947,42 @@ def export(blend, out=UNITY_DIR):
                              bake_anim_force_startend_keying=True, bake_anim_simplify_factor=0,
                              path_mode="STRIP", embed_textures=False)
     print(f"fox: {path}, clips {', '.join(x.name for x in bpy.data.actions)}")
+    image = bpy.data.images.load(os.path.join(os.path.dirname(os.path.abspath(blend)), COLOUR))
+    image.scale(TEXTURE, TEXTURE)
+    colour = os.path.abspath(os.path.join(out, "FoxColour.jpg"))
+    image.filepath_raw, image.file_format = colour, "JPEG"
+    bpy.context.scene.render.image_settings.quality = 92
+    image.save(quality=92)
+    print(f"fox: {colour}")
+    mask_image(os.path.join(os.path.dirname(os.path.abspath(blend)), MASK), os.path.join(out, "FoxMask.png"))
 
 
-# Review renders. Clay with wireframe (Workbench, orthographic) of Tripo's model and the fixed one from four sides, and
-# a preview of the look framed like the concept: Eevee, the facets an emissive orange to magenta, the edges brighter.
-# The preview is for the silhouette and proportions; the look itself is made for the headset after rigging.
-VIEWS = {  # direction to the camera, then the view's centre and width in metres
-    "side": ((0, -1, 0), (0, 0, 0.265), 1.15),
-    "front": ((1, 0, 0), (0, 0, 0.25), 0.62),
-    "back": ((-1, 0, 0), (0, 0, 0.25), 0.62),
-    "top": ((0, 0, 1), (0, 0, 0), 1.15),
-}
-FACET = ((0.50, (1.00, 0.42, 0.12)), (0.10, (1.00, 0.32, 0.30)), (-0.15, (0.95, 0.25, 0.75)),
-         (-0.50, (0.75, 0.25, 1.00)))  # x along the body (nose at +0.5) to colour, after the concept
+def mask_image(source, path):
+    import bpy
+    import numpy as np
+    image = bpy.data.images.load(os.path.abspath(source))
+    w, h = image.size
+    px = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)
+    lines = px[..., 0]
+
+    def blur(x, r):  # three box blurs, close to a Gaussian, edges held
+        for axis in (0, 1):
+            for _ in range(3):
+                pad = np.concatenate([np.repeat(x.take([0], axis), r + 1, axis), x, np.repeat(x.take([-1], axis), r, axis)],
+                                     axis)
+                c = np.cumsum(pad, axis)
+                x = (c.take(range(2 * r + 1, c.shape[axis]), axis) - c.take(range(0, c.shape[axis] - 2 * r - 1), axis)) / (2 * r + 1)
+        return x
+
+    out = np.zeros_like(px)
+    out[..., 0] = lines
+    out[..., 3] = np.clip(blur(lines, GLOW // 3) * 1.5, 0, 1)
+    packed = bpy.data.images.new("FoxMask", w, h, alpha=True, float_buffer=False)
+    packed.colorspace_settings.name = "Non-Color"
+    packed.pixels[:] = out.ravel()
+    packed.filepath_raw, packed.file_format = os.path.abspath(path), "PNG"
+    packed.save()
+    print(f"fox: {os.path.abspath(path)}")
 
 
 def camera(scene, direction, centre, width, ortho=True, distance=3):
@@ -1081,149 +1001,7 @@ def camera(scene, direction, centre, width, ortho=True, distance=3):
     return o
 
 
-def clay(o, scene, out, prefix):
-    import bpy
-    scene.render.engine = "BLENDER_WORKBENCH"
-    sh = scene.display.shading
-    sh.light, sh.color_type = "STUDIO", "MATERIAL"
-    scene.render.resolution_x = scene.render.resolution_y = 900
-    grey, ink = bpy.data.materials.new("clay"), bpy.data.materials.new("ink")
-    grey.diffuse_color, ink.diffuse_color = (0.72, 0.72, 0.72, 1), (0.04, 0.04, 0.04, 1)
-    o.data.materials.clear()
-    o.data.materials.append(grey)
-    w = o.copy()
-    w.data = o.data.copy()
-    w.data.materials.clear()
-    w.data.materials.append(ink)
-    scene.collection.objects.link(w)
-    wire = w.modifiers.new("wire", "WIREFRAME")
-    wire.use_even_offset = wire.use_relative_offset = False
-    for name, (d, c, width) in VIEWS.items():
-        wire.thickness = width * 0.0012
-        cam = camera(scene, d, c, width)
-        scene.render.filepath = os.path.join(out, f"{prefix}-{name}.png")
-        bpy.ops.render.render(write_still=True)
-        bpy.data.objects.remove(cam)
-    bpy.data.objects.remove(w)
-
-
-def preview(o, scene, out):
-    import bpy
-    scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x, scene.render.resolution_y = 1446, 912  # the concept's aspect, at twice its size
-    scene.render.film_transparent = False
-    world = bpy.data.worlds.new("night")
-    world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.012, 0.010, 0.045, 1)
-    scene.world = world
-    scene.view_settings.view_transform = "Standard"
-
-    def glow(name, strength, alpha):
-        m = bpy.data.materials.new(name)
-        m.use_nodes = True
-        nt = m.node_tree
-        nt.nodes.clear()
-        pos = nt.nodes.new("ShaderNodeNewGeometry")
-        sep = nt.nodes.new("ShaderNodeSeparateXYZ")
-        ramp = nt.nodes.new("ShaderNodeValToRGB")
-        rng = nt.nodes.new("ShaderNodeMapRange")
-        rng.inputs["From Min"].default_value, rng.inputs["From Max"].default_value = -0.5, 0.5
-        els = ramp.color_ramp.elements
-        for i, (x, rgb) in enumerate(sorted(FACET)):
-            e = els[i] if i < len(els) else els.new(0)
-            e.position, e.color = x + 0.5, (*rgb, 1)
-        em = nt.nodes.new("ShaderNodeEmission")
-        em.inputs["Strength"].default_value = strength
-        tr = nt.nodes.new("ShaderNodeBsdfTransparent")
-        mix = nt.nodes.new("ShaderNodeMixShader")
-        mix.inputs["Fac"].default_value = alpha
-        outp = nt.nodes.new("ShaderNodeOutputMaterial")
-        nt.links.new(pos.outputs["Position"], sep.inputs[0])
-        nt.links.new(sep.outputs["X"], rng.inputs["Value"])
-        nt.links.new(rng.outputs["Result"], ramp.inputs["Fac"])
-        nt.links.new(ramp.outputs["Color"], em.inputs["Color"])
-        nt.links.new(tr.outputs[0], mix.inputs[1])
-        nt.links.new(em.outputs[0], mix.inputs[2])
-        nt.links.new(mix.outputs[0], outp.inputs["Surface"])
-        m.surface_render_method = "BLENDED"
-        m.use_backface_culling = False
-        return m
-
-    o.data.materials.clear()
-    # Opaque here, so only the near side's edges show, as in the concept; on the headset that's the shader's job.
-    o.data.materials.append(glow("facets", 0.3, 1.0))
-    w = o.copy()
-    w.data = o.data.copy()
-    w.data.materials.clear()
-    w.data.materials.append(glow("edges", 1.2, 1.0))
-    scene.collection.objects.link(w)
-    wire = w.modifiers.new("wire", "WIREFRAME")
-    wire.thickness, wire.use_even_offset, wire.use_relative_offset = 0.0022, False, False
-    # Framed like the concept: side on, head to the right, a little from the front and above.
-    cam = camera(scene, (0.18, -1, 0.12), (-0.02, 0, 0.27), 0, ortho=False, distance=1.75)
-    cam.data.lens = 50
-    scene.render.filepath = os.path.join(out, "after-look.png")
-    bpy.ops.render.render(write_still=True)
-
-
-def render(zip_path, blend, out):
-    import bpy
-    os.makedirs(out, exist_ok=True)
-    o = load(zip_path)
-    clay(o, bpy.context.scene, out, "before")
-    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(blend))
-    o = bpy.data.objects["fox"]
-    clay(o, bpy.context.scene, out, "after")
-    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(blend))
-    o = bpy.data.objects["fox"]
-    preview(o, bpy.context.scene, out)
-
-
-def sheet(out, concept):
-    """One image: the concept by the preview, then before / after in clay per view, each pair cropped to one box so
-    they compare at the same scale. System Python (PIL)."""
-    from PIL import Image, ImageChops, ImageDraw, ImageFilter
-    col = 720
-
-    def model(im):  # where the model is: anything off the background
-        diff = ImageChops.difference(im, Image.new("RGB", im.size, im.getpixel((0, 0)))).convert("L")
-        return diff.point(lambda v: 255 if v > 24 else 0).getbbox()
-
-    look = Image.open(os.path.join(out, "after-look.png")).convert("RGB")
-    # The textures' glow, approximated: the edges bled softly into the dark.
-    look = ImageChops.add(look, look.filter(ImageFilter.GaussianBlur(12)).point(lambda c: max(0, c - 60) * 0.7))
-    rows = [[(Image.open(concept).convert("RGB"), "concept (art/fox-concept.png)"), (look, "fixed: look preview")]]
-    for v in VIEWS:
-        pair = [Image.open(os.path.join(out, f"{s}-{v}.png")).convert("RGB") for s in ("before", "after")]
-        boxes = [model(im) for im in pair]
-        m = round(0.04 * pair[0].width)
-        box = (max(min(b[0] for b in boxes) - m, 0), max(min(b[1] for b in boxes) - m, 0),
-               min(max(b[2] for b in boxes) + m, pair[0].width), min(max(b[3] for b in boxes) + m, pair[0].height))
-        rows.append([(im.crop(box), f"{s}: {v}") for im, s in zip(pair, ("before (Tripo)", "after"))])
-    tiles = []
-    for row in rows:
-        imgs = []
-        for im, label in row:
-            scale = min(col / im.width, col / im.height)
-            im = im.resize((round(im.width * scale), round(im.height * scale)))
-            ImageDraw.Draw(im).text((12, 10), label, fill=(255, 255, 255))
-            imgs.append(im)
-        h = max(i.height for i in imgs)
-        tile = Image.new("RGB", (col * 2, h), (0, 0, 0))
-        for i, im in enumerate(imgs):
-            tile.paste(im, (i * col + (col - im.width) // 2, (h - im.height) // 2))
-        tiles.append(tile)
-    s = Image.new("RGB", (col * 2, sum(t.height for t in tiles)))
-    y = 0
-    for t in tiles:
-        s.paste(t, (0, y))
-        y += t.height
-    path = os.path.join(out, "sheet.png")
-    s.save(path)
-    print(f"fox: {path}")
-
-
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
-    {"fix": fix, "rig": rig, "render": render, "sheet": sheet, "clips": clips, "mocap": mocap, "frames": frames, "clip-sheet": clip_sheet,
+    {"take": take, "rig": rig, "clips": clips, "mocap": mocap, "frames": frames, "clip-sheet": clip_sheet,
      "export": export}[args[0]](*args[1:])

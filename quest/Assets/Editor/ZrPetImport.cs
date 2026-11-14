@@ -4,7 +4,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// The fox from art/pets/fox.py export (Assets/Pets/Fox/Fox.fbx) made ready: its clips named by the names every kind
-/// shares and looped or not, its sounds (art/pets/sounds.py), its material (zr/Fox), its kind (Fox.asset), and the fox
+/// shares and looped or not, its sounds (art/pets/sounds.py), its material (zr/Fox, a hologram, with its texture and mask), its kind (Fox.asset), and the fox
 /// placed in the Hub and the Void (with a walk area of its own there). Rerunnable after each export: zr -> Import Pet
 /// Fox.
 public static class ZrPetImport
@@ -18,7 +18,7 @@ public static class ZrPetImport
     // Played once, the moves from one posture to another and the accents; the others loop (art/pets/mocap.py and
     // fox.py CLIPS).
     static readonly string[] Once = { "sit_down", "stand_up", "sit_to_lie", "lie_to_sit", "lie_down", "get_up",
-                                      "look_around", "play_bow", "stretch" };
+                                      "look_around", "play_bow", "stretch", "sniff", "forage", "pounce" };
     // On the deck, side on to the deck viewpoint (Look.txt `deck`, `fox`) with its nose to the right, as in the concept.
     static readonly Vector3 Place = new Vector3(-0.6f, 0, -4.6f);
     // In the Void, ahead and to the right of the user, facing them.
@@ -53,12 +53,27 @@ public static class ZrPetImport
         }).ToArray();
         model.SaveAndReimport();
 
+        foreach (var name in new[] { "FoxColour.jpg", "FoxMask.png" })
+        {
+            var texture = (TextureImporter)AssetImporter.GetAtPath(Dir + name);
+            texture.maxTextureSize = 2048;
+            texture.mipmapEnabled = true;
+            texture.anisoLevel = 4;
+            // The mask is data (R its lines, A their glow), not colour.
+            texture.sRGBTexture = name != "FoxMask.png";
+            texture.alphaSource = TextureImporterAlphaSource.FromInput;
+            texture.SaveAndReimport();
+        }
         var material = AssetDatabase.LoadAssetAtPath<Material>(Dir + "Fox.mat");
         if (material == null)
         {
             material = new Material(Shader.Find("zr/Fox"));
             AssetDatabase.CreateAsset(material, Dir + "Fox.mat");
         }
+        material.shader = Shader.Find("zr/Fox");
+        material.SetTexture("_Colour", AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "FoxColour.jpg"));
+        material.SetTexture("_Mask", AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "FoxMask.png"));
+        EditorUtility.SetDirty(material);
         var kind = AssetDatabase.LoadAssetAtPath<ZrPetKind>(Dir + "Fox.asset");
         if (kind == null)
         {
@@ -68,21 +83,21 @@ public static class ZrPetImport
         var clips = AssetDatabase.LoadAllAssetsAtPath(Dir + "Fox.fbx").OfType<AnimationClip>()
             .Where(c => !c.name.StartsWith("__preview__")).ToArray();
         // The showcase's order: standing, moving, settling down and up again, then the accents.
-        string[] order = { "idle", "look_around", "walk", "trot", "canter", "sit_down", "sit", "sit_to_lie", "lie", "sleep",
+        string[] order = { "idle", "look_around", "walk", "trot", "run", "sit_down", "sit", "sit_to_lie", "lie", "sleep",
                            "lie_to_sit", "stand_up", "lie_down", "get_up", "stretch", "play_bow", "tail_wag",
-                           "ears_perk", "ears_flat" };
+                           "ears_perk", "ears_flat", "sniff", "forage", "pounce" };
         kind.clips = clips.OrderBy(c => System.Array.IndexOf(order, c.name) is var i && i < 0 ? 99 : i)
             .Select(c => new ZrPetKind.Clip { name = c.name, clip = c }).ToArray();
-        // The walk's, trot's and canter's speeds at speed 1, as fox.py mocap prints them. Its size: 0.19 m wide, 0.53 m to the
+        // The walk's, trot's and run's speeds at speed 1, as fox.py mocap prints them. Its size: 0.21 m wide, 0.64 m to the
         // ears' tips.
-        kind.walkSpeed = 0.409f;
-        kind.trotSpeed = 0.846f;
-        kind.runSpeed = 2.777f;
+        kind.walkSpeed = 0.386f;
+        kind.trotSpeed = 1.001f;
+        kind.runSpeed = 1.985f;
         kind.radius = 0.15f;
-        kind.height = 0.5f;
+        kind.height = 0.64f;
         // The toe bones' lengths, from fox.py FRONT and HIND: the ball of the foot to the toes' tip.
-        kind.frontToes = 0.041f;
-        kind.hindToes = 0.048f;
+        kind.frontToes = 0.046f;
+        kind.hindToes = 0.054f;
         foreach (var (name, file) in Sounds)
         {
             var sound = (AudioImporter)AssetImporter.GetAtPath(Dir + "Sounds/" + file + ".wav");

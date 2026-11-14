@@ -43,26 +43,32 @@ import numpy as np
 
 # A frame of the dog standing still and square, head up: the pet's rest pose.
 REF = ("D1_001_KAN01_001", 20.0)
+# Takes named Q_ are Quaternius's fox (art/pets/quaternius.py), retargeted from a frame of its own standing.
+QREF = ("Q_Idle", 0.0)
 # The dog's joints for each of the pet's: torso bones by their rotation, legs by their paws' joints.
 TORSO = {"hips": "Hips", "spine": "Spine", "chest": "Spine1", "neck": "Neck", "head": "Head"}
-# How much of the dog's nod (its gaze up or down) the pet's head keeps.
+# How much of the dog's nod (its gaze up or down) the pet's head keeps; all of it where the nod is the point.
 HEAD_NOD = 0.25
+NOD = {"sniff": 1.0, "forage": 1.0, "pounce": 1.0}
 # The toes lie flat while their tip is less than the first this far above where it is at rest (metres), and tilt with
 # the paw once it is more than the second.
 TOES_DOWN = (0.006, 0.03)
 PAWS = {"front": ("Arm", "Hand", "Hand_end"), "hind": ("UpLeg", "Foot", "Foot_end")}  # (root, wrist or hock, toes)
 # Each clip: (take, from, to in the take's seconds, kind). Kinds:
 #   stride  locomotion in place, looped over whole strides; its speed is printed for the pet's kind
+#   cycle   as a stride, but keyed as one stride that loops already (Quaternius's): taken whole
 #   loop    held (standing, sitting, lying), looped where its ends match best
 #   once    a transition, played once; it starts and ends where the clips either side of it are
 # The take D1_013 is the dog told to sit, lie down and stand up in turn, so those clips are of one session.
 CLIPS = {
     "idle": ("D1_001_KAN01_001", 13.0, 19.5, "loop"),
-    "walk": ("D1_ex03_KAN02_012", 23.3, 26.4, "stride"),
+    # Quaternius's walk (2026-11-14): the captured one looked wrong to the user on the second fox.
+    "walk": ("Q_Walk", 0.0, 32 / 30, "cycle"),
     "trot": ("D1_ex03_KAN02_013", 2.6, 7.2, "stride"),
-    # The run (2026-11-11, the user's ask: "can we make it possible for the fox to also be able to run?"): a canter,
-    # straight within 5 degrees, 0.45 s strides at 3.2 m/s.
-    "canter": ("D1_010_KAN01_003", 0.5, 2.9, "stride"),
+    # The run (2026-11-11, the user's ask: "can we make it possible for the fox to also be able to run?"): Quaternius's
+    # gallop since 2026-11-14, set against the captured canter on the headset (the canter's: "D1_010_KAN01_003", 0.5,
+    # 2.9, "stride", straight within 5 degrees, 0.45 s strides at 3.2 m/s).
+    "run": ("Q_Gallop", 0.0, 17 / 30, "cycle"),
     "sit_down": ("D1_013_KAN01_001", 8.0, 9.4, "once"),
     "sit": ("D1_013_KAN01_001", 9.4, 13.6, "loop"),
     "sit_to_lie": ("D1_013_KAN01_001", 13.5, 15.0, "once"),
@@ -71,10 +77,20 @@ CLIPS = {
     "stand_up": ("D1_013_KAN01_001", 26.9, 28.6, "once"),
     "lie_down": ("D1_013_KAN01_001", 31.6, 33.4, "once"),
     "get_up": ("D1_006_KAN01_001", 9.5, 13.3, "once"),
+    # Quaternius's, where the capture has nothing (2026-11-14): nose to the ground, eating or nosing at something,
+    # a leap from a run to a stand (onto the ball).
+    "sniff": ("Q_Idle_2_HeadLow", 0.0, 4.0, "once"),
+    "forage": ("Q_Eating", 0.0, 76 / 30, "once"),
+    "pounce": ("Q_Jump_ToIdle", 0.0, 40 / 30, "once"),
 }
-# A cantering paw creeps on at ~0.37 m/s through its stance (8-11 frames low): under the walk's and trot's 0.25 m/s it
+# A cantering paw (the captured canter, the run until 2026-11-14) creeps on at ~0.37 m/s through its stance (8-11 frames low): under the walk's and trot's 0.25 m/s it
 # counted as planted for 3-5 frames only, too short for lock, and the clip came out with no speed.
-STILL = {"canter": 0.6}
+STILL = {"run": 0.6}
+
+
+def take_path(folder, name):
+    """A take's file: the dog's BVH, or Quaternius's sampled joints."""
+    return os.path.join(folder, name + (".npz" if name.startswith("Q_") else ".bvh"))
 
 
 def read(path):
@@ -147,9 +163,14 @@ class Take:
     """One BVH take: its joints and the dog's heading per frame."""
 
     def __init__(self, path):
-        joints, self.dt, data = read(path)
-        self.j = kinematics(joints, data)
-        self.n = len(data)
+        if path.endswith(".npz"):
+            z = np.load(path)
+            self.dt = float(z["dt"])
+            self.j = {k[:-4]: (z[k], z[k[:-4] + ".pos"] / 100) for k in z.files if k.endswith(".rot")}
+        else:
+            joints, self.dt, data = read(path)
+            self.j = kinematics(joints, data)
+        self.n = len(self.j["Hips"][1])
         fwd = self.j["Spine1"][1] - self.j["Hips"][1]
         self.yaw = np.unwrap(np.arctan2(fwd[:, 0], fwd[:, 2]))  # about Y, 0 facing +Z
 
@@ -236,16 +257,17 @@ def between(a, b):
 class Pose:
     """What the pet's rig needs from the dog at one moment, in the pet's frame (x forward, y left, z up)."""
 
-    def __init__(self, take, t, frame, rig):
+    def __init__(self, take, t, frame, rig, nod=HEAD_NOD):
         m, o = frame
         self.turn = {}  # pet bone: its rotation from rest, in the pet's frame
         for bone, joint in TORSO.items():
             r, _ = take.at(joint, t)
             self.turn[bone] = orthonormal(m @ r) @ rig.ref_rot[bone].T
-        gaze = self.turn["head"] @ np.array([1.0, 0, 0])
-        nod = math.asin(max(-1.0, min(1.0, gaze[2])))
-        self.turn["head"] = _axis_angle(np.array([0, 1.0, 0]), -HEAD_NOD * nod)
-        self.turn["neck"] = frac(self.turn["head"] @ self.turn["chest"].T, 0.5) @ self.turn["chest"]
+        # Where the nod is the point (NOD), the neck and head as they are in the take.
+        if nod < 1:
+            gaze = self.turn["head"] @ np.array([1.0, 0, 0])
+            self.turn["head"] = _axis_angle(np.array([0, 1.0, 0]), -nod * math.asin(max(-1.0, min(1.0, gaze[2]))))
+            self.turn["neck"] = frac(self.turn["head"] @ self.turn["chest"].T, 0.5) @ self.turn["chest"]
         # The tail is carried by the hips; how it swings is the headset's (ZrPet's springs). The dog's two tail
         # joints are no guide to it: in REF's take they never move, walking they turn 30-100 degrees, and on the
         # pet's big curl that throws it about.
@@ -269,12 +291,13 @@ def _side(leg):
 
 
 class Rig:
-    """The dog in REF against the pet's rest pose, which every Pose is taken from. rest: the pet's rest hips (head of
-    the bone), and per leg its shoulder or hip, wrist or hock, the ball of its foot and its toes' tip."""
+    """The dog in REF (or Quaternius's fox in QREF: `ref`, the take and its second) against the pet's rest pose, which
+    every Pose is taken from. rest: the pet's rest hips (head of the bone), and per leg its shoulder or hip, wrist or
+    hock, the ball of its foot and its toes' tip."""
 
-    def __init__(self, folder, rest_hips, rest_root, rest_joint, rest_ball, rest_toe, tail_bones):
-        take = Take(os.path.join(folder, REF[0] + ".bvh"))
-        t = REF[1]
+    def __init__(self, folder, ref, rest_hips, rest_root, rest_joint, rest_ball, rest_toe, tail_bones):
+        take = Take(take_path(folder, ref[0]))
+        t = ref[1]
         m, o = take.anchor(t, "hips")
         _, oh = take.anchor(t, "hind")
         self.tail_bones = tail_bones

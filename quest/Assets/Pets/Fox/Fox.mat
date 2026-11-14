@@ -22,25 +22,59 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _Colour:
+        m_Texture: {fileID: 2800000, guid: 2771d1ab9d97e0346a80fd8cdff42105, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MainTex:
+        m_Texture: {fileID: 2800000, guid: 2771d1ab9d97e0346a80fd8cdff42105, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Mask:
+        m_Texture: {fileID: 2800000, guid: ba3ce5fad254ce669ac0b0694b89751c, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _Aura: 0.0089
     - _AuraGlow: 0.331
     - _Back: 0.344
+    - _Body: 0.58
+    - _Bright: 1.1
+    - _DarkBelow: 0.141
+    - _DarkClear: 0.953
     - _Fill: 0.497
+    - _Flicker: 0.1
+    - _Glass: 0.864
+    - _GlintGlow: 1.2
+    - _GlintLength: 0.05
+    - _Glints: 3
+    - _Glitch: 0.08
+    - _GlitchShift: 0.015
     - _Halo: 2.5
     - _HaloGlow: 0.49
     - _Line: 0.65
+    - _LineFrom: 0.587
+    - _LineHot: 0.3
+    - _LineStrength: 1.67
     - _Node: 1.33
     - _Rim: 1
+    - _RimCover: 0.35
+    - _RimPower: 3
+    - _ScanSpacing: 0.008
+    - _Scanlines: 0.25
+    - _Shade: 0.35
+    - _Sweep: 0.3
     - _White: 0.469
     m_Colors:
     - _Body: {r: 1, g: 0.3, b: 0.4, a: 1}
     - _Eye: {r: 1, g: 0.95, b: 0.85, a: 1}
     - _Hot: {r: 1, g: 0.86, b: 0.55, a: 1}
     - _Nose: {r: 1, g: 0.45, b: 0.11999995, a: 1}
+    - _RimColour: {r: 1, g: 0.54999995, b: 0.34999996, a: 1}
     - _TailMid: {r: 0.95, g: 0.24999997, b: 0.78, a: 1}
+    - _Tint: {r: 0.02, g: 0.016, b: 0.02, a: 1}
     - _Tip: {r: 0.62, g: 0.29999998, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
