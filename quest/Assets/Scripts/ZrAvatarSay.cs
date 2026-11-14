@@ -14,7 +14,8 @@ public class ZrAvatarSay : MonoBehaviour
     const float CardWidth = 0.42f, FontSize = 0.013f, Pad = 0.014f, CanvasScale = 0.0003f;
     // Above her head, or the orb (m), clear of it; how fast it follows (the share of the way a second); its fade in
     // and out (s).
-    const float Above = 0.14f, AboveOrb = 0.35f, Follow = 8, FadeIn = 0.25f, FadeOut = 0.4f;
+    // From her head bone, at the base of her skull: 0.14 put the card through her head (2026-11-14).
+    const float Above = 0.32f, AboveOrb = 0.35f, Follow = 8, FadeIn = 0.25f, FadeOut = 0.4f;
     // The glass, as the hub's (GlassAlpha), warm; her light (zr/Avatar's _Amber and _Hot); the text a little hotter.
     static readonly Color Glass = new Color(0.035f, 0.026f, 0.018f, 0.72f);
     static readonly Color Amber = new Color(1, 0.62f, 0.28f), Hot = new Color(1, 0.88f, 0.62f);

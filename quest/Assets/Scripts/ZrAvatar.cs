@@ -105,6 +105,10 @@ public class ZrAvatar : MonoBehaviour
 
     // Her eyes from her head bone (m: up, and forward along her gaze), as the model's lights sit.
     const float EyesUp = 0.07f, EyesForward = 0.1f;
+    // Claude looking: a glow on each eye, facing the viewer (a cone from them looked strange, 2026-11-14; the eyes'
+    // own light was already too bright to brighten visibly): apart (m), across (m), at strength, drawn this much
+    // nearer the viewer so her head's depth doesn't cut them.
+    const float EyeApart = 0.032f, EyeGlowSize = 0.07f, EyeGlowStrength = 1.6f, EyeGlowPull = 0.06f;
     // Her heart's beat at rest (radians a second, zr/Avatar's), kept in time with the orb's pulse (ZrCoreMotion).
     const float HeartRate = 2.1f;
 
@@ -146,6 +150,8 @@ public class ZrAvatar : MonoBehaviour
     ZrOrbPresence presence;
     ZrCoreMotion core;
     float heartPhase, glintClock;
+    readonly Transform[] eyeGlows = new Transform[2];
+    Material eyeGlow;
     SkinnedMeshRenderer skin;
     MaterialPropertyBlock block;
     AudioSource sound;
@@ -236,6 +242,27 @@ public class ZrAvatar : MonoBehaviour
         says = gameObject.AddComponent<ZrAvatarSay>();
         presence = FindFirstObjectByType<ZrOrbPresence>();
         core = FindFirstObjectByType<ZrCoreMotion>();
+        var halo = Shader.Find("zr/Halo");
+        if (halo != null)
+        {
+            eyeGlow = new Material(halo);
+            eyeGlow.SetColor("_Color", new Color(1, 0.8f, 0.55f));
+            eyeGlow.SetVector("_Size", new Vector4(EyeGlowSize, EyeGlowSize, 0, 0));
+            eyeGlow.SetFloat("_Core", 0.12f);
+            eyeGlow.SetFloat("_Pull", EyeGlowPull);
+            for (int i = 0; i < 2; i++)
+            {
+                var g = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                Destroy(g.GetComponent<Collider>());
+                g.name = "iris eye glow";
+                var r = g.GetComponent<MeshRenderer>();
+                r.sharedMaterial = eyeGlow;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                g.SetActive(false);
+                eyeGlows[i] = g.transform;
+            }
+        }
         area = FindFirstObjectByType<ZrWalkArea>();
         desktop = FindFirstObjectByType<ZrDesktop>();
         animator = GetComponentInChildren<Animator>();
@@ -275,6 +302,11 @@ public class ZrAvatar : MonoBehaviour
 
     void OnDestroy()
     {
+        foreach (var g in eyeGlows)
+            if (g != null)
+                Destroy(g.gameObject);
+        if (eyeGlow != null)
+            Destroy(eyeGlow);
         if (desktop != null)
             desktop.Companion -= FromHost;
         OVRManager.HMDMounted -= Mounted;
@@ -365,6 +397,24 @@ public class ZrAvatar : MonoBehaviour
             Look(m.id);
         else if (m.type == "say")
             SayNow(m.id, m.text);
+    }
+
+    // Claude looking (ZrOrbPresence): her eyes glow, each a halo facing the viewer, on her eyes as her head turns.
+    void EyeGlows()
+    {
+        if (eyeGlow == null)
+            return;
+        float level = presence != null && Whole && headBone != null ? presence.Looking : 0;
+        bool on = level > 0.01f;
+        if (eyeGlows[0].gameObject.activeSelf != on)
+            foreach (var g in eyeGlows)
+                g.gameObject.SetActive(on);
+        if (!on)
+            return;
+        eyeGlow.SetFloat("_Strength", EyeGlowStrength * level);
+        Vector3 gaze = Gaze, right = Vector3.Cross(Vector3.up, gaze).normalized;
+        eyeGlows[0].position = Eyes - right * EyeApart;
+        eyeGlows[1].position = Eyes + right * EyeApart;
     }
 
     // What she sees, for Claude: from her eyes along her gaze; in the core she has none.
@@ -707,6 +757,7 @@ public class ZrAvatar : MonoBehaviour
             Save();
         Carry(eye);
         Watched(eye);
+        EyeGlows();
         // Above her head while she is out, else above the orb she is.
         if (says != null)
             says.Over(Whole && headBone != null ? headBone.position : presence != null ? presence.Heart : transform.position,

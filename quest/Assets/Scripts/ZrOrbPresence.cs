@@ -21,8 +21,7 @@ using UnityEngine;
 /// <found>`), so a two-second poll misses none; an increase is one happening.
 /// iris out (avatar spec, The design: the orb is her heart), the orb dims to OutDim, not gone, so the Hub's centre
 /// keeps its light and the way back shows; her body carries the presence (ZrAvatar reads Away and Looking, zr/Avatar
-/// the globals), and the cone comes from her eyes: toward the user or the fox, or along her gaze when Claude looks
-/// through them (`iris`).
+/// the globals), and instead of the cone her eyes glow (ZrAvatar), whatever Claude looks at.
 /// Added by ZrCoreMotion; the board reads the orb's levels as globals (zr/Orb: _ZrAwake, _ZrWork, _ZrNear, _ZrUnsure,
 /// _ZrDim, _ZrRoll, _ZrFracture, _ZrAlign, _ZrAlignFront), 0 when unset, so the editor and ZrLook's references keep the asleep look.
 public class ZrOrbPresence : MonoBehaviour
@@ -388,7 +387,8 @@ public class ZrOrbPresence : MonoBehaviour
             at = cam.transform.position - Vector3.up * ChestBelowEye;
         var d = at.HasValue ? at.Value - from : Vector3.zero;
         float length = d.magnitude - shortBy;
-        bool show = look > 0.01f && length > Shortest;
+        // From her, no cone: it looked strange on the headset (the user, 2026-11-14); her eyes glow instead (ZrAvatar).
+        bool show = look > 0.01f && length > Shortest && !fromHer;
         if (beam.activeSelf != show)
             beam.SetActive(show);
         if (!show)
