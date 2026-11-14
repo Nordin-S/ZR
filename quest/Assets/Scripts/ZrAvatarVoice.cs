@@ -35,6 +35,16 @@ public class ZrAvatarVoice : MonoBehaviour
         }
     }
 
+    /// Some of the expected say's voice has come.
+    public bool Heard
+    {
+        get
+        {
+            lock (gate)
+                return got;
+        }
+    }
+
     /// Whether iris is speaking anywhere (the Hub's sound makes room for her).
     public static bool Talking { get; private set; }
 

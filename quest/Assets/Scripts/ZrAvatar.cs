@@ -166,6 +166,16 @@ public class ZrAvatar : MonoBehaviour
     ZrAvatarSay says;
     ZrAvatarVoice voice;
     ZrListen listen;
+    // Thinking over what the user said (the host's `heard` given, until her answer, `thought`, or ThinkMost): since
+    // when, their words for her card over the dots.
+    float thinkingSince = -1;
+    string thinkingOver;
+    const float ThinkMost = 45;
+    // Her words while her voice is heard: not on the card (the user's call, 2026-11-14), unless no voice came for them
+    // in VoiceLate s (the host's voice down): then the card, as with her voice off.
+    string unvoiced;
+    float unvoicedAt;
+    const float VoiceLate = 2;
     ZrOrbPresence presence;
     ZrCoreMotion core;
     float heartPhase, glintClock;
@@ -436,13 +446,64 @@ public class ZrAvatar : MonoBehaviour
                                        seconds = m.seconds, gesture = m.gesture }, m.id);
         }
         else if (m.type == "plan")
+        {
+            thinkingSince = -1;
             Plan(m);
+        }
+        else if (m.type == "ack")
+        {
+            // While she thinks: her voice only, the card keeps their words and her dots.
+            Debug.Log($"zr: iris acknowledges ({m.id}): {m.text}");
+            voice.Expect(m.id, 0);
+        }
+        else if (m.type == "thought")
+            thinkingSince = -1;
         else if (m.type == "look")
             Look(m.id);
         else if (m.type == "say")
+        {
+            thinkingSince = -1;
             SayNow(m.id, m.text);
+        }
         else if (m.type == "heard")
             Heard(m);
+    }
+
+    // Thinking over what the user said: their words with dots running under them on her card, held, until she answers.
+    void Thinking()
+    {
+        if (thinkingSince >= 0 && Time.time - thinkingSince > ThinkMost)
+            thinkingSince = -1;
+        says.Dots = thinkingSince >= 0;
+    }
+
+    // What she says (`say`, alone or a plan's step; `id` and `step` its voice's): heard if her voice is on, else read.
+    bool Speak(string text, long id, int step)
+    {
+        if (says == null || !says.Ready)
+            return false;
+        voice.Expect(id, step);
+        unvoiced = null;
+        if (ZrSoundLevels.Of(ZrSoundLevels.Kind.Voice) <= 0 || ZrSoundLevels.Of(ZrSoundLevels.Kind.Overall) <= 0)
+            return says.Say(text);
+        unvoiced = text;
+        unvoicedAt = Time.time;
+        says.Hide();
+        return true;
+    }
+
+    void Unvoiced()
+    {
+        if (unvoiced == null)
+            return;
+        if (voice.Heard)
+            unvoiced = null;
+        else if (Time.time - unvoicedAt > VoiceLate)
+        {
+            Debug.Log("zr: iris's voice didn't come: her card shows it");
+            says.Say(unvoiced);
+            unvoiced = null;
+        }
     }
 
     // Claude looking (ZrOrbPresence): her eyes glow, each a halo facing the viewer, on her eyes as her head turns.
@@ -450,8 +511,10 @@ public class ZrAvatar : MonoBehaviour
     {
         if (eyeGlow == null)
             return;
-        // Listening to the user, as when Claude looks through them.
-        float level = Whole && headBone != null ? Mathf.Max(presence != null ? presence.Looking : 0, listen != null && listen.Listening ? 1 : 0) : 0;
+        // Listening to the user, as when Claude looks through them; thinking it over, a slow pulse: she's about to answer.
+        float listening = listen != null && listen.Listening ? 1 : 0;
+        float thinking = thinkingSince >= 0 ? 0.45f + 0.35f * Mathf.Sin((Time.time - thinkingSince) * 2 * Mathf.PI * 0.8f) : 0;
+        float level = Whole && headBone != null ? Mathf.Max(presence != null ? presence.Looking : 0, Mathf.Max(listening, thinking)) : 0;
         bool on = level > 0.01f;
         if (eyeGlows[0].gameObject.activeSelf != on)
             foreach (var g in eyeGlows)
@@ -481,15 +544,26 @@ public class ZrAvatar : MonoBehaviour
     {
         if (says == null)
             return;
+        // Talking over her: her voice and her thinking stop for what comes next.
         voice.Expect(-1, -1);
+        thinkingSince = -1;
+        thinkingOver = null;
+        unvoiced = null;
         says.Say(on ? "listening…" : "…");
     }
 
     // What the host made of it: their words on her card until she answers (her say replaces it), or why not.
     void Heard(ZrCompanionMessage m)
     {
-        if (says == null || m.given)
+        if (says == null)
             return;
+        if (m.given)
+        {
+            // She has their words: thinking, shown until she answers.
+            thinkingSince = Time.time;
+            says.Say(thinkingOver ?? "", true);
+            return;
+        }
         if (!string.IsNullOrEmpty(m.error))
         {
             Debug.Log($"zr: iris didn't hear ({m.id}): {m.error}");
@@ -497,15 +571,15 @@ public class ZrAvatar : MonoBehaviour
             return;
         }
         Debug.Log($"zr: iris heard ({m.id}): {m.text.Length} characters");
-        says.Say($"“{m.text}”");
+        thinkingOver = $"“{m.text}”";
+        says.Say(thinkingOver);
     }
 
     // A say on its own (companion_say): by her if she is out, else above the orb; the host hears when it showed.
     void SayNow(long id, string text)
     {
-        if (string.IsNullOrEmpty(text) || says == null || !says.Say(text))
+        if (string.IsNullOrEmpty(text) || !Speak(text, id, 0))
             return;
-        voice.Expect(id, 0);
         Debug.Log($"zr: iris says ({id}, {ZrAvatarSay.ReadingTime(text):F1} s): {text.Length} characters");
         Report(new ZrAvatarReport { type = "said", id = id });
     }
@@ -602,10 +676,9 @@ public class ZrAvatar : MonoBehaviour
                 }
                 else if (step.intent == "gesture")
                     Act(step.gesture);
-                else if (step.intent == "say" && says.Say(step.text))
+                // Her voice for it, now its step has come: the plan's id and the step from 1.
+                else if (step.intent == "say" && Speak(step.text, planId, planAt + 1))
                 {
-                    // Her voice for it, now its step has come: the plan's id and the step from 1.
-                    voice.Expect(planId, planAt + 1);
                     Report(new ZrAvatarReport { type = "said", id = planId, step = planAt + 1 });
                 }
             }
@@ -838,6 +911,8 @@ public class ZrAvatar : MonoBehaviour
         Game();
         BallStreak();
         Watched(eye);
+        Thinking();
+        Unvoiced();
         EyeGlows();
         // Above her head while she is out, else above the orb she is; her voice from the same place, the card held
         // while she speaks.
@@ -845,7 +920,7 @@ public class ZrAvatar : MonoBehaviour
         voice.At(speaker);
         if (says != null)
         {
-            says.Held = voice.Speaking || listen.Listening;
+            says.Held = voice.Speaking || listen.Listening || thinkingSince >= 0;
             says.Over(speaker, !Whole);
         }
     }

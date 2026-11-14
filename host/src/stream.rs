@@ -88,6 +88,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     companion::watch(companions.clone(), &windows, &status);
     crate::voice::start(&companions);
     companions.lock().unwrap().can_hear = crate::listen::start();
+    companion::Companions::acknowledge(&companions);
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),

@@ -23,17 +23,28 @@ public class ZrAvatarSay : MonoBehaviour
     static readonly Color Amber = new Color(1, 0.62f, 0.28f), Hot = new Color(1, 0.88f, 0.62f);
     static readonly Color Letters = new Color(1, 0.84f, 0.64f);
     public const float ReadBase = 2, ReadWord = 0.3f;
+    // Her thinking dots (Say with dots): three bullets, each 2.6 times the text's size, in a row under the words
+    // (m at a metre); a wave of light runs along them (Hz), each at least DotDim lit. "· · ·" in the text's own
+    // size read as specks (2026-11-14).
+    const float DotScale = 2.6f, DotRow = 0.03f, DotGap = 0.022f, DotWave = 1.1f, DotDim = 0.25f;
 
     Transform eyes, root, quad;
     Material card;
     RectTransform canvas;
     Text text;
+    readonly Text[] dots = new Text[3];
     float hideAt = -1, level;
-    bool placed;
+    bool placed, hiding, dotted;
     Vector2 size;
 
     /// Her voice still speaking it (ZrAvatarVoice): held a moment past the voice's end.
     public bool Held;
+
+    /// Its thinking dots run while this is on (they show only on a card Say gave them).
+    public bool Dots;
+
+    /// Whether Say can show a card yet.
+    public bool Ready => root != null;
 
     /// Shown now, or fading out.
     public bool Showing => level > 0 || Time.time < hideAt;
@@ -84,6 +95,21 @@ public class ZrAvatarSay : MonoBehaviour
         text.verticalOverflow = VerticalWrapMode.Overflow;
         text.supportRichText = false;
         text.raycastTarget = false;
+        for (int i = 0; i < dots.Length; i++)
+        {
+            var d = new GameObject("dot", typeof(RectTransform)).GetComponent<RectTransform>();
+            d.SetParent(canvas, false);
+            d.sizeDelta = new Vector2(DotGap, DotRow) / CanvasScale;
+            dots[i] = d.gameObject.AddComponent<Text>();
+            dots[i].font = text.font;
+            dots[i].material = text.material;
+            dots[i].fontSize = Mathf.RoundToInt(FontSize * DotScale / CanvasScale);
+            dots[i].alignment = TextAnchor.MiddleCenter;
+            dots[i].horizontalOverflow = HorizontalWrapMode.Overflow;
+            dots[i].verticalOverflow = VerticalWrapMode.Overflow;
+            dots[i].raycastTarget = false;
+            dots[i].text = "•";
+        }
         root.gameObject.SetActive(false);
     }
 
@@ -91,17 +117,27 @@ public class ZrAvatarSay : MonoBehaviour
     public static float ReadingTime(string words) =>
         ReadBase + ReadWord * words.Split((char[])null, System.StringSplitOptions.RemoveEmptyEntries).Length;
 
-    /// Shows `words` from now for their reading time, where Over puts it; false before the card exists.
-    public bool Say(string words)
+    /// Shows `words` from now for their reading time, where Over puts it, with her thinking dots under them if
+    /// `withDots` (running while Dots is on); false before the card exists.
+    public bool Say(string words, bool withDots = false)
     {
         if (root == null)
             return false;
         text.text = words;
-        // As tall as the text wrapped at the card's width.
+        // As tall as the text wrapped at the card's width, the dots' row under it.
         float inner = CardWidth - 2 * Pad;
         text.rectTransform.sizeDelta = new Vector2(inner / CanvasScale, 0);
-        float h = text.preferredHeight * CanvasScale;
+        float h = string.IsNullOrEmpty(words) ? 0 : text.preferredHeight * CanvasScale;
         text.rectTransform.sizeDelta = new Vector2(inner / CanvasScale, h / CanvasScale);
+        dotted = withDots;
+        float row = dotted ? DotRow : 0, all = h + row;
+        text.rectTransform.anchoredPosition = new Vector2(0, (all - h) / 2 / CanvasScale);
+        for (int i = 0; i < dots.Length; i++)
+        {
+            dots[i].gameObject.SetActive(dotted);
+            dots[i].rectTransform.anchoredPosition = new Vector2((i - 1) * DotGap, (row - all) / 2) / CanvasScale;
+        }
+        h = all;
         size = new Vector2(CardWidth, h + 2 * Pad);
         canvas.sizeDelta = size / CanvasScale;
         // The quad reaches past the card for its glints' glare, as the hub's (HaloMargin).
@@ -111,9 +147,17 @@ public class ZrAvatarSay : MonoBehaviour
         card.SetVector("_Quad", quadSize);
         card.SetFloat("_Radius", 0.008f);
         hideAt = Time.time + ReadingTime(words);
+        hiding = false;
         placed = level > 0;
         root.gameObject.SetActive(true);
         return true;
+    }
+
+    /// Fades it out now, Held or not, until the next Say.
+    public void Hide()
+    {
+        hideAt = -1;
+        hiding = true;
     }
 
     /// Where it shows this frame: above `head` (her out) or the orb.
@@ -121,7 +165,7 @@ public class ZrAvatarSay : MonoBehaviour
     {
         if (root == null || !Showing)
             return;
-        if (Held)
+        if (Held && !hiding)
             hideAt = Mathf.Max(hideAt, Time.time + HoldAfter);
         bool on = Time.time < hideAt;
         level = Mathf.MoveTowards(level, on ? 1 : 0, Time.deltaTime / (on ? FadeIn : FadeOut));
@@ -153,6 +197,15 @@ public class ZrAvatarSay : MonoBehaviour
         var l = Letters;
         l.a = level;
         text.color = l;
+        // A wave of light along the dots, left to right, while she thinks; once she stops they settle dim.
+        if (dotted)
+            for (int i = 0; i < dots.Length; i++)
+            {
+                float wave = Dots ? Mathf.Max(0, Mathf.Sin((Time.time * DotWave - i * 0.22f) * 2 * Mathf.PI)) : 0;
+                var c = Hot;
+                c.a = level * (DotDim + (1 - DotDim) * wave * wave);
+                dots[i].color = c;
+            }
     }
 
     void OnDestroy()

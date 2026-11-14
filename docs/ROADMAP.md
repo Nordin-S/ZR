@@ -1117,6 +1117,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     (2026-11-14, Listening (the spec's Listening, the user's pick): hold left X or make the phone sign and talk to
     her; whisper base.en on the laptop's CPU (~1 s), the words to her session first, her answer aloud. The user:
     "works awesome". Swedish waits for a multilingual model and voice; A11 for the final pass.)
+    (2026-11-14, while she thinks (the user's ask): once her session has their words, her card shows them over three
+    dots a wave of light runs along, her eyes pulse; past ~1 s without her answer she says a short acknowledgement
+    ("Mm-hm.", "One moment."), another at ~9 s, her answer cutting either off. With her voice heard, her answers are
+    spoken only, not on the card (the user's call); the card shows them if her voice is off or doesn't come in 2 s.
+    The user: "working", the bigger dots and voice-only answers not yet seen.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

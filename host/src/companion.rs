@@ -115,7 +115,39 @@ pub struct Companions {
     hearing: HashMap<u32, Vec<u8>>,
     /// What the user said that went to iris's session, by event, until it is given to her or isn't.
     heard: std::collections::HashSet<i64>,
+    /// The user's words she was given and hasn't answered yet: their event, when she got them, how many
+    /// acknowledgements she has said for them.
+    awaiting: Option<(i64, std::time::Instant, usize)>,
+    /// The last acknowledgement said, so the next is another; their ids, in a space of their own.
+    last_ack: usize,
+    next_ack: i64,
 }
+
+/// What iris says while she thinks over what the user said (the user's call, 2026-11-14: not left wondering whether
+/// it worked): fitting whatever was said or asked, so nothing in them answers it. The first if her answer hasn't begun
+/// ACK_AFTER after she got the words; one more if she's still at work STILL_AFTER after.
+const ACKS: [&str; 6] = [
+    "Mm-hm.",
+    "One moment.",
+    "Let me think.",
+    "Okay, give me a second.",
+    "Hmm, let me see.",
+    "Got it, one moment.",
+];
+const STILL: [&str; 4] = [
+    "Still on it.",
+    "Almost there.",
+    "Bear with me a moment.",
+    "Just a little longer.",
+];
+const ACK_AFTER: std::time::Duration = std::time::Duration::from_millis(1000);
+const STILL_AFTER: std::time::Duration = std::time::Duration::from_secs(9);
+/// Past this, or her turn over without a word, she isn't about to answer: the headset stops showing her thinking.
+const THINK_MOST: std::time::Duration = std::time::Duration::from_secs(45);
+/// Her turn may read as over for a poll before her answer lands; she's taken to be done only after this.
+const THINK_DONE_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+/// Acknowledgements' ids for her voice, apart from the events'.
+const ACK_IDS: i64 = 1 << 40;
 
 /// The most says kept for their voice: a plan's say steps the headset never reaches mustn't pile up.
 const SPOKEN_MOST: usize = 64;
@@ -178,6 +210,9 @@ impl Companions {
             can_hear: false,
             hearing: HashMap::new(),
             heard: std::collections::HashSet::new(),
+            awaiting: None,
+            last_ack: usize::MAX,
+            next_ack: ACK_IDS,
         };
         for who in COMPANIONS {
             if let Some(m) = c
@@ -360,6 +395,64 @@ impl Companions {
         );
     }
 
+    /// Every few tenths of a second (`acknowledge`): while iris thinks over what the user said and hasn't answered, an
+    /// acknowledgement in her voice when one is due, and the end of her thinking once she's done without a word.
+    pub fn ack_tick(&mut self, now: std::time::Instant) {
+        let Some((event, since, said)) = self.awaiting else {
+            return;
+        };
+        let after = now.duration_since(since);
+        let done = after > THINK_MOST
+            || after > THINK_DONE_AFTER && !matches!(self.session, herdr::State::Working);
+        if done {
+            self.awaiting = None;
+            self.broadcast(json!({"type": "thought", "companion": IRIS, "id": event}).to_string());
+            return;
+        }
+        let pick = match said {
+            0 if after >= ACK_AFTER => &ACKS[..],
+            1 if after >= STILL_AFTER => &STILL[..],
+            _ => return,
+        };
+        // Another than last time; from the clock, as it needn't be more random than that.
+        let mut i = (monotonic_ns() / 1_000_000) as usize % pick.len();
+        if pick.len() > 1 && i == self.last_ack {
+            i = (i + 1) % pick.len();
+        }
+        self.last_ack = i;
+        let text = pick[i];
+        self.awaiting = Some((event, since, said + 1));
+        self.next_ack += 1;
+        let id = self.next_ack;
+        println!("listen: iris acknowledges {event}: {text}");
+        self.broadcast(
+            json!({"type": "ack", "companion": IRIS, "id": id, "text": text}).to_string(),
+        );
+        if let Some(v) = self.voice.as_mut().filter(|v| v.up()) {
+            let _ = v.speak(id, 0, text);
+        }
+    }
+
+    /// iris answered what the user said (a say or a plan): no acknowledgement after it, and how long it took and how
+    /// many she said on the user's words' event.
+    fn answered(&mut self) {
+        if let Some((event, since, acks)) = self.awaiting.take() {
+            let ms = since.elapsed().as_millis();
+            self.note(event, json!({"answered_ms": ms, "acks": acks}));
+        }
+    }
+
+    /// The acknowledgements' clock, on a thread of its own.
+    pub fn acknowledge(shared: &Shared) {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                shared.lock().unwrap().ack_tick(std::time::Instant::now());
+            }
+        });
+    }
+
     /// What became of the user's words (herdr.rs): given to her, or not, which the headset hears.
     pub fn heard_fate(&mut self, event: i64, fate: &herdr::Fate) {
         if !self.heard.remove(&event) {
@@ -367,6 +460,7 @@ impl Companions {
         }
         let m = match fate {
             herdr::Fate::Sent => {
+                self.awaiting = Some((event, std::time::Instant::now(), 0));
                 json!({"type": "heard", "companion": IRIS, "id": event, "given": true})
             }
             herdr::Fate::Digest(why) => json!({"type": "heard", "companion": IRIS, "id": event,
@@ -812,6 +906,7 @@ impl Companions {
     /// iris says `text` (`companion_say`, checked by plan.rs and scene.rs): logged, as what she said is on record for
     /// the digest and A6, and sent to the headset, which shows it by her head and says when (A5).
     pub fn say(&mut self, text: &str) -> anyhow::Result<i64> {
+        self.answered();
         if self.subscribers.is_empty() {
             anyhow::bail!("no headset connected");
         }
@@ -874,6 +969,7 @@ impl Companions {
             let sent = monotonic_ns();
             c.plans.insert(id, (sent, Some(tx)));
             if who == IRIS {
+                c.answered();
                 for (i, s) in steps.iter().enumerate() {
                     if let (Some("say"), Some(text)) = (s["intent"].as_str(), s["text"].as_str()) {
                         c.may_speak(id, i as u16 + 1, text);
@@ -1673,6 +1769,71 @@ mod tests {
         let said = log.iter().find(|e| e["id"] == id).unwrap();
         assert_eq!(said["kind"], "say");
         assert!(said["outcome"]["shown_ms"].is_number(), "{said}");
+    }
+
+    #[test]
+    fn while_she_thinks_she_acknowledges_once_then_once_more_and_stops_at_her_answer() {
+        use std::time::Duration;
+        let mut c = memory();
+        let (_, rx) = c.subscribe();
+        let heard_voice = voice::Heard::default();
+        c.voice = Some(voice::Voice::to(Box::new(heard_voice.clone())));
+        let her = json!({"type": "state", "companion": IRIS, "kind": "avatar", "name": "iris", "updated": 1,
+                         "state": {"behaviour": "watch", "present": true}});
+        c.headset(&her.to_string()).unwrap();
+        let of = |rx: &Receiver<String>, kind: &str| -> Vec<Value> {
+            rx.try_iter()
+                .map(|m| serde_json::from_str::<Value>(&m).unwrap())
+                .filter(|m| m["type"] == kind)
+                .collect()
+        };
+        let event = c
+            .log("user", "heard", &json!({"text": "what are you?"}))
+            .unwrap();
+        c.heard.insert(event);
+        c.session = herdr::State::Working;
+        c.heard_fate(event, &herdr::Fate::Sent);
+        let t0 = c.awaiting.unwrap().1;
+        c.ack_tick(t0 + Duration::from_millis(500));
+        assert!(
+            of(&rx, "ack").is_empty(),
+            "not at once: her answer may be quick"
+        );
+        c.ack_tick(t0 + Duration::from_millis(1100));
+        let first = of(&rx, "ack");
+        assert_eq!(first.len(), 1);
+        assert!(ACKS.contains(&first[0]["text"].as_str().unwrap()));
+        assert!(first[0]["id"].as_i64().unwrap() > ACK_IDS);
+        assert_eq!(
+            String::from_utf8(heard_voice.0.lock().unwrap().clone())
+                .unwrap()
+                .lines()
+                .count(),
+            1,
+            "spoken"
+        );
+        c.ack_tick(t0 + Duration::from_secs(5));
+        assert!(of(&rx, "ack").is_empty());
+        c.ack_tick(t0 + Duration::from_secs(10));
+        assert!(STILL.contains(&of(&rx, "ack")[0]["text"].as_str().unwrap()));
+        c.ack_tick(t0 + Duration::from_secs(20));
+        assert!(of(&rx, "ack").is_empty(), "two at most");
+        c.say("I'm iris.").unwrap();
+        c.ack_tick(t0 + Duration::from_secs(21));
+        assert!(of(&rx, "thought").is_empty() && c.awaiting.is_none());
+        let (log, _) = c.events(None, None, 10).unwrap();
+        let e = log.iter().find(|e| e["id"] == event).unwrap();
+        assert_eq!(e["outcome"]["acks"], 2, "{e}");
+
+        // Done without a word: her thinking ends once her turn is over.
+        c.heard.insert(event);
+        c.heard_fate(event, &herdr::Fate::Sent);
+        c.session = herdr::State::Done;
+        let t1 = c.awaiting.unwrap().1;
+        c.ack_tick(t1 + Duration::from_secs(2));
+        assert!(of(&rx, "thought").is_empty(), "a poll late");
+        c.ack_tick(t1 + Duration::from_secs(4));
+        assert_eq!(of(&rx, "thought")[0]["id"], event);
     }
 
     #[test]
