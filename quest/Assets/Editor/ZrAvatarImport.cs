@@ -110,10 +110,22 @@ public static class ZrAvatarImport
             behaviour = root.AddComponent<ZrAvatar>();
         behaviour.rez = AssetDatabase.LoadAssetAtPath<AudioClip>(Dir + "rez.wav");
         behaviour.derez = AssetDatabase.LoadAssetAtPath<AudioClip>(Dir + "derez.wav");
+        // The light she leaves on the deck as she glides (ZrAvatar, slice 4): her lines' amber, additive.
+        var trail = AssetDatabase.LoadAssetAtPath<Material>(Dir + "Trail.mat");
+        if (trail == null)
+        {
+            trail = new Material(Shader.Find("zr/Streak"));
+            AssetDatabase.CreateAsset(trail, Dir + "Trail.mat");
+        }
+        trail.shader = Shader.Find("zr/Streak");
+        trail.SetColor("_Color", new Color(1f, 0.62f, 0.28f));
+        EditorUtility.SetDirty(trail);
+        behaviour.trail = trail;
+        string floating = FloatLayer(controller, animator);
         var head = animator.GetBoneTransform(HumanBodyBones.Head);
         var uv1 = new System.Collections.Generic.List<Vector2>();
         skin.sharedMesh.GetUVs(1, uv1);
-        string done = $"iris: clips {clipNames}; heart distances {(uv1.Count > 0 ? $"0-{uv1.Max(u => u.x):F2} m" : "missing")}; avatar valid {avatar != null && avatar.isValid}, human {avatar != null && avatar.isHuman}, " +
+        string done = $"iris: clips {clipNames}; {floating}; heart distances {(uv1.Count > 0 ? $"0-{uv1.Max(u => u.x):F2} m" : "missing")}; avatar valid {avatar != null && avatar.isValid}, human {avatar != null && avatar.isHuman}, " +
                       $"{human.Length} bones mapped; {skin.sharedMesh.vertexCount} vertices, " +
                       $"{skin.sharedMesh.triangles.Length / 3} triangles, {skin.bones.Length} bones, size {skin.sharedMesh.bounds.size}; " +
                       $"head at {(head != null ? head.position.ToString("F3") : "none")}, facing {root.transform.forward:F2}";
@@ -213,6 +225,102 @@ public static class ZrAvatarImport
         layers[0].iKPass = true;
         controller.layers = layers;
         return controller;
+    }
+
+    // Her floating pose as she glides (the user's reference, 2026-11-14: legs together and hanging, one knee soft, feet
+    // pointed, arms down a little out, hands loosely closed): Humanoid muscles (-1 to 1) set by eye against it in the
+    // editor. On her rig Upper Leg Front-Back rises toward the back, straight down about 0.2; Foot Up-Down 1 points the
+    // foot. Every finger's Stretched muscles at Fist.
+    static readonly (string muscle, float value)[] Float =
+    {
+        ("Left Upper Leg Front-Back", 0.22f), ("Right Upper Leg Front-Back", 0.12f),
+        ("Left Upper Leg In-Out", -0.02f), ("Right Upper Leg In-Out", -0.02f),
+        ("Left Upper Leg Twist In-Out", 0), ("Right Upper Leg Twist In-Out", 0),
+        ("Left Lower Leg Stretch", 1), ("Right Lower Leg Stretch", 0.55f),
+        ("Left Foot Up-Down", 1), ("Right Foot Up-Down", 1),
+        ("Left Toes Up-Down", 0.3f), ("Right Toes Up-Down", 0.3f),
+        ("Left Arm Down-Up", -0.65f), ("Right Arm Down-Up", -0.65f),
+        ("Left Arm Front-Back", 0.1f), ("Right Arm Front-Back", 0.1f),
+        ("Left Forearm Stretch", 0.85f), ("Right Forearm Stretch", 0.85f),
+    };
+    const float Fist = -0.7f;
+
+    /// The floating pose as a clip on a second layer, over her legs, arms and hands only (her body and head keep her
+    /// idle, so she still breathes and looks about), its weight ZrAvatar's as she rises. Made from a frame of her idle
+    /// with Float's muscles set. A layer rather than setting the pose from a script each frame: HumanPoseHandler's
+    /// SetHumanPose on the lifted body carried her hips up with every frame, hundreds of metres into the sky
+    /// (2026-11-14).
+    static string FloatLayer(AnimatorController controller, Animator animator)
+    {
+        var idle = controller.animationClips.First(c => c.name == "idle");
+        AnimationMode.StartAnimationMode();
+        AnimationMode.BeginSampling();
+        AnimationMode.SampleAnimationClip(animator.gameObject, idle, 2);
+        AnimationMode.EndSampling();
+        var handler = new HumanPoseHandler(animator.avatar, animator.transform);
+        var pose = new HumanPose();
+        handler.GetHumanPose(ref pose);
+        handler.Dispose();
+        AnimationMode.StopAnimationMode();
+
+        var clip = new AnimationClip { name = "float" };
+        var names = HumanTrait.MuscleName;
+        int set = 0;
+        for (int i = 0; i < names.Length; i++)
+        {
+            float v = pose.muscles[i];
+            if (names[i].EndsWith("Stretched"))
+                v = Fist;
+            foreach (var f in Float)
+                if (names[i] == f.muscle)
+                {
+                    v = f.value;
+                    set++;
+                }
+            var curve = AnimationCurve.Constant(0, 1, v);
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), Curve(names[i])), curve);
+        }
+        // The idle frame's body too, though the layer's mask leaves the body to her idle: so the clip shows her whole
+        // when played or previewed on its own.
+        var body = new[] { ("RootT.x", pose.bodyPosition.x), ("RootT.y", pose.bodyPosition.y), ("RootT.z", pose.bodyPosition.z),
+                           ("RootQ.x", pose.bodyRotation.x), ("RootQ.y", pose.bodyRotation.y), ("RootQ.z", pose.bodyRotation.z),
+                           ("RootQ.w", pose.bodyRotation.w) };
+        foreach (var (name, v) in body)
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), name), AnimationCurve.Constant(0, 1, v));
+        var settings = AnimationUtility.GetAnimationClipSettings(clip);
+        settings.loopTime = true;
+        AnimationUtility.SetAnimationClipSettings(clip, settings);
+        AssetDatabase.DeleteAsset(Dir + "Float.anim");
+        AssetDatabase.CreateAsset(clip, Dir + "Float.anim");
+
+        var mask = new AvatarMask();
+        for (var part = AvatarMaskBodyPart.Root; part < AvatarMaskBodyPart.LastBodyPart; part++)
+            mask.SetHumanoidBodyPartActive(part, part == AvatarMaskBodyPart.LeftLeg || part == AvatarMaskBodyPart.RightLeg ||
+                                                 part == AvatarMaskBodyPart.LeftArm || part == AvatarMaskBodyPart.RightArm ||
+                                                 part == AvatarMaskBodyPart.LeftFingers || part == AvatarMaskBodyPart.RightFingers);
+        AssetDatabase.DeleteAsset(Dir + "Float.mask");
+        AssetDatabase.CreateAsset(mask, Dir + "Float.mask");
+        controller.AddLayer("float");
+        var layers = controller.layers;
+        var layer = layers[layers.Length - 1];
+        layer.avatarMask = mask;
+        layer.blendingMode = AnimatorLayerBlendingMode.Override;
+        layer.defaultWeight = 0;
+        layer.stateMachine.defaultState = layer.stateMachine.AddState("float");
+        layer.stateMachine.defaultState.motion = clip;
+        controller.layers = layers;
+        AssetDatabase.SaveAssets();
+        return $"float: {set} of {Float.Length} muscles set";
+    }
+
+    // A muscle's name as a clip's curve has it: the fingers' are "LeftHand.Index.1 Stretched", "LeftHand.Thumb.Spread".
+    static string Curve(string muscle)
+    {
+        var w = muscle.Split(' ');
+        if (w.Length >= 3 && (w[0] == "Left" || w[0] == "Right") &&
+            new[] { "Thumb", "Index", "Middle", "Ring", "Little" }.Contains(w[1]))
+            return w.Length == 3 ? $"{w[0]}Hand.{w[1]}.{w[2]}" : $"{w[0]}Hand.{w[1]}.{w[2]} {w[3]}";
+        return muscle;
     }
 
     static ModelImporterClipAnimation Baked(ModelImporterClipAnimation c)

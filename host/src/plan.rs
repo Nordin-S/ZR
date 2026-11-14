@@ -5,12 +5,14 @@
 //!
 //! iris's plans (avatar spec, Claude in the loop) take her own steps: behave `out` or `in` (no seconds: done when she
 //! is whole, or in), go_to the user or a window's panel, look_at, wait; no emote, as she has no sounds of her own.
-//! Any step but `in` brings her out first. Pointing, gestures and `say` come with slices 4 and 5.
+//! Any step but `in` brings her out first. Since slice 4 she also points (`point_at` a window's panel at `u`, `v`,
+//! 0-1 from its top left, or the pet), makes a gesture (`gesture`: wave, nod, shrug, or look, a hand shading her
+//! eyes) and looks at the pet; `say` comes with slice 5.
 
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
-use crate::small::{BEHAVIOURS, EMOTES, IRIS_BEHAVIOURS};
+use crate::small::{BEHAVIOURS, EMOTES, IRIS_BEHAVIOURS, IRIS_GESTURES};
 
 /// Steps a plan may hold, and its expiry in seconds (spec: the next 5-15 s).
 pub const MOST_STEPS: usize = 5;
@@ -21,6 +23,9 @@ pub const DEFAULT_SECONDS: i64 = 10;
 pub const TARGETS: [&str; 3] = ["user", "rail", "window"];
 /// Where iris goes: to the user, or by a window's panel (she has no walk to the rail).
 pub const IRIS_GO: [&str; 2] = ["user", "window"];
+/// What iris looks at, and points at (a window at u, v, or the pet).
+pub const IRIS_LOOK: [&str; 4] = ["user", "rail", "window", "pet"];
+pub const IRIS_POINT: [&str; 2] = ["window", "pet"];
 
 /// The steps as the headset takes them for the pet, or for iris, each with only its own fields, and the windows they
 /// name (which must be on a panel: the caller checks).
@@ -67,8 +72,30 @@ pub fn steps(given: &Value, iris: bool) -> anyhow::Result<(Vec<Value>, Vec<u64>)
                 json!({"behaviour": one_of("behaviour", &IRIS_BEHAVIOURS).map_err(at)?})
             }
             "emote" if iris => {
-                bail!("step {i}: iris has no emotes: go_to, look_at, behave or wait")
+                bail!(
+                    "step {i}: iris has no emotes: go_to, look_at, point_at, gesture, behave or wait"
+                )
             }
+            "look_at" if iris => {
+                let mut v = target(&IRIS_LOOK).map_err(at)?;
+                v["seconds"] = json!(seconds().map_err(at)?);
+                v
+            }
+            "point_at" if iris => {
+                let mut v = target(&IRIS_POINT).map_err(at)?;
+                if v["target"] == "window" {
+                    for k in ["u", "v"] {
+                        let x = s[k]
+                            .as_f64()
+                            .filter(|x| (0.0..=1.0).contains(x))
+                            .with_context(|| format!("point_at a window: {k}, 0-1"))
+                            .map_err(at)?;
+                        v[k] = json!(x);
+                    }
+                }
+                v
+            }
+            "gesture" if iris => json!({"gesture": one_of("gesture", &IRIS_GESTURES).map_err(at)?}),
             "go_to" => target(&TARGETS).map_err(at)?,
             "look_at" => {
                 let mut v = target(&TARGETS).map_err(at)?;
@@ -81,6 +108,9 @@ pub fn steps(given: &Value, iris: bool) -> anyhow::Result<(Vec<Value>, Vec<u64>)
             }),
             "emote" => json!({"emote": one_of("emote", &EMOTES).map_err(at)?}),
             "wait" => json!({"seconds": seconds().map_err(at)?}),
+            other if iris => bail!(
+                "step {i}: intent {other:?}: go_to, look_at, point_at, gesture, behave or wait"
+            ),
             other => {
                 bail!("step {i}: intent {other:?}: go_to, look_at, behave, emote or wait")
             }
@@ -167,9 +197,31 @@ mod tests {
             json!([{"intent": "emote", "emote": "chirp"}]),
             json!([{"intent": "go_to", "target": "rail"}]),
             json!([{"intent": "behave", "behaviour": "sleep", "seconds": 3}]),
+            json!([{"intent": "point_at", "target": "window", "window": 7}]),
+            json!([{"intent": "point_at", "target": "window", "window": 7, "u": 1.5, "v": 0.5}]),
+            json!([{"intent": "point_at", "target": "user"}]),
+            json!([{"intent": "gesture", "gesture": "tail_wag"}]),
         ] {
             assert!(steps(&bad, true).is_err(), "{bad}");
         }
+        let (s, w) = steps(
+            &json!([
+                {"intent": "point_at", "target": "window", "window": 3, "u": 0.25, "v": 0.5, "seconds": 2},
+                {"intent": "point_at", "target": "pet"},
+                {"intent": "gesture", "gesture": "nod"},
+                {"intent": "look_at", "target": "pet", "seconds": 2},
+            ]),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            s[0],
+            json!({"intent": "point_at", "target": "window", "window": 3, "u": 0.25, "v": 0.5})
+        );
+        assert_eq!(s[1], json!({"intent": "point_at", "target": "pet"}));
+        assert_eq!(s[2], json!({"intent": "gesture", "gesture": "nod"}));
+        assert_eq!(w, [3]);
+        assert!(steps(&json!([{"intent": "gesture", "gesture": "wave"}]), false).is_err());
         assert!(steps(&json!([{"intent": "behave", "behaviour": "out"}]), false).is_err());
     }
 }

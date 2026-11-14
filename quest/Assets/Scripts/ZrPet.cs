@@ -120,6 +120,10 @@ public class ZrPet : MonoBehaviour
     enum Posture { Stand, Sit, Lie, Sleep }
 
     ZrPetMind mind = new ZrPetMind();
+
+    /// What it is doing, and where its head is: what iris glances at and points to (avatar spec, slice 4).
+    public string Doing => mind.Current.ToString();
+    public Vector3 Head => head != null ? head.position : transform.position + Vector3.up * (kind != null ? kind.height : 0.4f);
     OVRCameraRig rig;
     ZrDesktop desktop;
     ZrWalkArea area;

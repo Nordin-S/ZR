@@ -88,10 +88,11 @@ any humanoid clip on any humanoid avatar, so clips need no per-rig retargeting:
   where the pose comes back round. The walk from Quaternius' Universal Animation Library (CC0, through Blender:
   `art/avatar/mocap.py`), as the free capture has no plain walk. Changed 2026-11-13: the CMU idle, then the library's
   own idles, looked poor to the user (the library's read as a game's: a wide stance, clenched fists); the capture
-  reads as a person standing. Still missing: turn on the spot, start and stop, nod, beckon, a thinking pose.
+  reads as a person standing. Still missing: beckon, a thinking pose. (The walk is no longer played: she glides,
+  below; nor turns on the spot, tried from the capture's Turns take in slice 4.)
 - On the headset (`ZrAvatar`): Mecanim with clips switched by inertialization (as the pet); look-at (head and eyes)
-  and the pointing arm by the Animator's own Humanoid IK (`SetLookAtPosition`, `SetIKPosition`), feet held to the
-  floor by its foot IK; walking by the NavMesh the pet uses (agent radius 0.25 m), speed matched to the clip.
+  and the pointing arm by the Animator's own Humanoid IK (`SetLookAtPosition`, `SetIKPosition`); moving by the
+  NavMesh the pet uses, gliding (Behaviour, as built slice 4).
 
 ## Behaviour
 
@@ -142,9 +143,28 @@ mind: Out and Greet above. Out, she rezzes from the core (her hologram builds up
 is being drawn) with a sound, a rising shimmer and a bell as she is whole; in, she dissolves down with the reverse
 (`art/avatar/audio.py`).
 
+**As built (slice 4, motion, 2026-11-14).** First as specified: a captured walk on the NavMesh at its stride
+(0.85 m/s, measured from a planted foot), and turns on the spot from Rokoko's Turns take, scaled to the angle. On the
+headset the user found them "kinda scary looking... They do not signal artificial intelligence. I was expecting
+prestige, ascended like presence." So she glides: along the fox's NavMesh (corners kept 0.25 m further off the core
+for her width), she rises 0.25 m into a floating pose (the user's reference: legs together and hanging, one knee soft,
+feet pointed, arms down a little out, hands loosely closed), an Animator layer over her legs, arms and hands so her
+idle still breathes in her body, bobbing slowly; she glides at up to 1.5 m/s (0.6 m/s was too slow), easing in and
+out, turning as a whole at up to 180 degrees/s, faces as her place says at the end and settles to her feet; an amber
+streak trails on the deck below her. A turn on the spot under 45 degrees she makes standing. Without a NavMesh she
+still dissolves and rezzes at the place. The pose was first set from a script each frame (HumanPoseHandler), which
+carried her hips hundreds of metres up, glide by glide, so she vanished; a layer replaced it, not yet seen on the
+headset. Pointing (`point_at`, a window at u, v or the fox): she turns so it is 15 degrees to her right, plays the
+captured point with her right arm aimed by IK, and her hand turned after the IK so the index finger lines up (the
+IK goal's own rotation is in the Humanoid's hand frame and aimed 121 degrees off): error p50 0.3-1.3, p95 0.4-1.5
+degrees on the headset, against A4's 3. Gestures (`gesture`): wave, shrug, look (shading her eyes) from the capture,
+and a nod as her look dipping twice (the capture's nods are too slight to cut). At rest she glances at the fox for
+2 s when it starts something new. The small LLM can pick `iris_gesture`. A7's motion waits on the user seeing the
+glide whole.
+
 **Rules in every layer:** her place 1.2-2 m from the user, 30-60° to the side, facing them; never in the line from
-their eyes to the panel they work in, never within 0.6 m of them, never inside the core's ledge; she walks, never
-slides. **Attention:** she looks at the user when they look at her, at what they point at, at the fox when it does
+their eyes to the panel they work in, never within 0.6 m of them, never inside the core's ledge; she glides, never
+walks (changed in slice 4, below: a walk looked "scary", not an AI's presence). **Attention:** she looks at the user when they look at her, at what they point at, at the fox when it does
 something new, otherwise near the user. **Presence** from the `claude` status module, as the orb: working shows in
 her orb's tempo; an error breaks her lines up for a moment; a finding aligns them; with iris's session gone she goes
 in and the orb sleeps.
@@ -217,7 +237,8 @@ Each one tried on the headset before the next begins. Reordered 2026-11-13, when
    A2, A8, A9.
 3. **The stack for two.** Companion ids on the wire and in zr-host, the router's state line, the small LLM's schema
    per kind, the companion tools' `companion` argument. Exit: A10.
-4. **Motion.** The capture clips, walking on the NavMesh, look-at, pointing, gestures. Exit: A7's motion.
+4. **Motion.** The capture clips, gliding on the NavMesh (was walking), look-at, pointing, gestures. Exit: A7's
+   motion.
 5. **iris's own.** `say`, the look from her eyes, presence on her body. Exit: A3, A4, A5, A6.
 
 ## Open questions

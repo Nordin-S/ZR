@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.AI;
 
 /// iris's body in the Hub (avatar spec, The body and Behaviour; slices 1-2): her mind (ZrAvatarMind) picks what she
 /// does five times a second from what this senses, and this carries it out. In the core she costs nothing (renderer and
@@ -7,8 +9,19 @@ using UnityEngine;
 /// What she does, by behaviour: Out, she rezzes at her place; Greet, waves to the user; Rest, idles (now and then her
 /// second idle), looking at them; Watch, the user working a panel, folds her arms and looks at the panel and now and then
 /// at them; Investigate, a desktop event, looks toward its panel or where its toast shows, shading her eyes; Follow,
-/// her place gone bad, and Come, a hand held out to her, take her to a new place (1 m off for Come) by dissolving and
-/// rezzing there, quick, until slice 4 gives her a walk (the spec: she never slides); Leave, she dissolves.
+/// her place gone bad, and Come, a hand held out to her, take her to a new place (1 m off for Come); Leave, she
+/// dissolves where she stands.
+///
+/// Slice 4, motion: she glides to a new place along the fox's NavMesh (its path's corners pushed out to her width from
+/// the core): she rises a quarter metre into a floating pose (her controller's second layer, ZrAvatarImport: legs
+/// together, feet pointed, hands loosely closed; the user's reference), glides there, easing in and out, turning as a whole toward the way she goes and at
+/// the end to face as her place says, and settles back to her feet; a streak of her amber trails on the deck below
+/// her. A captured walk and stepped turns were tried first and looked "scary" on the headset, not an AI's presence;
+/// then a 4 cm glide in her idle at 0.6 m/s didn't sell it, and was too slow (the user, 2026-11-14). A turn on the spot
+/// of under FloatTurn degrees (as to point) she makes standing, lifted only a little. Without a path (no NavMesh) she moves by dissolving and rezzing at the
+/// place, as before. At rest she glances at the fox when it starts something new. Her steps add point_at (a window's panel at u, v, or the fox: she turns so it is a little to her
+/// right and points with her right hand, aimed by IK, the error logged) and gesture (the wave, shrug and look clips;
+/// a nod, her look dipping twice).
 ///
 /// The user calls her out and sends her back with both hands' index fingers and thumbs touching in a triangle, held
 /// toward the core for a moment (the user's gesture, 2026-11-13), or the wrist hub's iris tile (Toggle); a hand held out
@@ -57,10 +70,30 @@ public class ZrAvatar : MonoBehaviour
     // Her state to the host this often (s), as the fox's.
     const float SaveEvery = 5;
     // A step given up (expired) this long (s) past its own seconds when it hasn't ended; the step id of a plan's.
-    const float StepMost = 10;
+    const float StepMost = 10, StepWalk = 15;
     const long PlanStep = -1;
-    // Seconds to rez out and dissolve back in, and each half of a move to a new place.
+    // Seconds to rez out and dissolve back in, and each half of a move to a new place without a path.
     const float RezOut = 1.4f, RezIn = 1f, Blink = 0.4f;
+    // Her glide: how high she rises (m) and in how long (s), her speed (m/s) and how gently she gets up to it and slows
+    // (m/s^2), her turn's fastest (degrees/s) and how gently it starts and stops (degrees/s^2), how near a corner counts
+    // as reached and the end as arrived (m).
+    const float Hover = 0.25f, HoverRise = 0.7f, GlideSpeed = 1.5f, GlideAccel = 1.5f, GlideTurn = 180, TurnAccel = 360,
+                CornerReach = 0.3f, Arrive = 0.03f;
+    // A turn on the spot of more than FloatTurn degrees floats too; less, she rises only Lifted (m). Floating, she bobs
+    // Bob m every BobEvery s.
+    const float FloatTurn = 45, Lifted = 0.03f, Bob = 0.015f, BobEvery = 3.5f;
+    // Her trail: from her feet back to where she was this long ago (s), its width (m), and its brightest.
+    const float TrailLag = 0.7f, TrailWidth = 0.06f, TrailBright = 0.7f;
+    // Her path's corners kept this far (m) from the core's ledge: the fox's NavMesh is cut for its 0.15 m, she is 0.25.
+    const float LedgeClear = 0.25f;
+    // Pointing: the target this many degrees to her right as she turns to it (she points with her right hand); her
+    // finger's aim over the point clip's hold (s from its start), and the act's length.
+    const float PointAside = 15, PointUp = 1.2f, PointHeld = 1.7f, PointDown = 5.8f, PointDone = 6.5f;
+    // The nod: its dips (s each), how many, and how far down (a fraction of the distance to what she looks at).
+    const float NodEach = 0.55f, NodDepth = 0.3f;
+    const int Nods = 2;
+    // How long she glances at the fox when it starts something new, and how near it must be (m).
+    const float Glance = 2, GlanceNear = 8;
     // Seconds between thoughts; a look at her (within AttendDegrees for AttendSeconds) is attention; a headset pause of
     // Pause s or more is the user coming back (as the fox's).
     const float ThinkSeconds = 0.2f, AttendDegrees = 12, AttendSeconds = 1, Pause = 30;
@@ -88,8 +121,36 @@ public class ZrAvatar : MonoBehaviour
     AudioSource sound;
     float drawn;
     float thinkAt;
-    // A move to a new place: dissolving (1), then rezzing at it (2); 0 none.
+    // A move to a new place: without a path, dissolving (1), then rezzing at it (2); gliding (3); 0 none.
     int moving;
+    Vector3 blinkAt;
+    Quaternion blinkFacing;
+    // The glide: along its corners (the next routeAt), then turning to face as asked; her speed, turn rate and height.
+    enum Stride { Glide, Face }
+    Stride stride;
+    readonly List<Vector3> route = new List<Vector3>();
+    int routeAt;
+    Quaternion goalFacing;
+    float speed, turnRate, hover, glidedFrom;
+    bool faced, floats, vanishLogged;
+    readonly NavMeshPath path = new NavMeshPath();
+    // Her trail: its renderer, where she has been lately (time, place), how bright it is now.
+    public Material trail;
+    MeshRenderer trailRenderer;
+    MaterialPropertyBlock trailBlock;
+    readonly Queue<(float t, Vector3 p)> trailed = new Queue<(float, Vector3)>();
+    float trailFade;
+    // Every clip's length.
+    readonly Dictionary<string, float> lengths = new Dictionary<string, float>();
+    // A gesture or point going (its clip, or "nod"), since when, and for how long; the point's target and its errors.
+    string act;
+    float actAt, actFor;
+    Vector3 pointTarget;
+    readonly List<float> pointErrors = new List<float>();
+    // The fox, what it last did, and until when she glances at it.
+    ZrPet pet;
+    string petDoing;
+    float glanceUntil;
     float triangleFor;
     bool triangleArmed = true;
     readonly float[] beckonFor = new float[2];
@@ -140,8 +201,15 @@ public class ZrAvatar : MonoBehaviour
         animator = GetComponentInChildren<Animator>();
         skin = GetComponentInChildren<SkinnedMeshRenderer>();
         block = new MaterialPropertyBlock();
+        pet = FindFirstObjectByType<ZrPet>();
         if (animator != null)
+        {
             look = animator.gameObject.AddComponent<ZrAvatarLook>();
+            foreach (var clip in animator.runtimeAnimatorController.animationClips)
+                lengths[clip.name] = clip.length;
+        }
+        if (trail != null)
+            trailRenderer = Streak(trail);
         if (desktop != null)
             desktop.Companion += FromHost;
         OVRManager.HMDMounted += Mounted;
@@ -244,7 +312,7 @@ public class ZrAvatar : MonoBehaviour
                 ReportIntent(m.id, "refused");
             else
                 BeginStep(new ZrStep { intent = m.intent, target = m.target, behaviour = m.behaviour, window = m.window,
-                                       seconds = m.seconds }, m.id);
+                                       seconds = m.seconds, gesture = m.gesture }, m.id);
         }
         else if (m.type == "plan")
             Plan(m);
@@ -275,7 +343,10 @@ public class ZrAvatar : MonoBehaviour
     {
         bool known = s.intent == "behave" ? s.behaviour == "out" || s.behaviour == "in"
             : s.intent == "go_to" ? s.target == "user" || s.target == "event"
-            : s.intent == "look_at" || s.intent == "wait";
+            : s.intent == "point_at" ? s.target == "event" || s.target == "pet" && pet != null
+            : s.intent == "gesture" ? s.gesture == "nod" || s.gesture != null && lengths.ContainsKey(s.gesture)
+            : s.intent == "look_at" ? s.target != "pet" || pet != null
+            : s.intent == "wait";
         if (!known || !Present())
         {
             ReportIntent(id, "refused");
@@ -288,10 +359,15 @@ public class ZrAvatar : MonoBehaviour
         stepAt = Time.time;
         stepBegan = -1;
         stepMoved = false;
+        // A step's walk or gesture gives way to the new one; Follow's and Come's walks are their own to finish.
+        if (mind.Current == ZrAvatarMind.Behaviour.Intent)
+            Halt();
+        if (act != null)
+            EndAct();
         mind.Ask(s.intent != "behave" ? ZrAvatarMind.Behaviour.Intent
                  : s.behaviour == "out" ? ZrAvatarMind.Behaviour.Out : ZrAvatarMind.Behaviour.Leave);
         thinkAt = 0;
-        Debug.Log($"zr: iris asked {s.intent} {s.target}{s.behaviour} {(s.seconds > 0 ? s.seconds + " s" : "")} " +
+        Debug.Log($"zr: iris asked {s.intent} {s.target}{s.behaviour}{s.gesture} {(s.seconds > 0 ? s.seconds + " s" : "")} " +
                   $"({(id == PlanStep ? $"plan {planId} step {planAt}" : $"intent {id}")})");
         return true;
     }
@@ -317,15 +393,36 @@ public class ZrAvatar : MonoBehaviour
             {
                 stepBegan = Time.time;
                 if (step.intent == "go_to")
+                    Move(eye, b);
+                else if (step.intent == "point_at")
                 {
-                    moving = 1;
-                    Sound(derez, 0.35f);
+                    // Turned so it is a little to her right, then the point (below, once turned).
+                    pointTarget = StepTarget(eye);
+                    Vector3 to = Flat(pointTarget - transform.position);
+                    if (to.sqrMagnitude > 1e-4f)
+                        Go(transform.position, Quaternion.LookRotation(to) * Quaternion.Euler(0, -PointAside, 0));
+                    else
+                        stepMoved = true;
                 }
+                else if (step.intent == "gesture")
+                    Act(step.gesture);
             }
-            if (step.intent == "go_to" ? stepMoved : Time.time - stepBegan >= Mathf.Max(step.seconds, 1))
+            if (step.intent == "point_at" && stepMoved && act == null && moving == 0)
+            {
+                stepMoved = false;
+                pointErrors.Clear();
+                Act("point");
+            }
+            bool over = step.intent == "go_to" ? stepMoved
+                : step.intent == "point_at" || step.intent == "gesture" ? act == null && moving == 0 && Time.time > actAt
+                : Time.time - stepBegan >= Mathf.Max(step.seconds, 1);
+            if (over)
                 outcome = "done";
         }
-        if (outcome == null && Time.time - stepAt > StepMost + step.seconds)
+        // Given up StepMost s past what it should take, counted from when it began (it may wait for her to come out or
+        // finish looking into something): its seconds, its gesture, a walk's StepWalk more.
+        float most = StepMost + step.seconds + (act != null ? actFor : 0) + (step.intent == "go_to" || step.intent == "point_at" ? StepWalk : 0);
+        if (outcome == null && Time.time - (stepBegan >= 0 ? stepBegan : stepAt) > most)
             outcome = "expired";
         if (outcome != null)
             EndStep(outcome);
@@ -372,7 +469,7 @@ public class ZrAvatar : MonoBehaviour
             return false;
         }
         var e = new ZrStep { intent = s.intent, target = s.target == "window" ? "event" : s.target, behaviour = s.behaviour,
-                             window = s.window, seconds = s.seconds };
+                             window = s.window, seconds = s.seconds, gesture = s.gesture, u = s.u, v = s.v };
         if (s.target == "window")
             eventAt = desktop.PanelOf(s.window).transform.position;
         if (!BeginStep(e, PlanStep))
@@ -463,15 +560,19 @@ public class ZrAvatar : MonoBehaviour
         desktop.SendCompanion(JsonUtility.ToJson(r));
     }
 
-    // What a step looks at: the user, the event's or window's panel (else where the event showed), or the deck's edge
-    // beyond her.
+    // What a step looks or points at: the user, the event's or window's panel (else where the event showed; pointing,
+    // the panel's point u, v from its top left), the fox's head, or the deck's edge beyond her.
     Vector3 StepTarget(Vector3 eye)
     {
         if (step.target == "event")
         {
             var panel = desktop != null && step.window != 0 ? desktop.PanelOf(step.window) : null;
+            if (panel != null && step.intent == "point_at")
+                return panel.transform.TransformPoint(new Vector3(step.u - 0.5f, 0.5f - step.v, 0));
             return panel != null ? panel.transform.position : eventAt;
         }
+        if (step.target == "pet" && pet != null)
+            return pet.Head;
         if (step.target == "rail" && area != null)
         {
             Vector3 outward = Flat(transform.position - area.transform.position);
@@ -600,17 +701,20 @@ public class ZrAvatar : MonoBehaviour
         {
             case ZrAvatarMind.Behaviour.Out:
                 if (drawn <= 0)
-                    Place(eye, PlaceDistance);
+                {
+                    Place(eye, PlaceDistance, out var at, out var facing);
+                    transform.SetPositionAndRotation(at, facing);
+                }
                 Sound(rez, 0.8f);
                 break;
             case ZrAvatarMind.Behaviour.Leave:
+                Halt();
                 moving = 0;
                 Sound(derez, 0.8f);
                 break;
             case ZrAvatarMind.Behaviour.Follow:
             case ZrAvatarMind.Behaviour.Come:
-                moving = 1;
-                Sound(derez, 0.35f);
+                Move(eye, b);
                 break;
         }
     }
@@ -631,15 +735,21 @@ public class ZrAvatar : MonoBehaviour
     {
         var b = mind.Current;
         float dt = Time.deltaTime;
+        // A move belongs to Follow, Come or a step; anything else that wins stops her where she is.
+        if (moving != 0 && b != ZrAvatarMind.Behaviour.Follow && b != ZrAvatarMind.Behaviour.Come &&
+            b != ZrAvatarMind.Behaviour.Intent)
+        {
+            if (moving == 1)
+                transform.SetPositionAndRotation(blinkAt, blinkFacing);
+            Halt();
+            moving = 0;
+        }
         if (moving == 1)
         {
             drawn = Mathf.MoveTowards(drawn, 0, dt / Blink);
             if (drawn <= 0)
             {
-                var by = b == ZrAvatarMind.Behaviour.Intent && step != null && step.target == "event" && desktop != null
-                    ? desktop.PanelOf(step.window) : null;
-                Place(eye, b == ZrAvatarMind.Behaviour.Come || b == ZrAvatarMind.Behaviour.Intent && by == null
-                          ? ComeDistance : PlaceDistance, by);
+                transform.SetPositionAndRotation(blinkAt, blinkFacing);
                 moving = 2;
                 Sound(rez, 0.35f);
             }
@@ -648,15 +758,10 @@ public class ZrAvatar : MonoBehaviour
         {
             drawn = Mathf.MoveTowards(drawn, 1, dt / Blink);
             if (drawn >= 1)
-            {
-                moving = 0;
-                // A step's move is the step's to end (StepTick).
-                if (b == ZrAvatarMind.Behaviour.Intent)
-                    stepMoved = true;
-                else
-                    mind.Finished(b);
-            }
+                Arrived(b);
         }
+        else if (moving == 3)
+            Glide(b, dt);
         else
         {
             float to = mind.IsOut ? 1 : 0;
@@ -668,40 +773,330 @@ public class ZrAvatar : MonoBehaviour
             }
         }
         Apply();
+        Lift(dt);
         if (drawn <= 0 || animator == null)
             return;
 
         // The clip for what she does; the gestures play once and hand back to her idle by themselves. At rest, now and
-        // then a loop of her second idle.
+        // then a loop of her second idle. Gliding, her idle (Glide); a step's gesture or point, the
+        // act.
         b = mind.Current;
+        if (act != null && Time.time - actAt >= actFor)
+            EndAct();
         if (playing == "idle2" && Time.time >= idleShiftAt + Idle2For)
             idleShiftAt = Time.time + Idle2Every * Random.Range(0.7f, 1.4f);
-        string want = b switch
+        if (moving != 3)
         {
-            ZrAvatarMind.Behaviour.Watch => "fold_arms",
-            ZrAvatarMind.Behaviour.Greet => "wave",
-            ZrAvatarMind.Behaviour.Investigate => "look",
-            _ => Time.time >= idleShiftAt ? "idle2" : "idle",
-        };
-        if (want != playing)
-        {
-            animator.CrossFadeInFixedTime(want, 0.6f);
-            playing = want;
+            string want = act != null && act != "nod" ? act : b switch
+            {
+                ZrAvatarMind.Behaviour.Watch => "fold_arms",
+                ZrAvatarMind.Behaviour.Greet => "wave",
+                ZrAvatarMind.Behaviour.Investigate => "look",
+                _ => Time.time >= idleShiftAt ? "idle2" : "idle",
+            };
+            Play(want, 0.6f);
         }
         if (b == ZrAvatarMind.Behaviour.Greet && mind.Since >= WaveFor || b == ZrAvatarMind.Behaviour.Investigate && mind.Since >= LookFor)
             mind.Finished(b);
 
-        // Where she looks: the user, the panel they work (and now and then them), or the event.
-        var panel = WorkingPanel();
-        Vector3 at = b switch
+        // At rest, a glance at the fox when it starts something new near her.
+        if (pet != null && pet.isActiveAndEnabled && pet.Doing != petDoing)
         {
-            ZrAvatarMind.Behaviour.Investigate => eventAt,
-            ZrAvatarMind.Behaviour.Intent when step != null && step.intent == "look_at" => StepTarget(eye),
-            ZrAvatarMind.Behaviour.Watch when panel != null && Mathf.Repeat(Time.time, 9) < 6.5f => panel.transform.position,
-            _ => eye,
-        };
+            if (petDoing != null && b == ZrAvatarMind.Behaviour.Rest && moving == 0 &&
+                Flat(pet.transform.position - transform.position).magnitude < GlanceNear)
+                glanceUntil = Time.time + Glance;
+            petDoing = pet.Doing;
+        }
+
+        // Where she looks: walking, where she goes; the user, the panel they work (and now and then them), the event,
+        // what a step looks or points at, or the fox for a glance.
+        var panel = WorkingPanel();
+        Vector3 head = transform.position + Vector3.up * 1.55f;
+        Vector3 at = moving == 3 && stride == Stride.Glide && route.Count > 0
+            ? route[Mathf.Min(routeAt, route.Count - 1)] + Vector3.up * 1.4f
+            : act == "point" ? pointTarget
+            : act == "look" ? head + transform.forward * 5
+            : b switch
+            {
+                ZrAvatarMind.Behaviour.Investigate => eventAt,
+                ZrAvatarMind.Behaviour.Intent when step != null && step.intent == "look_at" => StepTarget(eye),
+                ZrAvatarMind.Behaviour.Watch when panel != null && Mathf.Repeat(Time.time, 9) < 6.5f => panel.transform.position,
+                ZrAvatarMind.Behaviour.Rest when Time.time < glanceUntil && pet != null => pet.Head,
+                _ => eye,
+            };
         look.target = look.weight <= 0 ? at : Vector3.Lerp(look.target, at, 1 - Mathf.Exp(-dt / 0.3f));
+        // The nod: what she looks at dips and comes back up, twice.
+        float nod = act == "nod" ? Time.time - actAt : -1;
+        if (nod >= 0 && nod < NodEach * Nods)
+            look.target = at + Vector3.down * Vector3.Distance(head, at) * NodDepth * Mathf.Sin(Mathf.PI * nod / NodEach % Mathf.PI);
         look.weight = Mathf.MoveTowards(look.weight, drawn >= 1 ? 1 : 0, dt);
+        // The point: the arm aimed over the clip's hold, eased in and out with it.
+        float p = act == "point" ? Time.time - actAt : -1;
+        look.pointAt = pointTarget;
+        look.point = p < 0 ? 0 : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(PointUp, PointHeld, p)) *
+                                 (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(PointDown, PointDone - 0.2f, p)));
+    }
+
+    void LateUpdate()
+    {
+        // Seen on the headset (2026-11-14): gone whole while floating, her trail still there; her hips had climbed
+        // hundreds of metres, carried up by a pose set from a script each frame (now a layer). Logged once a glide if
+        // her hips leave her or she isn't drawn while in the user's view, until the layer is seen to hold.
+        if (animator != null && animator.layerCount > 1 && animator.GetLayerWeight(1) > 0 && !vanishLogged && skin != null && rig != null)
+        {
+            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            Vector3 off = hips != null ? hips.position - transform.position : Vector3.zero;
+            Vector3 v = rig.centerEyeAnchor.InverseTransformPoint(transform.position + Vector3.up * 1.2f);
+            bool inView = v.z > 0.3f && Mathf.Abs(v.x) < v.z && Mathf.Abs(v.y) < v.z;
+            if (float.IsNaN(off.x) || off.magnitude > 2 || inView && !skin.isVisible)
+            {
+                vanishLogged = true;
+                Debug.Log($"zr: iris vanish? hips off {off}, in view {inView}, visible {skin.isVisible}, drawn {drawn:F2}, " +
+                          $"floating {animator.GetLayerWeight(1):F2}, bounds {skin.bounds.center} {skin.bounds.size}");
+            }
+        }
+        if (moving != 3)
+            vanishLogged = false;
+        // The point's aim once fully raised, after the IK has had its frame (A4 later: within 3 degrees).
+        if (act == "point" && look != null && look.point >= 0.99f)
+            pointErrors.Add(look.error);
+    }
+
+    void Play(string clip, float fade)
+    {
+        if (clip == playing)
+            return;
+        animator.CrossFadeInFixedTime(clip, fade, 0, 0);
+        playing = clip;
+    }
+
+    // A gesture or a point, once; the nod is her look's (Carry).
+    void Act(string name)
+    {
+        act = name;
+        actAt = Time.time;
+        actFor = name == "nod" ? NodEach * Nods + 0.2f : name == "point" ? PointDone
+            : name == "look" ? LookFor : lengths.TryGetValue(name, out var l) ? l - 0.3f : 2;
+        if (name != "nod")
+        {
+            playing = null;
+            Play(name, 0.4f);
+        }
+        Debug.Log($"zr: iris {(name == "point" ? "points" : "gesture " + name)}");
+    }
+
+    void EndAct()
+    {
+        if (act == "point" && pointErrors.Count > 0)
+        {
+            pointErrors.Sort();
+            Debug.Log($"zr: iris pointed: error p50 {pointErrors[pointErrors.Count / 2]:F1}, " +
+                      $"p95 {pointErrors[(int)(pointErrors.Count * 0.95f)]:F1} degrees over {pointErrors.Count} frames");
+        }
+        act = null;
+    }
+
+    // To a new place: by her place's rules, beside a panel she was asked to go to, or near the user when called.
+    void Move(Vector3 eye, ZrAvatarMind.Behaviour b)
+    {
+        var by = b == ZrAvatarMind.Behaviour.Intent && step != null && step.target == "event" && desktop != null
+            ? desktop.PanelOf(step.window) : null;
+        Place(eye, b == ZrAvatarMind.Behaviour.Come || b == ZrAvatarMind.Behaviour.Intent && by == null
+                  ? ComeDistance : PlaceDistance, out var at, out var facing, by);
+        Go(at, facing);
+    }
+
+    // Glides to `at` and turns to `facing`: along the NavMesh's path if there is one, else dissolving and rezzing there.
+    void Go(Vector3 at, Quaternion facing)
+    {
+        Halt();
+        goalFacing = facing;
+        route.Clear();
+        routeAt = 0;
+        speed = 0;
+        faced = false;
+        glidedFrom = Time.time;
+        Vector3 from = transform.position;
+        at.y = from.y;
+        stride = Stride.Glide;
+        moving = 3;
+        floats = true;
+        if (Flat(at - from).magnitude < Arrive)
+        {
+            stride = Stride.Face;
+            floats = Quaternion.Angle(transform.rotation, facing) > FloatTurn;
+            return;
+        }
+        if (Flat(at - from).magnitude < CornerReach)
+        {
+            route.Add(at);
+            return;
+        }
+        if (NavMesh.SamplePosition(from, out var a, 1, NavMesh.AllAreas) &&
+            NavMesh.SamplePosition(at, out var z, 1, NavMesh.AllAreas) &&
+            NavMesh.CalculatePath(a.position, z.position, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete)
+        {
+            float length = 0;
+            var corners = path.corners;
+            for (int i = 1; i < corners.Length - 1; i++)
+                route.Add(OffLedge(corners[i], from.y));
+            route.Add(at);
+            Vector3 last = from;
+            foreach (var c in route)
+            {
+                length += Flat(c - last).magnitude;
+                last = c;
+            }
+            Debug.Log($"zr: iris glides {length:F1} m ({route.Count} legs)");
+            return;
+        }
+        Debug.Log("zr: iris has no path, so moves by dissolving");
+        moving = 1;
+        blinkAt = at;
+        blinkFacing = facing;
+        Sound(derez, 0.35f);
+    }
+
+    // A path's corner kept out from the core's ledge by her width.
+    Vector3 OffLedge(Vector3 c, float y)
+    {
+        c.y = y;
+        if (area == null || area.inner <= 0)
+            return c;
+        Vector3 core = area.transform.position;
+        Vector3 off = Flat(c - core);
+        float least = area.inner + LedgeClear + PlaceMargin;
+        if (off.magnitude < least && off.sqrMagnitude > 1e-6f)
+            c = new Vector3(core.x, y, core.z) + off.normalized * least;
+        return c;
+    }
+
+    // Stops a glide where she is; she settles (Carry).
+    void Halt()
+    {
+        speed = turnRate = 0;
+        if (moving == 3)
+            moving = 0;
+    }
+
+    // The glide: risen, along the corners at an easy pace, turning as a whole toward the way she goes; at the end,
+    // turned to face as asked, and settled.
+    void Glide(ZrAvatarMind.Behaviour b, float dt)
+    {
+        // Cut off mid-dissolve by a new move, she comes back whole as she goes.
+        drawn = Mathf.MoveTowards(drawn, 1, dt / Blink);
+        Play("idle", 0.5f);
+        if (stride == Stride.Glide)
+        {
+            Vector3 next = route[routeAt];
+            Vector3 to = Flat(next - transform.position);
+            float left = to.magnitude;
+            for (int i = routeAt + 1; i < route.Count; i++)
+                left += Flat(route[i] - route[i - 1]).magnitude;
+            float angle = to.sqrMagnitude > 1e-6f ? TurnToward(Quaternion.LookRotation(to), dt) : 0;
+            // Off as she rises, slower while the way is still round from her.
+            float most = GlideSpeed * Mathf.Clamp01(Mathf.Cos(angle * Mathf.Deg2Rad)) * Mathf.Clamp01(hover / Hover);
+            speed = Mathf.Min(Mathf.MoveTowards(speed, most, GlideAccel * dt), Mathf.Sqrt(2 * GlideAccel * left) + 0.02f);
+            if (to.sqrMagnitude > 1e-6f)
+                transform.position += to.normalized * Mathf.Min(speed * dt, to.magnitude);
+            if (routeAt < route.Count - 1)
+            {
+                if (to.magnitude < CornerReach)
+                    routeAt++;
+            }
+            else if (Flat(next - transform.position).magnitude < Arrive)
+            {
+                transform.position = new Vector3(next.x, transform.position.y, next.z);
+                speed = 0;
+                stride = Stride.Face;
+            }
+            return;
+        }
+        if (!faced && Mathf.Abs(TurnToward(goalFacing, dt)) < 0.5f && Mathf.Abs(turnRate) < 5)
+        {
+            transform.rotation = goalFacing;
+            faced = true;
+        }
+        if (faced && hover <= 0)
+        {
+            Debug.Log($"zr: iris arrived after {Time.time - glidedFrom:F1} s");
+            Arrived(b);
+        }
+    }
+
+    // Turns her as a whole toward `goal`, the rate easing up and down (never past it); the angle left (degrees).
+    float TurnToward(Quaternion goal, float dt)
+    {
+        float angle = Vector3.SignedAngle(transform.forward, goal * Vector3.forward, Vector3.up);
+        float want = Mathf.Sign(angle) * Mathf.Min(GlideTurn, Mathf.Sqrt(2 * TurnAccel * Mathf.Abs(angle)));
+        turnRate = Mathf.MoveTowards(turnRate, want, TurnAccel * dt);
+        float step = turnRate * dt;
+        if (Mathf.Abs(step) > Mathf.Abs(angle) || Mathf.Sign(step) != Mathf.Sign(angle))
+            step = Mathf.Sign(step) == Mathf.Sign(angle) ? angle : 0;
+        transform.rotation = Quaternion.Euler(0, step, 0) * transform.rotation;
+        return angle - step;
+    }
+
+    // A streak of light on the deck (zr/Streak): one quad the shader lays out between two points, never culled.
+    MeshRenderer Streak(Material material)
+    {
+        var quad = new Mesh { name = "iris trail" };
+        quad.SetVertices(new[] { Vector3.zero, Vector3.zero, Vector3.zero, Vector3.zero });
+        quad.SetUVs(0, new[] { new Vector2(0, -1), new Vector2(0, 1), new Vector2(1, -1), new Vector2(1, 1) });
+        quad.SetTriangles(new[] { 0, 1, 3, 0, 3, 2 }, 0);
+        quad.bounds = new Bounds(Vector3.zero, Vector3.one * 1e5f);
+        var go = new GameObject("Trail");
+        go.transform.SetParent(transform.parent, false);
+        go.AddComponent<MeshFilter>().sharedMesh = quad;
+        var r = go.AddComponent<MeshRenderer>();
+        r.sharedMaterial = material;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        r.enabled = false;
+        return r;
+    }
+
+    // Her height off the deck, and the trail behind her feet, by how fast she goes.
+    void Lift(float dt)
+    {
+        bool up = moving == 3 && !(stride == Stride.Face && faced);
+        float top = floats ? Hover : Lifted;
+        hover = Mathf.MoveTowards(hover, up ? top : 0, Hover * dt / HoverRise);
+        float risen = Mathf.SmoothStep(0, 1, hover / Hover);
+        if (animator != null)
+            animator.transform.localPosition = Vector3.up * (hover + risen * Bob * Mathf.Sin(Time.time * 2 * Mathf.PI / BobEvery));
+        // Her floating pose, the controller's second layer (ZrAvatarImport), taken as she rises.
+        if (animator != null && animator.layerCount > 1)
+            animator.SetLayerWeight(1, risen);
+        if (trailRenderer == null)
+            return;
+        Vector3 feet = transform.position + Vector3.up * 0.01f;
+        trailed.Enqueue((Time.time, feet));
+        while (trailed.Count > 1 && Time.time - trailed.Peek().t > TrailLag)
+            trailed.Dequeue();
+        trailFade = Mathf.MoveTowards(trailFade, moving == 3 ? Mathf.Clamp01(speed / GlideSpeed) : 0, dt * 1.5f);
+        Vector3 tail = trailed.Peek().p;
+        bool shown = trailFade > 0.01f && drawn > 0 && (feet - tail).sqrMagnitude > 1e-4f;
+        trailRenderer.enabled = shown;
+        if (!shown)
+            return;
+        trailBlock ??= new MaterialPropertyBlock();
+        trailBlock.SetVector("_Head", feet);
+        trailBlock.SetVector("_Tail", tail);
+        trailBlock.SetFloat("_Width", TrailWidth);
+        trailBlock.SetFloat("_Fade", trailFade * TrailBright * drawn);
+        trailRenderer.SetPropertyBlock(trailBlock);
+    }
+
+    // The move is over: a step's to end (StepTick), else the behaviour's done. Her place counts from here.
+    void Arrived(ZrAvatarMind.Behaviour b)
+    {
+        moving = 0;
+        placedAt = Time.time;
+        if (b == ZrAvatarMind.Behaviour.Intent)
+            stepMoved = true;
+        else
+            mind.Finished(b);
     }
 
     void Apply()
@@ -712,7 +1107,9 @@ public class ZrAvatar : MonoBehaviour
             skin.enabled = shown;
             skin.GetPropertyBlock(block);
             block.SetFloat(RezId, drawn);
-            block.SetFloat(FeetId, transform.position.y);
+            // Her body's feet, lifted with her as she floats: from her root on the deck, her head went past the rez's
+            // top as she rose (2026-11-14).
+            block.SetFloat(FeetId, animator != null ? animator.transform.position.y : transform.position.y);
             skin.SetPropertyBlock(block);
         }
         if (animator != null && animator.enabled != shown)
@@ -728,15 +1125,15 @@ public class ZrAvatar : MonoBehaviour
     // that breaks fewest of those.
     // `by`, a panel she was asked to go to: the angles from the line to it rather than from where the user faces, and
     // turned between them and it.
-    void Place(Vector3 eye, float distance, ZrStream by = null)
+    void Place(Vector3 eye, float distance, out Vector3 at, out Quaternion facing, ZrStream by = null)
     {
         Vector3 user = eye;
         user.y = transform.position.y;
         Vector3 forward = by != null ? Flat(by.transform.position - eye) : Flat(rig.centerEyeAnchor.forward);
         forward = forward.sqrMagnitude > 1e-4f ? forward.normalized : Vector3.forward;
         var panel = by != null ? by : WorkingPanel();
-        Vector3 at = Vector3.zero;
-        Quaternion facing = transform.rotation;
+        at = transform.position;
+        facing = transform.rotation;
         int fewest = int.MaxValue;
         foreach (float angle in PlaceAngles)
         {
@@ -756,13 +1153,12 @@ public class ZrAvatar : MonoBehaviour
                     break;
             }
         }
-        transform.SetPositionAndRotation(at, facing);
         placedAt = Time.time;
         placedEye = eye;
         placedPanel = panel;
         placedBroken = fewest > 0;
         if (placedBroken)
-            Debug.Log($"zr: iris took a place breaking {fewest} rule(s): {Bad(eye) ?? "none now"}");
+            Debug.Log($"zr: iris took a place breaking {fewest} rule(s)");
     }
 
     // Turned to the user, or with a panel worked, halfway between them and it.

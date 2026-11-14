@@ -132,8 +132,10 @@ first. Desktop events carry none: both companions get them. iris's state is `{"t
 "avatar","name":"iris","state":{"company","curiosity","behaviour","environment","present"},"tracking","updated"}`
 (`present`: her session up), sent every 5 s and on each behaviour change; her behaviour changes, intent and plan
 outcomes are the pet's messages with `"companion":2`. Her intents: `behave` (`behaviour` `out` or `in`, no seconds),
-`go_to` (`target` `user`), `look_at` (`user` or `event`, `seconds`), `wait`; her plan steps the same, with
-targets `user`, `rail` (look only) and `window`, and no `emote`. The small LLM offers her only while her last state
+`go_to` (`target` `user`), `look_at` (`user` or `event`, `seconds`), `gesture` (`gesture` `wave`, `nod`, `shrug` or
+`look`; slice 4), `wait`; her plan steps the same, with targets `user`, `rail` (look only), `window` and `pet` (look
+and point only), plus `point_at` (`target` `window` with `window`, `u`, `v` 0-1 from the panel's top left, or `pet`),
+and no `emote`. The small LLM offers her only while her last state
 says `present`.
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only

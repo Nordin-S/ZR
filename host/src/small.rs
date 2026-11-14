@@ -50,6 +50,8 @@ something with them, and goes back in when they need to work undisturbed.";
 pub const IRIS_TARGETS: [&str; 2] = ["user", "event"];
 /// Her behaviours in a plan's steps (`plan.rs`) and as the headset takes them.
 pub const IRIS_BEHAVIOURS: [&str; 2] = ["out", "in"];
+/// Her gestures (slice 4): captured clips, but the nod, which is her look's.
+pub const IRIS_GESTURES: [&str; 4] = ["wave", "nod", "shrug", "look"];
 
 /// What each can do: fixed, since the schema holds the answer to these whatever the characters say.
 const FOX_CHOICES: &str = "The fox can: go_to: walk to the user, to where the event happened (event), or to the \
@@ -58,7 +60,8 @@ while. emote: a sound (chirp, query, content, sigh) or a gesture (ears_perk, ear
 stretch, look_around). wait: stay where it is.";
 const IRIS_CHOICES: &str = "Or iris answers it instead: iris_out: she comes out of the core. iris_in: she goes \
 back into it. iris_come: she comes to the user. iris_look: she looks at the user or where the event happened \
-(event) for a few seconds. iris_wait: she stays as she is.";
+(event) for a few seconds. iris_gesture: she waves, nods, shrugs or shades her eyes to look (look). iris_wait: she \
+stays as she is.";
 
 /// The system prompt: who each companion is and what it can do; iris only while she can act.
 pub fn persona(fox: &str, iris: Option<&str>) -> String {
@@ -129,6 +132,10 @@ pub fn schema(place: bool, iris: bool) -> Value {
             one("iris_in", json!({})),
             one("iris_come", json!({})),
             one("iris_look", json!({"target": look, "seconds": seconds})),
+            one(
+                "iris_gesture",
+                json!({"gesture": {"type": "string", "enum": IRIS_GESTURES}}),
+            ),
             one("iris_wait", json!({"seconds": seconds})),
         ]);
     }
@@ -166,6 +173,9 @@ pub fn parse(answer: &str, place: bool, iris: bool) -> anyhow::Result<(i64, Valu
                 "look" => {
                     json!({"intent": "look_at", "target": one_of("target", &iris_targets(place))?,
                            "seconds": seconds()?})
+                }
+                "gesture" => {
+                    json!({"intent": "gesture", "gesture": one_of("gesture", &IRIS_GESTURES)?})
                 }
                 "wait" => json!({"intent": "wait", "seconds": seconds()?}),
                 _ => bail!("intent {intent:?} isn't one iris can do"),
@@ -310,6 +320,7 @@ mod tests {
         );
         for bad in [
             r#"{"intent":"iris_sleep"}"#,
+            r#"{"intent":"iris_gesture","gesture":"tail_wag"}"#,
             r#"{"intent":"iris_look","target":"rail","seconds":3}"#,
         ] {
             assert!(parse(bad, true, true).is_err(), "{bad}");
@@ -326,6 +337,10 @@ mod tests {
         assert_eq!(
             parse(r#"{"intent":"iris_come"}"#, true, true).unwrap(),
             (IRIS, json!({"intent": "go_to", "target": "user"}))
+        );
+        assert_eq!(
+            parse(r#"{"intent":"iris_gesture","gesture":"nod"}"#, true, true).unwrap(),
+            (IRIS, json!({"intent": "gesture", "gesture": "nod"}))
         );
         assert!(!schema(true, false).to_string().contains("iris_"));
         assert!(schema(true, true).to_string().contains("iris_"));

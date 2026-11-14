@@ -1096,6 +1096,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     picks who acts. A10: `companion_plan` runs on each, done on the headset; the small LLM's answers all valid but
     p95 1.8 s with both against R3's 1.5 s under a shared GPU, so live events routed `small` fell back to `local`.
     The user accepted the miss for a performance pass. Open: A1's cost, R3 for two, the walk.)
+    (2026-11-14, motion (the spec's slice 4): the captured walk and stepped turns looked "scary" to the user, so she
+    glides on the NavMesh in a floating pose (their reference) at up to 1.5 m/s, a streak on the deck below; pointing
+    (`point_at`, error p95 under 1.5 degrees) and gestures (wave, nod, shrug, look) as plan steps, the small LLM's
+    `iris_gesture`. Open: the glide seen whole after the vanishing fix (a pose layer), A7's motion, A1's cost.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

@@ -316,8 +316,10 @@ fn tools() -> Value {
                 it there (aborted, with the step). The reply says whether it started and how long that took; how \
                 it ended is the plan's outcome in companion_events. A newer plan replaces one going. \
                 iris's steps are her own: behave (behaviour: out of the core or in; no seconds), go_to (the user \
-                or a window's panel: she moves by it, without walking yet), look_at and wait; no emote. Any step \
-                but behave in brings her out first, and a plan for her refuses while her session is down.",
+                or a window's panel: she walks to a place by it), look_at (also the pet), point_at (target window \
+                with window and u, v, 0-1 from the panel's top left; or the pet), gesture (wave, nod, shrug, or \
+                look: a hand shading her eyes) and wait; no emote. Any step but behave in brings her out first, \
+                and a plan for her refuses while her session is down.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -330,9 +332,13 @@ fn tools() -> Value {
                             "type": "object",
                             "properties": {
                                 "intent": { "type": "string",
-                                    "enum": ["go_to", "look_at", "behave", "emote", "wait"] },
-                                "target": { "type": "string", "enum": ["user", "rail", "window"] },
+                                    "enum": ["go_to", "look_at", "point_at", "gesture", "behave", "emote",
+                                        "wait"] },
+                                "target": { "type": "string", "enum": ["user", "rail", "window", "pet"] },
                                 "window": { "type": "integer" },
+                                "u": { "type": "number", "minimum": 0, "maximum": 1 },
+                                "v": { "type": "number", "minimum": 0, "maximum": 1 },
+                                "gesture": { "type": "string", "enum": ["wave", "nod", "shrug", "look"] },
                                 "behaviour": { "type": "string",
                                     "enum": ["rest", "explore", "play", "sleep", "out", "in"] },
                                 "emote": { "type": "string", "enum": ["chirp", "query", "content", "sigh",
