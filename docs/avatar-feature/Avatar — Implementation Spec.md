@@ -214,15 +214,19 @@ and an event routed `small` seen giving iris an intent live; the parsing of her 
 (the user, 2026-11-14). `say`: a plan step (`text`, its step lasting the reading time) and `companion_say` alone;
 zr-host trims it to one line of 1-280 characters and refuses any text holding the title of a window not visible to
 AI (A6's canary, `windows::hidden_title_in`), logs it, and the headset reports `said` with its time (A5's number, on
-the say's event). `ZrAvatarSay` shows it as a compositor layer like the toast (sharp letters, drawn over the scene),
-amber on dark glass above her head, or above the orb while she is in, turned to the user and sized by its distance
-(about 0.55 degree letters). Her eyes: `companion_look` takes `iris` (ZrPetEyes from her head along her gaze, her own
+the say's event). `ZrAvatarSay` shows it above her head, or above the orb while she is in, turned to the user and sized by
+its distance: first a compositor layer like the toast, readable but not the Hub's look (the user, on the headset), so
+now the wrist hub's glass card (zr/HubCard) in her amber with its lit edge and glints, as tall as its text, fading in
+and out. Her eyes: `companion_look` takes `iris` (ZrPetEyes from her head along her gaze, her own
 body left out, the fox in), refused while she is in the core; the orb's cone comes from her eyes while she is out,
 along her gaze when Claude looks through them. Presence on her body (`zr/Avatar`): her heart beats on the orb's pulse
 (ZrCoreMotion's clock: working, unsure and held all show), her glints run three times as fast while she works; unsure,
 her lines waver; an error breaks her lines and jumps her body in slices for a moment; a finding flares her lines and
-runs a front out from her heart; away dims her; looking brightens her eyes. With her out the orb dims to 0.6 (open
-question 4 as recommended). Not yet seen on the headset.
+runs a front out from her heart; away dims her; looking brightens her eyes. With her out the orb dims to 0.85 (open
+question 4 as recommended; 0.6 went unnoticed). First on the headset (2026-11-14): say, her look and a plan (point,
+say, wave) worked; her chest showed nothing, as her herdr session had lost its name `iris`, so zr-host read her
+absent and the orb stayed asleep (renamed; and the headset now takes `absent` as her session down, which it took as
+up); her heartbeat made stronger (0.3 went unseen), brighter awake and working.
 
 ## Acceptance criteria
 

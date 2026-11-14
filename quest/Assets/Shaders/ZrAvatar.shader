@@ -74,7 +74,7 @@ Shader "zr/Avatar"
         CBUFFER_END
 
         // The orb's moments (ZrOrbPresence's globals; 0 when unset, as in the editor and ZrLook's references).
-        float _ZrUnsure, _ZrFracture, _ZrAlign, _ZrAlignFront;
+        float _ZrAwake, _ZrWork, _ZrUnsure, _ZrFracture, _ZrAlign, _ZrAlignFront;
 
         // How high she is drawn, metres above the feet: past her head when whole, so nothing is cut; and the edge's
         // light just below it.
@@ -206,8 +206,9 @@ Shader "zr/Avatar"
                     glint += exp(-abs(i.body.x - at) / _GlintLength) * life;
                 }
                 half near = m.a;
-                // The orb's heartbeat, on its clock.
-                half beat = 1 + 0.3 * pow(0.5 + 0.5 * sin(_Heart), 8);
+                // The orb's heartbeat, on its clock: a strong beat (at 0.3 it went unseen on the headset, 2026-11-14),
+                // her heart brighter awake and brighter still at work.
+                half beat = (1 + 0.9 * pow(0.5 + 0.5 * sin(_Heart), 6)) * (0.6 + 0.4 * _ZrAwake + 0.5 * _ZrWork);
                 // Unsure, her lines waver along her; a finding cuts it, flares them and runs a front out from the heart
                 // (the orb's front crosses its board, 0 to 1.2, as hers runs 0 to 1.6 m out); broken, they go in pieces.
                 half lineAt = m.r * (1 - 0.45 * _ZrUnsure * (1 - _ZrAlign) * Noise(i.body.x * 9 - t * 1.3))

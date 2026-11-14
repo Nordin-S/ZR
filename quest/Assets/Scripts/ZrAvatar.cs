@@ -303,7 +303,11 @@ public class ZrAvatar : MonoBehaviour
         if (desktop == null || !desktop.Connected)
             return false;
         // herdr's `iris` up: the orb's own reading of the `claude` status module (ZrOrbPresence), empty when asleep.
-        return desktop.Status.TryGetValue("claude", out var v) && v.Split('\n')[0].Split('\t')[0] != "";
+        // The host says `absent` without herdr or her session (herdr.rs): not up either.
+        if (!desktop.Status.TryGetValue("claude", out var v))
+            return false;
+        string state = v.Split('\n')[0].Split('\t')[0];
+        return state != "" && state != "absent";
     }
 
     void FromHost(string json)

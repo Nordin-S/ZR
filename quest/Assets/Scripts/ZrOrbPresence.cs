@@ -62,7 +62,7 @@ public class ZrOrbPresence : MonoBehaviour
     const float FlareNear = 0.35f, FlareDim = 0.7f;
     // How dim the orb is with iris out (as _ZrDim, 0-1); her cone's width against the orb's, and how far it reaches
     // along her gaze (m).
-    const float OutDim = 0.6f, EyeWidth = 0.4f, GazeReach = 2.5f;
+    const float OutDim = 0.85f, EyeWidth = 0.4f, GazeReach = 2.5f;
     static readonly int StrengthId = Shader.PropertyToID("_Strength");
 
     static readonly int AwakeId = Shader.PropertyToID("_ZrAwake"), WorkId = Shader.PropertyToID("_ZrWork");
