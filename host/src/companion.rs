@@ -85,7 +85,7 @@ pub struct Companions {
     plans: HashMap<i64, (u64, Option<Sender<Value>>)>,
     /// The status modules, for the orb's presence (herdr.rs); None until the bridge starts, and in tests.
     status: Option<status::Shared>,
-    /// Until when the orb looks, and at what (`user` or `pet`): Claude read the scene or the pet just now.
+    /// Until when the orb looks, and at what (`user`, `pet`, or `iris`: where her eyes look): Claude read the scene or the pet just now.
     looking: Option<(std::time::Instant, &'static str)>,
     /// What the orb shows next to the session's state (ROADMAP P9 slice 3b, step 2), counted from this run's start so
     /// that a poll can't miss one: errors (a tool call failed in iris, a turn ended by an API error, zr-host's own
@@ -248,8 +248,9 @@ impl Companions {
         c.status = Some(status);
     }
 
-    /// Claude read the scene (`user`: the windows round the user's head) or the pet (`pet`): the orb looks there
-    /// from now, for LOOK_HOLD (spec: the orb as Claude's presence).
+    /// Claude read the scene (`user`: the windows round the user's head), the pet (`pet`) or through iris's eyes
+    /// (`iris`): the orb, or iris when out, looks there from now, for LOOK_HOLD (spec: the orb as Claude's presence;
+    /// the avatar spec, her eyes).
     pub fn looked_at(&mut self, target: &'static str) {
         self.looking = Some((std::time::Instant::now() + LOOK_HOLD, target));
         self.publish();
@@ -603,9 +604,9 @@ impl Companions {
         Ok(persona)
     }
 
-    /// A snapshot from the pet's eyes (`companion_look`), as base64 JPEG: asked of the headset, which sends it in
+    /// A snapshot from a companion's eyes (`companion_look`), as base64 JPEG: asked of the headset, which sends it in
     /// parts (ZrPetEyes). Waits at most LOOK_WAIT, without holding the lock.
-    pub fn look(shared: &Shared) -> anyhow::Result<String> {
+    pub fn look(shared: &Shared, who: i64) -> anyhow::Result<String> {
         let (tx, rx) = mpsc::channel();
         let id = {
             let mut c = shared.lock().unwrap();
@@ -615,7 +616,7 @@ impl Companions {
             c.next_look += 1;
             let id = c.next_look;
             c.looks.insert(id, (Vec::new(), tx));
-            c.broadcast(json!({"type": "look", "id": id}).to_string());
+            c.broadcast(json!({"type": "look", "companion": who, "id": id}).to_string());
             id
         };
         let start = std::time::Instant::now();
@@ -625,7 +626,7 @@ impl Companions {
         let jpg = match got {
             Ok(r) => r?,
             Err(_) => anyhow::bail!(
-                "the headset didn't answer within {} s (asleep, or the pet isn't running)",
+                "the headset didn't answer within {} s (asleep, or the companion isn't running)",
                 LOOK_WAIT.as_secs()
             ),
         };
@@ -634,9 +635,43 @@ impl Companions {
         c.log(
             "claude",
             "look",
-            &json!({"bytes": jpg.len() / 4 * 3, "ms": ms}),
+            &json!({"companion": who, "bytes": jpg.len() / 4 * 3, "ms": ms}),
         );
         Ok(jpg)
+    }
+
+    /// iris says `text` (`companion_say`, checked by plan.rs and scene.rs): logged, as what she said is on record for
+    /// the digest and A6, and sent to the headset, which shows it by her head and says when (A5).
+    pub fn say(&mut self, text: &str) -> anyhow::Result<i64> {
+        if self.subscribers.is_empty() {
+            anyhow::bail!("no headset connected");
+        }
+        if !self.iris_present() {
+            anyhow::bail!("iris is asleep: her session isn't up on the headset");
+        }
+        let id = self
+            .log("claude", "say", &json!({"companion": IRIS, "text": text}))
+            .context("what iris says couldn't be logged")?;
+        self.sent.insert(id, monotonic_ns());
+        self.broadcast(
+            json!({"type": "say", "companion": IRIS, "id": id, "text": text}).to_string(),
+        );
+        Ok(id)
+    }
+
+    /// The headset showed what iris says (`say`'s id): how long after it was sent, on the say's event.
+    fn said(&mut self, m: &Value) -> anyhow::Result<()> {
+        let id = m["id"].as_i64().context("said without an id")?;
+        let Some(sent) = self.sent.remove(&id) else {
+            return Ok(()); // from a plan's step, or from before this host started
+        };
+        let at = m["at"]
+            .as_u64()
+            .filter(|&a| a > 0)
+            .unwrap_or_else(monotonic_ns);
+        let ms = at.saturating_sub(sent) as f64 / 1e6;
+        self.note(id, json!({"shown_ms": (ms * 10.0).round() / 10.0}));
+        Ok(())
     }
 
     /// Claude's plan (`companion_plan`, steps checked by plan.rs): logged, sent to the headset, and how it began
@@ -996,6 +1031,7 @@ impl Companions {
             "state" => return self.save(&m),
             "look" => return self.looked(&m),
             "plan" => return self.planned(&m),
+            "said" => return self.said(&m),
             "perceived" => {
                 let what = m["kind"]
                     .as_str()
@@ -1430,9 +1466,38 @@ mod tests {
     }
 
     #[test]
+    fn iris_says_only_while_her_session_is_up_and_the_headset_says_when() {
+        let mut c = memory();
+        assert!(format!("{:#}", c.say("hi").unwrap_err()).contains("no headset"));
+        let (_, rx) = c.subscribe();
+        assert!(format!("{:#}", c.say("hi").unwrap_err()).contains("asleep"));
+        let her = json!({"type": "state", "companion": IRIS, "kind": "avatar", "name": "iris", "updated": 1,
+                         "state": {"company": 0.5, "curiosity": 0.2, "behaviour": "watch", "present": true}});
+        c.headset(&her.to_string()).unwrap();
+        let id = c.say("that one").unwrap();
+        let sent: Value = rx
+            .try_iter()
+            .map(|m| serde_json::from_str::<Value>(&m).unwrap())
+            .find(|m| m["type"] == "say")
+            .unwrap();
+        assert_eq!(
+            sent,
+            json!({"type": "say", "companion": IRIS, "id": id, "text": "that one"})
+        );
+        c.headset(&json!({"type": "said", "companion": IRIS, "id": id, "at": 0}).to_string())
+            .unwrap();
+        let (log, _) = c.events(None, None, 5).unwrap();
+        let said = log.iter().find(|e| e["id"] == id).unwrap();
+        assert_eq!(said["kind"], "say");
+        assert!(said["outcome"]["shown_ms"].is_number(), "{said}");
+    }
+
+    #[test]
     fn a_look_comes_back_whole_in_order_or_not_at_all() {
         let shared: Shared = Arc::new(Mutex::new(memory()));
-        assert!(format!("{:#}", Companions::look(&shared).unwrap_err()).contains("no headset"));
+        assert!(
+            format!("{:#}", Companions::look(&shared, PET).unwrap_err()).contains("no headset")
+        );
         let (_, rx) = shared.lock().unwrap().subscribe();
         let headset = {
             let shared = shared.clone();
@@ -1458,8 +1523,8 @@ mod tests {
                 }
             })
         };
-        assert_eq!(Companions::look(&shared).unwrap(), "AAAABB==");
-        assert!(format!("{:#}", Companions::look(&shared).unwrap_err()).contains("lost"));
+        assert_eq!(Companions::look(&shared, PET).unwrap(), "AAAABB==");
+        assert!(format!("{:#}", Companions::look(&shared, PET).unwrap_err()).contains("lost"));
         headset.join().unwrap();
         let c = shared.lock().unwrap();
         assert!(c.looks.is_empty());

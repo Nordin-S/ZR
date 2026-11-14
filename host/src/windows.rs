@@ -121,6 +121,17 @@ impl Registry {
             .map(|w| w.identifier.clone())
     }
 
+    /// Whether `text` holds the title of a window not visible to AI (anywhere in it, any case): what iris says must not
+    /// (avatar spec, A6). Titles shorter than SECRET_LEAST say too little to be one (a terminal's `~`).
+    pub fn hidden_title_in(&self, text: &str) -> bool {
+        const SECRET_LEAST: usize = 4;
+        let text = text.to_lowercase();
+        self.windows.iter().any(|w| {
+            let t = w.title.trim().to_lowercase();
+            !w.ai_visible && t.chars().count() >= SECRET_LEAST && text.contains(&t)
+        })
+    }
+
     pub fn identifier(&self, id: u32) -> Option<String> {
         self.windows
             .iter()
@@ -487,5 +498,18 @@ mod tests {
         drop(r.subscribe());
         r.sync([("1f", "zr-test", "a")]);
         assert!(r.subscribers.is_empty());
+    }
+
+    #[test]
+    fn a_title_not_visible_to_ai_is_found_in_text() {
+        let mut r = registry(&[]);
+        r.sync([("1f", "kitty", "Payroll 2026"), ("2a", "kitty", "~")]);
+        assert!(r.hidden_title_in("look at payroll 2026 there"));
+        assert!(
+            !r.hidden_title_in("a terminal at ~"),
+            "too short to be a secret"
+        );
+        r.set_ai_visible(1, true).unwrap();
+        assert!(!r.hidden_title_in("look at payroll 2026 there"));
     }
 }

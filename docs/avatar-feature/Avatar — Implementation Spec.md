@@ -210,6 +210,20 @@ the fox's had before this slice. The GPU was shared with the Unity editor, Blend
 where slice 2 met R3 at p95 ~1.0 s. Left for a performance pass (the user, 2026-11-14): R3 with both companions,
 and an event routed `small` seen giving iris an intent live; the parsing of her answers is under test.
 
+**As built (slice 5, iris's own, 2026-11-14).** Measurements (A3-A6) wait for one pass once every feature is in
+(the user, 2026-11-14). `say`: a plan step (`text`, its step lasting the reading time) and `companion_say` alone;
+zr-host trims it to one line of 1-280 characters and refuses any text holding the title of a window not visible to
+AI (A6's canary, `windows::hidden_title_in`), logs it, and the headset reports `said` with its time (A5's number, on
+the say's event). `ZrAvatarSay` shows it as a compositor layer like the toast (sharp letters, drawn over the scene),
+amber on dark glass above her head, or above the orb while she is in, turned to the user and sized by its distance
+(about 0.55 degree letters). Her eyes: `companion_look` takes `iris` (ZrPetEyes from her head along her gaze, her own
+body left out, the fox in), refused while she is in the core; the orb's cone comes from her eyes while she is out,
+along her gaze when Claude looks through them. Presence on her body (`zr/Avatar`): her heart beats on the orb's pulse
+(ZrCoreMotion's clock: working, unsure and held all show), her glints run three times as fast while she works; unsure,
+her lines waver; an error breaks her lines and jumps her body in slices for a moment; a finding flares her lines and
+runs a front out from her heart; away dims her; looking brightens her eyes. With her out the orb dims to 0.6 (open
+question 4 as recommended). Not yet seen on the headset.
+
 ## Acceptance criteria
 
 Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 where it says so.
@@ -219,8 +233,8 @@ Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 whe
 | A1 | Cost: the avatar out adds at most 0.7 ms app GPU p95, 6 draw calls, 15k triangles and 0.5 ms Unity main thread p95, A/B by toggling it at the same view and GPU clock (as `pet-ab`) |
 | A2 | Out of the way: in 10 minutes of the user working panels with it out, it is in the line from the eyes to the working panel at most 2 s at a time, never within 0.6 m of the user, never inside the core's ledge (logged each frame it happens) |
 | A3 | Presence: a change of iris's state shows on the avatar p95 ≤ 2.5 s after it happens (the bridge polls every 2 s) |
-| A4 | Plans: an `avatar_plan` starts within 1 s of the call; each step kind carried out once; pointing at a window's (u, v) lands within 3° of the point, from the hand along the index finger |
-| A5 | Say: text shows within 1 s of `avatar_say`, readable on the headset at its distance, held its reading time |
+| A4 | Plans: a `companion_plan` for her starts within 1 s of the call; each step kind carried out once; pointing at a window's (u, v) lands within 3° of the point, from the hand along the index finger |
+| A5 | Say: text shows within 1 s of `companion_say`, readable on the headset at its distance, held its reading time |
 | A6 | Privacy: with a canary window never made visible to AI open all session, its title appears in no `say`, snapshot, plan, log or memory row (as C3) |
 | A7 | The look and the motion: `./dev.sh look` against the chosen concept art, side by side kept; walking, turning, idling, pointing and the gestures the user's call |
 | A8 | Fail soft: with zr-host stopped, or iris's session ended, it goes back into the core within 5 s; no exceptions in logcat |
@@ -249,7 +263,7 @@ Each has a recommendation, which this spec already assumes.
 2. **Its height?** Recommended: 1.7 m fixed; the user's own height isn't known to zr (the headset knows the eyes').
 3. **Text or nothing until voice?** Recommended: text by its head, short; a reply longer than 280 characters belongs in
    the terminal.
-4. **Does the orb stay in the core while it's out?** Recommended: dimmed, not gone, so the Hub's centre doesn't go
+4. **Does the orb stay in the core while it's out?** Built as recommended (slice 5): dimmed, not gone, so the Hub's centre doesn't go
    dark and the way back is visible.
 
 ## Future work

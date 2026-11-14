@@ -7,7 +7,8 @@
 //! is whole, or in), go_to the user or a window's panel, look_at, wait; no emote, as she has no sounds of her own.
 //! Any step but `in` brings her out first. Since slice 4 she also points (`point_at` a window's panel at `u`, `v`,
 //! 0-1 from its top left, or the pet), makes a gesture (`gesture`: wave, nod, shrug, or look, a hand shading her
-//! eyes) and looks at the pet; `say` comes with slice 5.
+//! eyes) and looks at the pet. Since slice 5 she says things (`say`: text by her head, at most SAY_MOST characters;
+//! zr-host refuses a text with the title of a window not visible to AI in it, scene.rs).
 
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
@@ -26,6 +27,23 @@ pub const IRIS_GO: [&str; 2] = ["user", "window"];
 /// What iris looks at, and points at (a window at u, v, or the pet).
 pub const IRIS_LOOK: [&str; 4] = ["user", "rail", "window", "pet"];
 pub const IRIS_POINT: [&str; 2] = ["window", "pet"];
+/// The most a `say` holds (avatar spec, Claude in the loop): a longer reply belongs in the terminal.
+pub const SAY_MOST: usize = 280;
+
+/// A `say`'s text, trimmed and on one line: 1-SAY_MOST characters.
+pub fn say(given: &Value) -> anyhow::Result<String> {
+    let text = given
+        .as_str()
+        .context("say: text")?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let n = text.chars().count();
+    if n == 0 || n > SAY_MOST {
+        bail!("say: 1-{SAY_MOST} characters, not {n}");
+    }
+    Ok(text)
+}
 
 /// The steps as the headset takes them for the pet, or for iris, each with only its own fields, and the windows they
 /// name (which must be on a panel: the caller checks).
@@ -73,7 +91,7 @@ pub fn steps(given: &Value, iris: bool) -> anyhow::Result<(Vec<Value>, Vec<u64>)
             }
             "emote" if iris => {
                 bail!(
-                    "step {i}: iris has no emotes: go_to, look_at, point_at, gesture, behave or wait"
+                    "step {i}: iris has no emotes: go_to, look_at, point_at, gesture, say, behave or wait"
                 )
             }
             "look_at" if iris => {
@@ -96,6 +114,7 @@ pub fn steps(given: &Value, iris: bool) -> anyhow::Result<(Vec<Value>, Vec<u64>)
                 v
             }
             "gesture" if iris => json!({"gesture": one_of("gesture", &IRIS_GESTURES).map_err(at)?}),
+            "say" if iris => json!({"text": say(&s["text"]).map_err(at)?}),
             "go_to" => target(&TARGETS).map_err(at)?,
             "look_at" => {
                 let mut v = target(&TARGETS).map_err(at)?;
@@ -109,7 +128,7 @@ pub fn steps(given: &Value, iris: bool) -> anyhow::Result<(Vec<Value>, Vec<u64>)
             "emote" => json!({"emote": one_of("emote", &EMOTES).map_err(at)?}),
             "wait" => json!({"seconds": seconds().map_err(at)?}),
             other if iris => bail!(
-                "step {i}: intent {other:?}: go_to, look_at, point_at, gesture, behave or wait"
+                "step {i}: intent {other:?}: go_to, look_at, point_at, gesture, say, behave or wait"
             ),
             other => {
                 bail!("step {i}: intent {other:?}: go_to, look_at, behave, emote or wait")
@@ -222,6 +241,15 @@ mod tests {
         assert_eq!(s[2], json!({"intent": "gesture", "gesture": "nod"}));
         assert_eq!(w, [3]);
         assert!(steps(&json!([{"intent": "gesture", "gesture": "wave"}]), false).is_err());
+        let (s, _) = steps(
+            &json!([{"intent": "say", "text": "  that one,\n the left  "}]),
+            true,
+        )
+        .unwrap();
+        assert_eq!(s[0], json!({"intent": "say", "text": "that one, the left"}));
+        assert!(steps(&json!([{"intent": "say", "text": " "}]), true).is_err());
+        assert!(steps(&json!([{"intent": "say", "text": "a".repeat(281)}]), true).is_err());
+        assert!(steps(&json!([{"intent": "say", "text": "hi"}]), false).is_err());
         assert!(steps(&json!([{"intent": "behave", "behaviour": "out"}]), false).is_err());
     }
 }

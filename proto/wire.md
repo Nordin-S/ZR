@@ -136,7 +136,10 @@ outcomes are the pet's messages with `"companion":2`. Her intents: `behave` (`be
 `look`; slice 4), `wait`; her plan steps the same, with targets `user`, `rail` (look only), `window` and `pet` (look
 and point only), plus `point_at` (`target` `window` with `window`, `u`, `v` 0-1 from the panel's top left, or `pet`),
 and no `emote`. The small LLM offers her only while her last state
-says `present`.
+says `present`. Since her slice 5 (same version): a `look` for her (`"companion":2`) is from her eyes, answered with
+`{"type":"look","id","error"}` while she is in the core; a plan step `say` (`text`, at most 280 characters, shown
+for its reading time); and `{"type":"say","companion":2,"id","text"}` (`companion_say`: shown by her, or above the
+orb while she is in), answered by `{"type":"said","companion":2,"id","at"}` once it shows.
 
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or

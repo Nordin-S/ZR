@@ -1100,6 +1100,11 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     glides on the NavMesh in a floating pose (their reference) at up to 1.5 m/s, a streak on the deck below; pointing
     (`point_at`, error p95 under 1.5 degrees) and gestures (wave, nod, shrug, look) as plan steps, the small LLM's
     `iris_gesture`. Open: the glide seen whole after the vanishing fix (a pose layer), A7's motion, A1's cost.)
+    (2026-11-14, iris's own (the spec's slice 5): `say` as a plan step and `companion_say`, a card above her head (or
+    the orb) for its reading time, refused if it names a window not visible to AI; `companion_look` from her eyes; the
+    orb's presence on her body (heartbeat on the orb's pulse, waver, break-up, alignment, dimming) and the orb dimmed
+    while she is out. Built, not yet on the headset. Measurements wait for one pass after all features (the user,
+    2026-11-14): A1, A3-A6, R3 for two.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

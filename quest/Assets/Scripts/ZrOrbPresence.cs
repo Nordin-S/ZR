@@ -19,6 +19,10 @@ using UnityEngine;
 /// the board and the chip's glow flared, about two seconds in all.
 /// The host counts errors, interrupts and findings on the module's second line (`events <errors> <interrupts>
 /// <found>`), so a two-second poll misses none; an increase is one happening.
+/// iris out (avatar spec, The design: the orb is her heart), the orb dims to OutDim, not gone, so the Hub's centre
+/// keeps its light and the way back shows; her body carries the presence (ZrAvatar reads Away and Looking, zr/Avatar
+/// the globals), and the cone comes from her eyes: toward the user or the fox, or along her gaze when Claude looks
+/// through them (`iris`).
 /// Added by ZrCoreMotion; the board reads the orb's levels as globals (zr/Orb: _ZrAwake, _ZrWork, _ZrNear, _ZrUnsure,
 /// _ZrDim, _ZrRoll, _ZrFracture, _ZrAlign, _ZrAlignFront), 0 when unset, so the editor and ZrLook's references keep the asleep look.
 public class ZrOrbPresence : MonoBehaviour
@@ -56,6 +60,9 @@ public class ZrOrbPresence : MonoBehaviour
     // too: the board alone moved the orb's brightness 1-2% (editor renders, 2026-11-11).
     static readonly string[] Flares = { "ChipFlare", "CoreFlare" };
     const float FlareNear = 0.35f, FlareDim = 0.7f;
+    // How dim the orb is with iris out (as _ZrDim, 0-1); her cone's width against the orb's, and how far it reaches
+    // along her gaze (m).
+    const float OutDim = 0.6f, EyeWidth = 0.4f, GazeReach = 2.5f;
     static readonly int StrengthId = Shader.PropertyToID("_Strength");
 
     static readonly int AwakeId = Shader.PropertyToID("_ZrAwake"), WorkId = Shader.PropertyToID("_ZrWork");
@@ -69,11 +76,12 @@ public class ZrOrbPresence : MonoBehaviour
     ZrCoreMotion core;
     Renderer orb;
     ZrPet pet;
+    ZrAvatar iris;
     GameObject beam;
     Material beamMaterial;
     Material[] flares = new Material[0];
     float[] flareStrength = new float[0];
-    float awake, work, workVel, look, near, unsure, roll, rollVel, dim, fracture;
+    float awake, work, workVel, look, near, unsure, roll, rollVel, dim, fracture, outLevel;
     float fracturedAt = -100, heldUntil = -1, foundAt = -100;
     long errorsSeen = -1, interruptsSeen = -1, foundSeen = -1;
     bool wasNear, settling;
@@ -85,6 +93,12 @@ public class ZrOrbPresence : MonoBehaviour
     Quaternion stillTurn;
     float stillSince, stillMoved, stillTurned;
     string state = "", target = "user";
+
+    /// The orb's centre: where iris is while in (her say card shows above it).
+    public Vector3 Heart => orb != null ? orb.bounds.center : transform.position;
+    /// How far gone the user is (the dimming on their return), and how much Claude looks now: iris's body shows both.
+    public float Away => dim;
+    public float Looking => look;
 
     public void Init(ZrCoreMotion motion, Renderer glass)
     {
@@ -269,7 +283,12 @@ public class ZrOrbPresence : MonoBehaviour
         Shader.SetGlobalFloat(WorkId, work);
         Shader.SetGlobalFloat(NearId, near);
         Shader.SetGlobalFloat(UnsureId, unsure);
-        Shader.SetGlobalFloat(DimId, dim);
+        if (iris == null)
+            iris = FindFirstObjectByType<ZrAvatar>();
+        float irisOut = iris != null && iris.Whole ? 1 : 0;
+        outLevel = Mathf.Lerp(outLevel, irisOut, k);
+        float shownDim = Mathf.Max(dim, OutDim * outLevel);
+        Shader.SetGlobalFloat(DimId, shownDim);
         Shader.SetGlobalFloat(RollId, roll);
         float broken = Time.time - fracturedAt;
         fracture = broken < FractureHold ? 1 : Mathf.Exp(-(broken - FractureHold) / FractureBack);
@@ -287,7 +306,7 @@ public class ZrOrbPresence : MonoBehaviour
         float flicker = 1 - 0.6f * fracture * (0.5f + 0.5f * Mathf.Sin(Time.time * 60));
         for (int i = 0; i < flares.Length; i++)
             flares[i].SetFloat(StrengthId,
-                flareStrength[i] * (1 + FlareNear * near + FlareFound * align) * (1 - FlareDim * dim) * flicker);
+                flareStrength[i] * (1 + FlareNear * near + FlareFound * align) * (1 - FlareDim * shownDim) * flicker);
         if (core != null)
         {
             float beat = Mathf.Lerp(1, Mathf.Lerp(BeatLow, BeatHigh, Mathf.PerlinNoise(t * BeatWander, 9.1f)), unsure);
@@ -347,7 +366,14 @@ public class ZrOrbPresence : MonoBehaviour
             return;
         Vector3? at = null;
         float shortBy = UserShort;
-        if (target == "pet")
+        bool fromHer = iris != null && iris.Whole;
+        var from = fromHer ? iris.Eyes : orb.bounds.center;
+        if (target == "iris" && fromHer)
+        {
+            at = from + iris.Gaze * GazeReach;
+            shortBy = 0;
+        }
+        else if (target == "pet")
         {
             if (pet == null)
                 pet = FindFirstObjectByType<ZrPet>();
@@ -360,7 +386,6 @@ public class ZrOrbPresence : MonoBehaviour
         var cam = Camera.main;
         if (at == null && cam != null)
             at = cam.transform.position - Vector3.up * ChestBelowEye;
-        var from = orb.bounds.center;
         var d = at.HasValue ? at.Value - from : Vector3.zero;
         float length = d.magnitude - shortBy;
         bool show = look > 0.01f && length > Shortest;
@@ -369,7 +394,8 @@ public class ZrOrbPresence : MonoBehaviour
         if (!show)
             return;
         beam.transform.SetPositionAndRotation(from, Quaternion.LookRotation(d));
-        beam.transform.localScale = new Vector3(1, 1, length);
+        float w = fromHer ? EyeWidth : 1;
+        beam.transform.localScale = new Vector3(w, w, length);
         beamMaterial.SetFloat(LevelId, look);
     }
 

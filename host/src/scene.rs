@@ -259,17 +259,33 @@ fn request(
             )?;
             Ok(json!({ "events": events, "more": more }))
         }
-        // What the pet sees holds no window content and none of the user's own things (ZrPetEyes): it may go out.
+        // What a companion sees holds no window content and none of the user's own things (ZrPetEyes): it may go out.
         Some("companion_look") => {
-            if companion::named(&req["companion"])? != companion::PET {
-                bail!("iris has no look from her eyes yet (avatar spec, slice 5)");
-            }
-            companions.lock().unwrap().looked_at("pet");
-            Ok(json!({ "jpeg_base64": companion::Companions::look(companions)? }))
+            let who = companion::named(&req["companion"])?;
+            companions
+                .lock()
+                .unwrap()
+                .looked_at(if who == companion::IRIS {
+                    "iris"
+                } else {
+                    "pet"
+                });
+            Ok(json!({ "jpeg_base64": companion::Companions::look(companions, who)? }))
+        }
+        Some("companion_say") => {
+            let text = crate::plan::say(&req["text"])?;
+            unspoken(windows, &text)?;
+            let id = companions.lock().unwrap().say(&text)?;
+            Ok(json!({ "said": id }))
         }
         Some("companion_plan") => {
             let who = companion::named(&req["companion"])?;
             let (steps, named) = crate::plan::steps(&req["steps"], who == companion::IRIS)?;
+            for s in &steps {
+                if let Some(text) = s["text"].as_str() {
+                    unspoken(windows, text)?;
+                }
+            }
             let seconds = crate::plan::seconds(&req["seconds"])?;
             {
                 let w = windows.lock().unwrap();
@@ -347,6 +363,15 @@ static POINTER: Mutex<Option<Pointer>> = Mutex::new(None);
 /// Press and release a button at (x, y), fractions of the window. With zr-hypr, straight to the window's
 /// surface; otherwise with the uinput pointer, like a VR click without the plugin (the window is raised and
 /// focused first), and the cursor is put back where the user had it.
+/// What iris says must hold no title of a window the user didn't make visible to AI (avatar spec, A6): Claude only
+/// ever saw those through other means (a terminal's output, memory), and the headset is no place for them.
+fn unspoken(windows: &windows::Shared, text: &str) -> anyhow::Result<()> {
+    if windows.lock().unwrap().hidden_title_in(text) {
+        bail!("say: it names a window not visible to AI; leave it out");
+    }
+    Ok(())
+}
+
 fn click(identifier: &str, x: f64, y: f64, button: u8) -> anyhow::Result<()> {
     let placement = hyprland::placement(identifier)?;
     let w = placement.window;

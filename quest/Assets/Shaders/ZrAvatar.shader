@@ -13,6 +13,12 @@
 // Rezzing out of the core and back (ZrAvatar: _Rez, per renderer, 0 gone to 1 whole): she builds up from the feet,
 // a bright edge where she is being drawn, and dissolves down the same way.
 //
+// The orb's presence in her (avatar spec, The design; slice 5), as the orb's own (ZrOrbPresence): her heart beats on
+// the orb's pulse (_Heart, a phase ZrAvatar keeps on ZrCoreMotion's clock: faster working, uneven unsure, held when
+// interrupted) and her glints run on a clock that runs faster while she works (_GlintClock); unsure, her lines waver;
+// an error, they break into pieces and her body jumps in slices for a moment; a finding, a front of light runs out
+// from her heart along every line and they flare; away, she is dimmer; looking, her eyes brighter.
+//
 // From art/avatar/avatar.py: _Colour Tripo's colour texture; _Mask where the light runs (R lines, G orb and rings,
 // B eyes, A the lines' glow); uv1.x how far the vertex is from the heart along the body (metres).
 Shader "zr/Avatar"
@@ -43,6 +49,10 @@ Shader "zr/Avatar"
         _GlitchShift ("Interference: how far a slice jumps (m)", Range(0, 0.1)) = 0.025
         _Rez ("Rez: how much of her is drawn (ZrAvatar sets it)", Range(0, 1)) = 1
         _Feet ("Her feet's height in the world (ZrAvatar sets it)", Float) = 0
+        _Heart ("Her heartbeat's phase, radians (ZrAvatar)", Float) = 0
+        _GlintClock ("Her glints' clock, s (ZrAvatar)", Float) = 0
+        _Away ("Dimmed, the user back from away (ZrAvatar)", Range(0, 1)) = 0
+        _Looking ("Claude looking (ZrAvatar)", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -60,7 +70,11 @@ Shader "zr/Avatar"
             half4 _Tint, _Amber, _Hot;
             half _Body, _Glass, _LineStrength, _OrbStrength, _EyeStrength, _Rim, _RimCover, _RimPower, _Glints, _GlintGlow;
             float _GlintLength, _Scanlines, _ScanSpacing, _Sweep, _Flicker, _Glitch, _GlitchShift, _Rez, _Feet;
+            float _Heart, _GlintClock, _Away, _Looking;
         CBUFFER_END
+
+        // The orb's moments (ZrOrbPresence's globals; 0 when unset, as in the editor and ZrLook's references).
+        float _ZrUnsure, _ZrFracture, _ZrAlign, _ZrAlignFront;
 
         // How high she is drawn, metres above the feet: past her head when whole, so nothing is cut; and the edge's
         // light just below it.
@@ -123,6 +137,10 @@ Shader "zr/Avatar"
             // From her feet: a skinned renderer's matrix is its root bone's, at the hips, so the feet come from ZrAvatar.
             float height = p.y - _Feet;
             float2 g = Glitch(height);
+            // Broken (an error): every few centimetres a slice of her jumps its own way, and settles as it reforms.
+            float slice = floor(height * 25) + floor(_Time.y * 20) * 7.3;
+            float broken = _ZrFracture * step(0.45, Hash(slice));
+            g = float2(max(g.x, broken), g.y + broken * (Hash(slice * 1.7) - 0.5) * 0.06);
             p += TransformObjectToWorldDir(float3(1, 0, 0)) * g.y;
             o.positionWS = p;
             o.positionCS = TransformWorldToHClip(p);
@@ -179,22 +197,30 @@ Shader "zr/Avatar"
                 // lights the glass round its line too, from the lines blurred (the mask's A; the user wanted them more
                 // pronounced, 2026-11-13).
                 float phase = Noise2(i.uv * 6) * 0.35;
+                float gt = _GlintClock;
                 half glint = 0;
                 for (int k = 0; k < 4; k++)
                 {
-                    float at = frac(Hash(k * 7.1) + phase + t * (0.12 + 0.06 * Hash(k * 3.3))) * 1.6;
-                    float life = sin(saturate(frac(t * (0.07 + 0.04 * Hash(k + 0.5)) + Hash(k * 1.9))) * PI);
+                    float at = frac(Hash(k * 7.1) + phase + gt * (0.12 + 0.06 * Hash(k * 3.3))) * 1.6;
+                    float life = sin(saturate(frac(gt * (0.07 + 0.04 * Hash(k + 0.5)) + Hash(k * 1.9))) * PI);
                     glint += exp(-abs(i.body.x - at) / _GlintLength) * life;
                 }
                 half near = m.a;
-                // The orb's slow heartbeat.
-                half beat = 1 + 0.3 * pow(0.5 + 0.5 * sin(t * 2.1), 8);
+                // The orb's heartbeat, on its clock.
+                half beat = 1 + 0.3 * pow(0.5 + 0.5 * sin(_Heart), 8);
+                // Unsure, her lines waver along her; a finding cuts it, flares them and runs a front out from the heart
+                // (the orb's front crosses its board, 0 to 1.2, as hers runs 0 to 1.6 m out); broken, they go in pieces.
+                half lineAt = m.r * (1 - 0.45 * _ZrUnsure * (1 - _ZrAlign) * Noise(i.body.x * 9 - t * 1.3))
+                            * (1 + 1.2 * _ZrAlign)
+                            * (1 - _ZrFracture * step(Hash2(floor(i.uv * 60) + floor(t * 20)), 0.6));
+                half front = _ZrAlignFront > 0 ? exp(-abs(i.body.x - _ZrAlignFront * 1.35) / 0.05) * 3 : 0;
 
                 half3 light = c * _Body
-                            + _Amber.rgb * m.r * _LineStrength
-                            + _Hot.rgb * glint * (m.r * _Glints + near * _GlintGlow)
-                            + lerp(_Amber.rgb, _Hot.rgb, m.g * m.g) * m.g * _OrbStrength * beat
-                            + _Hot.rgb * m.b * _EyeStrength
+                            + _Amber.rgb * lineAt * _LineStrength
+                            + _Hot.rgb * glint * (lineAt * _Glints + near * _GlintGlow)
+                            + _Hot.rgb * front * (m.r + near * 0.5)
+                            + lerp(_Amber.rgb, _Hot.rgb, m.g * m.g) * m.g * _OrbStrength * beat * (1 + 0.5 * _ZrAlign)
+                            + _Hot.rgb * m.b * _EyeStrength * (1 + _Looking)
                             + _Amber.rgb * rim * _Rim;
                 half cover = saturate(_Glass + rim * _RimCover);
 
@@ -214,7 +240,7 @@ Shader "zr/Avatar"
                     light = light * 0.7 + half3(0.3, 0.75, 1) * noise * 0.35;
                     cover *= 0.6;
                 }
-                light *= flicker;
+                light *= flicker * (1 - 0.5 * _Away);
                 // Being drawn: a hot edge, fading a few centimetres down.
                 half edge = _Rez < 1 ? exp(-rez / 0.03) : 0;
                 light += _Hot.rgb * edge * 2;

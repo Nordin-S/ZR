@@ -103,12 +103,35 @@ public class ZrAvatar : MonoBehaviour
     // Her chest above her feet (m).
     const float Chest = 1.2f;
 
+    // Her eyes from her head bone (m: up, and forward along her gaze), as the model's lights sit.
+    const float EyesUp = 0.07f, EyesForward = 0.1f;
+    // Her heart's beat at rest (radians a second, zr/Avatar's), kept in time with the orb's pulse (ZrCoreMotion).
+    const float HeartRate = 2.1f;
+
     static readonly int RezId = Shader.PropertyToID("_Rez"), FeetId = Shader.PropertyToID("_Feet");
+    static readonly int HeartId = Shader.PropertyToID("_Heart"), GlintId = Shader.PropertyToID("_GlintClock");
+    static readonly int AwayId = Shader.PropertyToID("_Away"), LookingId = Shader.PropertyToID("_Looking");
+    static readonly int WorkId = Shader.PropertyToID("_ZrWork");
 
     public AudioClip rez, derez;
 
     /// Out of the core, or coming out (the wrist hub's tile reads it).
     public bool Out => mind.IsOut;
+    /// Drawn whole: her eyes and body are there to look from and speak by (ZrOrbPresence's cone, the say card).
+    public bool Whole => drawn >= 1;
+    /// Her eyes, and where they look (avatar spec, The design: two points of light, its cameras).
+    public Vector3 Eyes => headBone != null
+        ? headBone.position + Vector3.up * EyesUp + Gaze * EyesForward
+        : transform.position + Vector3.up * 1.6f;
+    public Vector3 Gaze
+    {
+        get
+        {
+            Vector3 from = headBone != null ? headBone.position + Vector3.up * EyesUp : transform.position + Vector3.up * 1.6f;
+            Vector3 d = look != null && look.weight > 0.5f ? look.target - from : transform.forward;
+            return d.sqrMagnitude > 1e-4f ? d.normalized : transform.forward;
+        }
+    }
 
     readonly ZrAvatarMind mind = new ZrAvatarMind();
     OVRCameraRig rig;
@@ -116,6 +139,13 @@ public class ZrAvatar : MonoBehaviour
     ZrDesktop desktop;
     Animator animator;
     ZrAvatarLook look;
+    Transform headBone;
+    // Her eyes for Claude (companion_look), what she says (say), and the orb whose presence her body carries.
+    ZrPetEyes eyes;
+    ZrAvatarSay says;
+    ZrOrbPresence presence;
+    ZrCoreMotion core;
+    float heartPhase, glintClock;
     SkinnedMeshRenderer skin;
     MaterialPropertyBlock block;
     AudioSource sound;
@@ -193,9 +223,19 @@ public class ZrAvatar : MonoBehaviour
     float planUntil;
     bool stepNext;
 
+    // The eyes take the scene's renderers as it loads, before anything made at run time could join it (ZrPetEyes).
+    void Awake()
+    {
+        eyes = gameObject.AddComponent<ZrPetEyes>();
+        eyes.Who = "iris";
+    }
+
     void Start()
     {
         rig = FindFirstObjectByType<OVRCameraRig>();
+        says = gameObject.AddComponent<ZrAvatarSay>();
+        presence = FindFirstObjectByType<ZrOrbPresence>();
+        core = FindFirstObjectByType<ZrCoreMotion>();
         area = FindFirstObjectByType<ZrWalkArea>();
         desktop = FindFirstObjectByType<ZrDesktop>();
         animator = GetComponentInChildren<Animator>();
@@ -205,6 +245,7 @@ public class ZrAvatar : MonoBehaviour
         if (animator != null)
         {
             look = animator.gameObject.AddComponent<ZrAvatarLook>();
+            headBone = animator.GetBoneTransform(HumanBodyBones.Head);
             foreach (var clip in animator.runtimeAnimatorController.animationClips)
                 lengths[clip.name] = clip.length;
         }
@@ -316,6 +357,32 @@ public class ZrAvatar : MonoBehaviour
         }
         else if (m.type == "plan")
             Plan(m);
+        else if (m.type == "look")
+            Look(m.id);
+        else if (m.type == "say")
+            SayNow(m.id, m.text);
+    }
+
+    // What she sees, for Claude: from her eyes along her gaze; in the core she has none.
+    void Look(long id)
+    {
+        if (!Whole)
+        {
+            Debug.Log($"zr: iris look ({id}) refused: in the core");
+            desktop?.SendCompanion(JsonUtility.ToJson(new ZrLookReport
+                { type = "look", id = id, error = "iris is in the core: a plan with behave out brings her out" }));
+            return;
+        }
+        eyes.Look(id, Eyes, Gaze, desktop);
+    }
+
+    // A say on its own (companion_say): by her if she is out, else above the orb; the host hears when it showed.
+    void SayNow(long id, string text)
+    {
+        if (string.IsNullOrEmpty(text) || says == null || !says.Say(text))
+            return;
+        Debug.Log($"zr: iris says ({id}, {ZrAvatarSay.ReadingTime(text):F1} s): {text.Length} characters");
+        Report(new ZrAvatarReport { type = "said", id = id });
     }
 
     void Save()
@@ -346,6 +413,7 @@ public class ZrAvatar : MonoBehaviour
             : s.intent == "point_at" ? s.target == "event" || s.target == "pet" && pet != null
             : s.intent == "gesture" ? s.gesture == "nod" || s.gesture != null && lengths.ContainsKey(s.gesture)
             : s.intent == "look_at" ? s.target != "pet" || pet != null
+            : s.intent == "say" ? !string.IsNullOrEmpty(s.text) && says != null
             : s.intent == "wait";
         if (!known || !Present())
         {
@@ -406,6 +474,8 @@ public class ZrAvatar : MonoBehaviour
                 }
                 else if (step.intent == "gesture")
                     Act(step.gesture);
+                else if (step.intent == "say")
+                    says.Say(step.text);
             }
             if (step.intent == "point_at" && stepMoved && act == null && moving == 0)
             {
@@ -415,13 +485,15 @@ public class ZrAvatar : MonoBehaviour
             }
             bool over = step.intent == "go_to" ? stepMoved
                 : step.intent == "point_at" || step.intent == "gesture" ? act == null && moving == 0 && Time.time > actAt
+                : step.intent == "say" ? Time.time - stepBegan >= ZrAvatarSay.ReadingTime(step.text)
                 : Time.time - stepBegan >= Mathf.Max(step.seconds, 1);
             if (over)
                 outcome = "done";
         }
         // Given up StepMost s past what it should take, counted from when it began (it may wait for her to come out or
         // finish looking into something): its seconds, its gesture, a walk's StepWalk more.
-        float most = StepMost + step.seconds + (act != null ? actFor : 0) + (step.intent == "go_to" || step.intent == "point_at" ? StepWalk : 0);
+        float most = StepMost + step.seconds + (act != null ? actFor : 0) + (step.intent == "go_to" || step.intent == "point_at" ? StepWalk : 0)
+                     + (step.intent == "say" ? ZrAvatarSay.ReadingTime(step.text) : 0);
         if (outcome == null && Time.time - (stepBegan >= 0 ? stepBegan : stepAt) > most)
             outcome = "expired";
         if (outcome != null)
@@ -469,7 +541,7 @@ public class ZrAvatar : MonoBehaviour
             return false;
         }
         var e = new ZrStep { intent = s.intent, target = s.target == "window" ? "event" : s.target, behaviour = s.behaviour,
-                             window = s.window, seconds = s.seconds, gesture = s.gesture, u = s.u, v = s.v };
+                             window = s.window, seconds = s.seconds, gesture = s.gesture, u = s.u, v = s.v, text = s.text };
         if (s.target == "window")
             eventAt = desktop.PanelOf(s.window).transform.position;
         if (!BeginStep(e, PlanStep))
@@ -631,6 +703,10 @@ public class ZrAvatar : MonoBehaviour
             Save();
         Carry(eye);
         Watched(eye);
+        // Above her head while she is out, else above the orb she is.
+        if (says != null)
+            says.Over(Whole && headBone != null ? headBone.position : presence != null ? presence.Heart : transform.position,
+                      !Whole);
     }
 
     void Senses(Vector3 eye)
@@ -1110,6 +1186,16 @@ public class ZrAvatar : MonoBehaviour
             // Her body's feet, lifted with her as she floats: from her root on the deck, her head went past the rez's
             // top as she rose (2026-11-14).
             block.SetFloat(FeetId, animator != null ? animator.transform.position.y : transform.position.y);
+            // The orb's presence in her (avatar spec, The design): her heart beats on the orb's pulse (its working
+            // tempo, its uneven beat unsure, held when interrupted), her glints run faster while she works; away,
+            // dimmer; looking, her eyes brighter. The orb's other moments (an error, a finding) she reads as globals.
+            float dt = Time.deltaTime;
+            heartPhase = Mathf.Repeat(heartPhase + dt * HeartRate * (core != null ? core.PulseSpeed : 1), 2 * Mathf.PI);
+            glintClock += dt * (1 + 2 * Shader.GetGlobalFloat(WorkId));
+            block.SetFloat(HeartId, heartPhase);
+            block.SetFloat(GlintId, glintClock);
+            block.SetFloat(AwayId, presence != null ? presence.Away : 0);
+            block.SetFloat(LookingId, presence != null ? presence.Looking : 0);
             skin.SetPropertyBlock(block);
         }
         if (animator != null && animator.enabled != shown)

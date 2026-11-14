@@ -79,8 +79,8 @@ public class ZrCompanionMessage
     public int window;
     public bool shown;
     public string intent, target, behaviour, emote, on;
-    // iris's gesture intent (slice 4).
-    public string gesture;
+    // iris's gesture intent (slice 4); on `say`, what she says (slice 5).
+    public string gesture, text;
     public int seconds;
     public long @event;
     // On `state` and `persona`: what Claude set (companion_persona).
@@ -90,11 +90,12 @@ public class ZrCompanionMessage
 }
 
 /// A plan's step: an intent's fields, its target `user`, `rail` or `window` (with `window`, a panel's). iris's add
-/// `pet` as a target, `point_at` (a window at `u`, `v`, 0-1 from the panel's top left, or the pet) and `gesture`.
+/// `pet` as a target, `point_at` (a window at `u`, `v`, 0-1 from the panel's top left, or the pet), `gesture` and `say`
+/// (`text`).
 [Serializable]
 public class ZrStep
 {
-    public string intent, target, behaviour, emote, gesture;
+    public string intent, target, behaviour, emote, gesture, text;
     public int window, seconds;
     public float u, v;
 }

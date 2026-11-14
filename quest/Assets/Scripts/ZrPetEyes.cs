@@ -2,7 +2,8 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
-/// The pet's eyes for Claude (companions spec, `companion_look`): a small JPEG of what it would see from its head,
+/// A companion's eyes for Claude (companions spec, `companion_look`; iris's since the avatar's slice 5): a small JPEG
+/// of what it would see from its head,
 /// sent to zr-host in parts: zr-host takes no message from the headset over 4096 bytes (wire.rs, MAX_INCOMING).
 ///
 /// Nothing of a window or of the user's own things may be in it. Window content never is: it reaches the headset only
@@ -17,6 +18,9 @@ public class ZrPetEyes : MonoBehaviour
     // Base64 characters a part: with the JSON round them and the message's header, under 4096 bytes.
     const int Part = 3800;
     const int LayerCanvas = 31;  // ZrLayerCanvas.Layer
+
+    /// Whose eyes, for the log.
+    public string Who = "pet";
 
     readonly HashSet<Renderer> scenery = new HashSet<Renderer>();
 
@@ -54,7 +58,7 @@ public class ZrPetEyes : MonoBehaviour
             var flat = new Vector3(gaze.x, 0, gaze.z);
             var view = new ZrLook.View
             {
-                Name = "pet",
+                Name = Who,
                 Position = eye,
                 Yaw = Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
                 Pitch = -Mathf.Asin(Mathf.Clamp(gaze.normalized.y, -1, 1)) * Mathf.Rad2Deg,
@@ -68,7 +72,7 @@ public class ZrPetEyes : MonoBehaviour
                 r.enabled = true;
         }
         float ms = (Time.realtimeSinceStartup - start) * 1000;
-        Debug.Log($"zr: pet looked ({id}): {(jpg == null ? "readback failed" : jpg.Length + " bytes")} in {ms:F0} ms, "
+        Debug.Log($"zr: {Who} looked ({id}): {(jpg == null ? "readback failed" : jpg.Length + " bytes")} in {ms:F0} ms, "
                   + $"{allowed.Count} renderers allowed, {hidden.Count} hidden");
         if (jpg == null)
         {

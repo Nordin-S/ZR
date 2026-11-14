@@ -12,6 +12,9 @@
 //! `zr-mcp recall` prints memory's compact model (ROADMAP P9 slice 4), for iris's `SessionStart` hook: what a hook
 //! prints becomes the session's context.
 
+// The tool list is one json! literal, past the default macro depth since companion_say.
+#![recursion_limit = "256"]
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -290,11 +293,12 @@ fn tools() -> Value {
         },
         {
             "name": "companion_look",
-            "description": "What the pet sees now: a small picture (512x288) from its head along its gaze. It \
-                shows the environment and where panels are, as dark holes: never a window's content, and none \
-                of the user's menus, notifications or keyboard. Use it when where the pet is or what is around \
-                it matters; companion_state says most of it in words. Needs the headset on and running. The pet \
-                only: iris has no look from her eyes yet.",
+            "description": "What a companion sees now: a small picture (512x288) from its head along its gaze \
+                (the pet's, or iris's eyes: yours, when she is out of the core). It shows the environment, the \
+                fox and where panels are, as dark holes: never a window's content, and none of the user's menus, \
+                notifications or keyboard. Use it when where the companion is or what is around it matters; \
+                companion_state says most of it in words. Needs the headset on and running; iris's needs her \
+                out (a companion_plan with behave out first).",
             "inputSchema": {
                 "type": "object",
                 "properties": { "companion": companion() },
@@ -318,7 +322,8 @@ fn tools() -> Value {
                 iris's steps are her own: behave (behaviour: out of the core or in; no seconds), go_to (the user \
                 or a window's panel: she walks to a place by it), look_at (also the pet), point_at (target window \
                 with window and u, v, 0-1 from the panel's top left; or the pet), gesture (wave, nod, shrug, or \
-                look: a hand shading her eyes) and wait; no emote. Any step but behave in brings her out first, \
+                look: a hand shading her eyes), say (text, at most 280 characters, shown by her head for its \
+                reading time: 2 s and 0.3 s a word; the step lasts that long) and wait; no emote. Any step but behave in brings her out first, \
                 and a plan for her refuses while her session is down.",
             "inputSchema": {
                 "type": "object",
@@ -332,13 +337,14 @@ fn tools() -> Value {
                             "type": "object",
                             "properties": {
                                 "intent": { "type": "string",
-                                    "enum": ["go_to", "look_at", "point_at", "gesture", "behave", "emote",
-                                        "wait"] },
+                                    "enum": ["go_to", "look_at", "point_at", "gesture", "say", "behave",
+                                        "emote", "wait"] },
                                 "target": { "type": "string", "enum": ["user", "rail", "window", "pet"] },
                                 "window": { "type": "integer" },
                                 "u": { "type": "number", "minimum": 0, "maximum": 1 },
                                 "v": { "type": "number", "minimum": 0, "maximum": 1 },
                                 "gesture": { "type": "string", "enum": ["wave", "nod", "shrug", "look"] },
+                                "text": { "type": "string", "maxLength": 280 },
                                 "behaviour": { "type": "string",
                                     "enum": ["rest", "explore", "play", "sleep", "out", "in"] },
                                 "emote": { "type": "string", "enum": ["chirp", "query", "content", "sigh",
@@ -352,6 +358,21 @@ fn tools() -> Value {
                     "seconds": { "type": "integer", "minimum": 2, "maximum": 15, "default": 10 },
                 },
                 "required": ["steps"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "companion_say",
+            "description": "Say something as iris, your body in the user's VR space: the text shows by her head, \
+                turned to the user, for its reading time (2 s and 0.3 s a word); a newer say replaces it. Out of \
+                the core it is by her, in it above the orb. At most 280 characters, one line: a longer reply \
+                belongs in the terminal. A short word to the user where they are, not a report. Never a window's \
+                title or contents unless the user made that window visible to AI (refused if it names one). \
+                Needs her session up and the headset running.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 280 } },
+                "required": ["text"],
                 "additionalProperties": false,
             },
         },
@@ -575,7 +596,8 @@ fn call(params: &Value) -> Value {
         return match ask(json!({ "op": "companion_look", "companion": args["companion"] })) {
             Ok(v) => json!({ "content": [
                 { "type": "image", "data": v["jpeg_base64"], "mimeType": "image/jpeg" },
-                { "type": "text", "text": "From the pet's eyes; dark rectangles are panels." },
+                { "type": "text", "text": format!("From {} eyes; dark rectangles are panels.",
+                    if args["companion"] == "iris" { "iris's" } else { "the pet's" }) },
             ] }),
             Err(e) => {
                 json!({ "content": [{ "type": "text", "text": format!("{e:#}") }], "isError": true })
@@ -634,6 +656,7 @@ fn call(params: &Value) -> Value {
             "seconds": args["seconds"],
         })),
         Some("orb_found") => ask(json!({ "op": "orb_found" })),
+        Some("companion_say") => ask(json!({ "op": "companion_say", "text": args["text"] })),
         Some("route_label") => ask(json!({
             "op": "route_label",
             "event": args["event"],
