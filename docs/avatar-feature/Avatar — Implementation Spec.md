@@ -271,6 +271,28 @@ First on the headset (2026-11-14): the voice from the core and out on the deck; 
 after the card showed (`voice_ms` on the say's event); too quiet at first, then "better" with the speaking level, and
 the levels asked for and built. Measured in the final pass with the rest: A5 for the voice.
 
+## Listening
+
+Added 2026-11-14 at the user's pick, after Voice: the user talks to iris. They hold left X (the keyboard keeps X while
+open), or make the phone sign by their head with a tracked hand (thumb and little finger out, the three between
+curled, the palm within 30 cm of the eyes, held 0.2 s; Hands.Phone*), both the user's calls. Only then does the
+microphone run (ZrListen); its PCM goes to the host as HEAR a tenth of a second at a time. The host keeps it until
+it is transcribed, by whisper.cpp's whisper-server with `base.en` and Silero's voice detection, started once and kept
+warm (listen.rs), and writes it nowhere; under 0.3 s or quieter than 2% of full scale it isn't speech (whisper made
+"you" of silence). The words are logged (`heard`, by `user`), shown on her card in quotes, and given to her session
+(herdr.rs) as `[zr] The user says to you in VR: "…" (event N). Answer aloud with companion_say.`: before anything
+else, in order, without the minute's gap, as soon as she is idle, or let go after 2 minutes with the headset told.
+She answers with `companion_say` (`iris/CLAUDE.md`). While they speak her card says "listening…", her eyes glow, and
+her voice stops.
+
+On the CPU, not the GPU: ggml took CUDA by itself and the first real utterance aborted on an allocation with the GPU
+full (2026-11-14); warm on the CPU a 7 s line took 1.2 s with `base.en` and 4.4 s with `small.en`, the same words.
+The server is started again if it dies. Without it, the headset is told she can't hear.
+
+First on the headset (2026-11-14), the user: "works awesome". 25 utterances: transcribed in 0.9-1.2 s, her answers
+spoken 95-255 ms after their cards showed, a plan done when asked (back into the orb). Misses: Swedish came out as
+English nonsense (`base.en` is English only; Future work), and whisper still made "you" of two very short clips.
+
 ## Acceptance criteria
 
 Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 where it says so.
@@ -286,6 +308,7 @@ Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 whe
 | A7 | The look and the motion: `./dev.sh look` against the chosen concept art, side by side kept; walking, turning, idling, pointing and the gestures the user's call |
 | A8 | Fail soft: with zr-host stopped, or iris's session ended, it goes back into the core within 5 s; no exceptions in logcat |
 | A9 | Her own mind: each behaviour in the table seen once on the headset, logged with what made it win; out on her own after the user idles, back on her own after 5 min of work |
+| A11 | Listening: an utterance is transcribed within 2 s of the button's release (p95, a sentence of up to 10 s); her answer's first sound within 0.5 s of its card; nothing recorded while neither left X nor the phone sign is held, and no audio kept on the host |
 | A10 | The stack for two: an event routed `small` gets an intent for the right companion; a `companion_plan` for `iris` runs on her, one for the pet on the fox; the fox's own criteria (the companions spec) still met |
 
 ## Slices
@@ -315,7 +338,8 @@ Each has a recommendation, which this spec already assumes.
 
 ## Future work
 
-- Listening: the user's voice to iris (P9's voice input); her own voice is built (Voice, above).
+- Swedish both ways: a multilingual whisper model (`base`, not `base.en`) and a voice that speaks it (Kokoro has none;
+  Piper's `sv_SE` voices do), the user's language heard and answered in it.
 - Touch: handing the ball, throwing it for the fox, a high five.
 - Snapshots with allowed windows composed in, so pointing can be at a line, not a region.
 - Sitting (the Hub's tiers), and following the user between environments.

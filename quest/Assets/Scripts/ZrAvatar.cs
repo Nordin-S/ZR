@@ -165,6 +165,7 @@ public class ZrAvatar : MonoBehaviour
     ZrPetEyes eyes;
     ZrAvatarSay says;
     ZrAvatarVoice voice;
+    ZrListen listen;
     ZrOrbPresence presence;
     ZrCoreMotion core;
     float heartPhase, glintClock;
@@ -271,6 +272,8 @@ public class ZrAvatar : MonoBehaviour
         rig = FindFirstObjectByType<OVRCameraRig>();
         says = gameObject.AddComponent<ZrAvatarSay>();
         voice = new GameObject("iris voice").AddComponent<ZrAvatarVoice>();
+        listen = gameObject.AddComponent<ZrListen>();
+        listen.Changed += Listening;
         presence = FindFirstObjectByType<ZrOrbPresence>();
         core = FindFirstObjectByType<ZrCoreMotion>();
         var halo = Shader.Find("zr/Halo");
@@ -348,6 +351,8 @@ public class ZrAvatar : MonoBehaviour
             Destroy(eyeGlow);
         if (desktop != null)
             desktop.Companion -= FromHost;
+        if (listen != null)
+            listen.Changed -= Listening;
         OVRManager.HMDMounted -= Mounted;
         OVRManager.HMDUnmounted -= Unmounted;
     }
@@ -436,6 +441,8 @@ public class ZrAvatar : MonoBehaviour
             Look(m.id);
         else if (m.type == "say")
             SayNow(m.id, m.text);
+        else if (m.type == "heard")
+            Heard(m);
     }
 
     // Claude looking (ZrOrbPresence): her eyes glow, each a halo facing the viewer, on her eyes as her head turns.
@@ -443,7 +450,8 @@ public class ZrAvatar : MonoBehaviour
     {
         if (eyeGlow == null)
             return;
-        float level = presence != null && Whole && headBone != null ? presence.Looking : 0;
+        // Listening to the user, as when Claude looks through them.
+        float level = Whole && headBone != null ? Mathf.Max(presence != null ? presence.Looking : 0, listen != null && listen.Listening ? 1 : 0) : 0;
         bool on = level > 0.01f;
         if (eyeGlows[0].gameObject.activeSelf != on)
             foreach (var g in eyeGlows)
@@ -466,6 +474,30 @@ public class ZrAvatar : MonoBehaviour
             return;
         }
         eyes.Look(id, Eyes, Gaze, desktop);
+    }
+
+    // The user talking to her (ZrListen): her card says she listens while they hold it, then waits on the words.
+    void Listening(bool on)
+    {
+        if (says == null)
+            return;
+        voice.Expect(-1, -1);
+        says.Say(on ? "listening…" : "…");
+    }
+
+    // What the host made of it: their words on her card until she answers (her say replaces it), or why not.
+    void Heard(ZrCompanionMessage m)
+    {
+        if (says == null || m.given)
+            return;
+        if (!string.IsNullOrEmpty(m.error))
+        {
+            Debug.Log($"zr: iris didn't hear ({m.id}): {m.error}");
+            says.Say($"({m.error})");
+            return;
+        }
+        Debug.Log($"zr: iris heard ({m.id}): {m.text.Length} characters");
+        says.Say($"“{m.text}”");
     }
 
     // A say on its own (companion_say): by her if she is out, else above the orb; the host hears when it showed.
@@ -813,7 +845,7 @@ public class ZrAvatar : MonoBehaviour
         voice.At(speaker);
         if (says != null)
         {
-            says.Held = voice.Speaking;
+            says.Held = voice.Speaking || listen.Listening;
             says.Over(speaker, !Whole);
         }
     }

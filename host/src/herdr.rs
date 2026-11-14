@@ -35,6 +35,8 @@ pub const MODULE: &str = "claude";
 const POLL: Duration = Duration::from_secs(2);
 const GAP: Duration = Duration::from_secs(60);
 const EXPIRES: Duration = Duration::from_secs(300);
+/// What the user said, not yet given to iris: past this the moment has gone, and they're told.
+const HEARD_EXPIRES: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -114,6 +116,9 @@ pub struct Interrupt {
     pub event: i64,
     pub text: String,
     pub at: Instant,
+    /// The user's own words to iris (listen.rs), not an event: each goes, in order, as soon as iris is ready,
+    /// without the minute's gap.
+    pub heard: bool,
 }
 
 /// What became of an interrupt, noted on its event in the log for the digest to pick up.
@@ -138,6 +143,8 @@ pub struct Bridge<A: Agent> {
     agent: A,
     pub state: State,
     pending: Option<Interrupt>,
+    /// What the user said to iris, oldest first.
+    heard: std::collections::VecDeque<Interrupt>,
     last_sent: Option<Instant>,
     digest: Option<Digest>,
     /// The digest sent at the last tick, for the caller to log.
@@ -150,6 +157,7 @@ impl<A: Agent> Bridge<A> {
             agent,
             state: State::Absent,
             pending: None,
+            heard: std::collections::VecDeque::new(),
             last_sent: None,
             digest: None,
             digested: None,
@@ -163,6 +171,10 @@ impl<A: Agent> Bridge<A> {
 
     /// A new interrupt waits to be sent; one already waiting is overtaken and left to the digest.
     pub fn add(&mut self, i: Interrupt) -> Option<(i64, Fate)> {
+        if i.heard {
+            self.heard.push_back(i);
+            return None;
+        }
         self.pending
             .replace(i)
             .map(|old| (old.event, Fate::Digest("overtaken")))
@@ -180,7 +192,31 @@ impl<A: Agent> Bridge<A> {
             let p = self.pending.take().unwrap();
             settled.push((p.event, Fate::Digest("expired")));
         }
+        while let Some(h) = self.heard.front()
+            && now.duration_since(h.at) > HEARD_EXPIRES
+        {
+            let h = self.heard.pop_front().unwrap();
+            settled.push((h.event, Fate::Digest("expired")));
+        }
         if !self.state.ready() {
+            return settled;
+        }
+        // The user's words first: they're talking to her.
+        if let Some(h) = self.heard.pop_front() {
+            let line = format!(
+                "[zr] The user says to you in VR: \"{}\" (event {}). Answer aloud with companion_say.",
+                h.text, h.event
+            );
+            settled.push((
+                h.event,
+                match self.agent.prompt(&line) {
+                    Ok(()) => Fate::Sent,
+                    Err(e) => {
+                        println!("claude: what the user said ({}) not sent: {e:#}", h.event);
+                        Fate::Digest("refused")
+                    }
+                },
+            ));
             return settled;
         }
         let gap_ok = self.last_sent.is_none_or(|t| now.duration_since(t) >= GAP);
@@ -323,7 +359,9 @@ fn settle(companions: &companion::Shared, event: i64, fate: Fate) {
         }
         Fate::Digest(why) => json!({"claude": "digest", "why": why}),
     };
-    companions.lock().unwrap().note(event, note);
+    let mut c = companions.lock().unwrap();
+    c.note(event, note);
+    c.heard_fate(event, &fate);
 }
 
 #[cfg(test)]
@@ -362,6 +400,7 @@ mod tests {
             event,
             text: format!("event {event}"),
             at,
+            heard: false,
         }
     }
 
@@ -384,6 +423,44 @@ mod tests {
             drop(b);
             assert_eq!(f.sent.len(), sent as usize, "{state:?}");
         }
+    }
+
+    #[test]
+    fn the_users_words_go_first_in_order_without_the_gap_and_expire() {
+        let t0 = Instant::now();
+        let said = |event: i64, text: &str, at: Instant| Interrupt {
+            event,
+            text: text.to_string(),
+            at,
+            heard: true,
+        };
+        let mut f = fake(State::Working);
+        let mut b = Bridge::new(&mut f);
+        b.add(interrupt(1, t0));
+        assert_eq!(b.add(said(2, "come out", t0)), None, "not overtaken");
+        b.add(said(3, "and wave", t0));
+        b.add(said(4, "too late", t0));
+        assert!(b.tick(t0).is_empty(), "waits while she works");
+        b.agent.state = State::Idle;
+        assert_eq!(b.tick(t0 + Duration::from_secs(2)), vec![(2, Fate::Sent)]);
+        assert_eq!(b.tick(t0 + Duration::from_secs(4)), vec![(3, Fate::Sent)]);
+        b.agent.state = State::Working;
+        assert_eq!(
+            b.tick(t0 + HEARD_EXPIRES + Duration::from_secs(1)),
+            vec![(4, Fate::Digest("expired"))]
+        );
+        b.agent.state = State::Idle;
+        assert_eq!(
+            b.tick(t0 + Duration::from_secs(6)),
+            vec![(1, Fate::Sent)],
+            "the event after"
+        );
+        drop(b);
+        assert_eq!(
+            f.sent[0],
+            "[zr] The user says to you in VR: \"come out\" (event 2). Answer aloud with companion_say."
+        );
+        assert_eq!(f.sent.len(), 3);
     }
 
     #[test]

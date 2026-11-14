@@ -40,6 +40,15 @@ public static class Hands
     public const float MoveCurl = 150f, MoveLoosen = 30f, MoveUpright = 30f, MovePoseSeconds = 0.2f;
     public const float ThumbPress = 0.025f, ThumbLift = 0.04f, TurnRoll = 40f, TurnRearm = 20f, MoveBreakSeconds = 0.2f;
 
+    // The phone sign (talking to iris, the user's call 2026-11-14): thumb and little finger out, the three between
+    // curled, the hand by the head, as a phone held to the ear. Curled: each of index, middle and ring bent at least
+    // PhoneCurl over its joints (a fist is FistCurl); out: the little finger bent at most PhoneStraight and the thumb's
+    // tip PhoneThumb from the index knuckle; by the head: the palm within PhoneNear of the eyes. Held PhoneHold to
+    // start, broken PhoneBreak to end, so a tracking blip doesn't cut a sentence. First guesses, logged as it starts;
+    // the user's own sign came in at 25 cm, so PhoneNear went from 0.25 to 0.30 (2026-11-14).
+    public const float PhoneCurl = 110f, PhoneStraight = 70f, PhoneThumb = 0.06f, PhoneNear = 0.30f;
+    public const float PhoneHold = 0.2f, PhoneBreak = 0.35f;
+
     // A button down when tracking goes is let up after this long without a valid pose.
     public const float LostSeconds = 0.15f;
 
@@ -98,6 +107,45 @@ public class Flick
         if (!moving && Math.Abs(d) / dt >= Hands.FlickSpeed)
             moving = true;
         return moving ? d : 0;
+    }
+}
+
+/// The phone sign by the head, held: talking to iris (Hands.Phone*). Plain C# so it runs without Unity (HandsTests/).
+public class PhoneSign
+{
+    /// Talking, by the sign.
+    public bool On { get; private set; }
+
+    float holdingSince = -1, brokenSince = -1;
+
+    /// One frame for one hand: its three middle fingers' bends (index, middle, ring), the little finger's, how far
+    /// the thumb tip is from the index knuckle (m), and the palm from the eyes (m); `tracked` false for no hand.
+    public static bool Pose(bool tracked, float index, float middle, float ring, float little, float thumb, float head) =>
+        tracked && index >= Hands.PhoneCurl && middle >= Hands.PhoneCurl && ring >= Hands.PhoneCurl
+        && little <= Hands.PhoneStraight && thumb >= Hands.PhoneThumb && head <= Hands.PhoneNear;
+
+    public bool Update(bool pose, float time)
+    {
+        if (pose)
+        {
+            brokenSince = -1;
+            if (holdingSince < 0)
+                holdingSince = time;
+            if (!On && time - holdingSince >= Hands.PhoneHold)
+                On = true;
+        }
+        else
+        {
+            holdingSince = -1;
+            if (On)
+            {
+                if (brokenSince < 0)
+                    brokenSince = time;
+                if (time - brokenSince >= Hands.PhoneBreak)
+                    On = false;
+            }
+        }
+        return On;
     }
 }
 

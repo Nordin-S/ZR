@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::router::{self, Decision, Example, Pending, Route};
 use crate::windows::{self, Change};
 use crate::wl::monotonic_ns;
-use crate::{environment, herdr, notifications, status, theme, voice};
+use crate::{environment, herdr, listen, notifications, status, theme, voice};
 
 pub type Shared = Arc<Mutex<Companions>>;
 
@@ -109,6 +109,12 @@ pub struct Companions {
     spoken: HashMap<(i64, u16), String>,
     /// Utterances asked of the voice and not yet heard back from it: when they were asked (host ns).
     speaking: HashMap<(i64, u16), u64>,
+    /// Whether whisper started (listen.rs); the headset is told she can't hear when not.
+    pub can_hear: bool,
+    /// What the user is saying to iris (HEAR), by the headset's utterance number: the PCM so far.
+    hearing: HashMap<u32, Vec<u8>>,
+    /// What the user said that went to iris's session, by event, until it is given to her or isn't.
+    heard: std::collections::HashSet<i64>,
 }
 
 /// The most says kept for their voice: a plan's say steps the headset never reaches mustn't pile up.
@@ -169,6 +175,9 @@ impl Companions {
             voices: Vec::new(),
             spoken: HashMap::new(),
             speaking: HashMap::new(),
+            can_hear: false,
+            hearing: HashMap::new(),
+            heard: std::collections::HashSet::new(),
         };
         for who in COMPANIONS {
             if let Some(m) = c
@@ -266,6 +275,104 @@ impl Companions {
             self.spoken.remove(&oldest);
         }
         self.spoken.insert((id, step), text.to_string());
+    }
+
+    /// HEAR: a piece of what the user says to iris (proto/wire.md: `u32 utterance`, `u8 last`, s16le PCM at 16 kHz),
+    /// kept until the last, then transcribed on a thread of its own.
+    pub fn hear(shared: &Shared, payload: &[u8]) -> anyhow::Result<()> {
+        let mut f = crate::wire::Fields::new(payload);
+        let (utterance, last) = (f.u32()?, f.u8()? != 0);
+        let pcm = &payload[5..];
+        let mut c = shared.lock().unwrap();
+        let held = c.hearing.entry(utterance).or_default();
+        if held.len() + pcm.len() <= listen::MOST * 2 {
+            held.extend_from_slice(pcm);
+        }
+        if !last {
+            return Ok(());
+        }
+        let pcm = c.hearing.remove(&utterance).unwrap_or_default();
+        if pcm.len() < listen::LEAST * 2 {
+            return Ok(());
+        }
+        if !c.can_hear {
+            c.tell_heard(
+                None,
+                None,
+                Some("iris can't hear: whisper isn't running on the laptop"),
+            );
+            return Ok(());
+        }
+        drop(c);
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let words = listen::transcribe(&pcm);
+            let ms = start.elapsed().as_millis();
+            let seconds = pcm.len() as f64 / 2.0 / listen::RATE as f64;
+            shared.lock().unwrap().heard_words(words, ms, seconds);
+        });
+        Ok(())
+    }
+
+    /// What whisper made of an utterance: logged, shown on her card, and given to her session.
+    fn heard_words(&mut self, words: anyhow::Result<Option<String>>, ms: u128, seconds: f64) {
+        let text = match words {
+            Ok(Some(t)) => t,
+            Ok(None) => return self.tell_heard(None, None, Some("didn't catch that")),
+            Err(e) => {
+                println!("listen: not transcribed: {e:#}");
+                self.error("whisper failed");
+                return self.tell_heard(None, None, Some("couldn't make that out: whisper failed"));
+            }
+        };
+        let seconds = (seconds * 10.0).round() / 10.0;
+        let id = self
+            .log(
+                "user",
+                "heard",
+                &json!({"companion": IRIS, "text": text, "seconds": seconds, "heard_ms": ms}),
+            )
+            .unwrap_or(0);
+        println!("listen: heard {seconds} s in {ms} ms ({id})");
+        if self.session == herdr::State::Absent || self.claude.is_none() {
+            return self.tell_heard(Some(id), Some(&text), Some("her session isn't running"));
+        }
+        self.tell_heard(Some(id), Some(&text), None);
+        if let Some(tx) = &self.claude {
+            self.heard.insert(id);
+            let _ = tx.send(herdr::Interrupt {
+                event: id,
+                text,
+                at: std::time::Instant::now(),
+                heard: true,
+            });
+        }
+    }
+
+    /// To the headset, for her card: what was heard, or why nothing will come of it.
+    fn tell_heard(&mut self, id: Option<i64>, text: Option<&str>, error: Option<&str>) {
+        // 0 and "" for none: the headset's JsonUtility has no nulls.
+        self.broadcast(
+            json!({"type": "heard", "companion": IRIS, "id": id.unwrap_or(0), "text": text.unwrap_or(""),
+                   "error": error.unwrap_or("")})
+            .to_string(),
+        );
+    }
+
+    /// What became of the user's words (herdr.rs): given to her, or not, which the headset hears.
+    pub fn heard_fate(&mut self, event: i64, fate: &herdr::Fate) {
+        if !self.heard.remove(&event) {
+            return;
+        }
+        let m = match fate {
+            herdr::Fate::Sent => {
+                json!({"type": "heard", "companion": IRIS, "id": event, "given": true})
+            }
+            herdr::Fate::Digest(why) => json!({"type": "heard", "companion": IRIS, "id": event,
+                                               "error": format!("she didn't get it ({why})")}),
+        };
+        self.broadcast(m.to_string());
     }
 
     /// The headset showed a say (its id and step): its voice, if she has one. Each is spoken once.
@@ -401,6 +508,7 @@ impl Companions {
                 event,
                 text: text.to_string(),
                 at: std::time::Instant::now(),
+                heard: false,
             });
         }
     }
@@ -1629,6 +1737,62 @@ mod tests {
             say["outcome"]["shown_ms"].is_number(),
             "the card's timing stays: {say}"
         );
+    }
+
+    #[test]
+    fn what_the_user_says_is_shown_logged_and_given_to_her_session() {
+        let shared: Shared = Arc::new(Mutex::new(memory()));
+        let (_, rx) = shared.lock().unwrap().subscribe();
+        let heard = |rx: &Receiver<String>| -> Vec<Value> {
+            rx.try_iter()
+                .map(|m| serde_json::from_str::<Value>(&m).unwrap())
+                .filter(|m| m["type"] == "heard")
+                .collect()
+        };
+        let piece = |utterance: u32, last: bool, samples: usize| {
+            let mut p = utterance.to_le_bytes().to_vec();
+            p.push(last as u8);
+            p.extend(std::iter::repeat_n(0u8, samples * 2));
+            p
+        };
+        // A tap isn't speech; without whisper she can't hear.
+        Companions::hear(&shared, &piece(1, true, 100)).unwrap();
+        assert!(heard(&rx).is_empty());
+        Companions::hear(&shared, &piece(2, false, listen::LEAST)).unwrap();
+        Companions::hear(&shared, &piece(2, true, 10)).unwrap();
+        let h = heard(&rx);
+        assert!(
+            h[0]["error"].as_str().unwrap().contains("can't hear"),
+            "{h:?}"
+        );
+        assert!(shared.lock().unwrap().hearing.is_empty(), "nothing kept");
+
+        let (tx, interrupts) = mpsc::channel();
+        let mut c = shared.lock().unwrap();
+        c.heard_words(Ok(Some("come out".into())), 900, 2.04);
+        assert!(heard(&rx)[0]["error"].as_str().unwrap().contains("session"));
+        c.claude = Some(tx);
+        c.session = herdr::State::Idle;
+        c.heard_words(Ok(None), 300, 1.0);
+        assert_eq!(heard(&rx)[0]["error"], "didn't catch that");
+        c.heard_words(Ok(Some("come out".into())), 900, 2.04);
+        let h = heard(&rx);
+        assert_eq!(
+            (h[0]["text"].as_str(), h[0]["error"].as_str()),
+            (Some("come out"), Some(""))
+        );
+        let i = interrupts.try_recv().unwrap();
+        assert!(i.heard && i.text == "come out");
+        let (log, _) = c.events(None, None, 10).unwrap();
+        let e = log.iter().find(|e| e["id"] == i.event).unwrap();
+        assert_eq!(
+            (e["kind"].as_str(), e["body"]["seconds"].as_f64()),
+            (Some("heard"), Some(2.0))
+        );
+        c.heard_fate(i.event, &herdr::Fate::Sent);
+        assert_eq!(heard(&rx)[0]["given"], true);
+        c.heard_fate(i.event, &herdr::Fate::Sent);
+        assert!(heard(&rx).is_empty(), "once");
     }
 
     #[test]

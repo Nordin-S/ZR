@@ -18,6 +18,8 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <!-- The link monitor's signal, band and rate (Stream.kt: Link). -->
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+  <!-- Talking to iris (ZrListen): only while left X or the phone sign is held. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="true" />
   <horizonos:uses-horizonos-sdk horizonos:minSdkVersion="60" horizonos:targetSdkVersion="207" />
 </manifest>

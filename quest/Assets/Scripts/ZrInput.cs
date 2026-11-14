@@ -192,6 +192,30 @@ public class ZrInput : MonoBehaviour
         return true;
     }
 
+    /// One tracked hand's phone sign (PhoneSign.Pose), by the eyes at `head`, and what was measured (for the log).
+    /// False with a controller on that side or the hand not tracked.
+    public static bool Phone(bool left, Vector3 head, out string measured)
+    {
+        measured = null;
+        if (instance == null || OVRInput.IsControllerConnected(left ? OVRInput.Controller.LTouch : OVRInput.Controller.RTouch))
+            return false;
+        var hand = instance.hands[left ? 0 : 1];
+        if (hand == null || !hand.IsTracked || !hand.IsDataHighConfidence)
+            return false;
+        var k = left ? instance.leftSkeleton : instance.rightSkeleton;
+        Transform thumb = Bone(k, OVRSkeleton.BoneId.XRHand_ThumbTip), knuckle = Bone(k, OVRSkeleton.BoneId.XRHand_IndexProximal);
+        Transform palm = Bone(k, OVRSkeleton.BoneId.XRHand_Palm);
+        if (thumb == null || knuckle == null || palm == null)
+            return false;
+        float index = Bend(k, OVRSkeleton.BoneId.XRHand_IndexMetacarpal, OVRSkeleton.BoneId.XRHand_IndexProximal, OVRSkeleton.BoneId.XRHand_IndexIntermediate, OVRSkeleton.BoneId.XRHand_IndexDistal, OVRSkeleton.BoneId.XRHand_IndexTip);
+        float middle = Bend(k, OVRSkeleton.BoneId.XRHand_MiddleMetacarpal, OVRSkeleton.BoneId.XRHand_MiddleProximal, OVRSkeleton.BoneId.XRHand_MiddleIntermediate, OVRSkeleton.BoneId.XRHand_MiddleDistal, OVRSkeleton.BoneId.XRHand_MiddleTip);
+        float ring = Bend(k, OVRSkeleton.BoneId.XRHand_RingMetacarpal, OVRSkeleton.BoneId.XRHand_RingProximal, OVRSkeleton.BoneId.XRHand_RingIntermediate, OVRSkeleton.BoneId.XRHand_RingDistal, OVRSkeleton.BoneId.XRHand_RingTip);
+        float little = Bend(k, OVRSkeleton.BoneId.XRHand_LittleMetacarpal, OVRSkeleton.BoneId.XRHand_LittleProximal, OVRSkeleton.BoneId.XRHand_LittleIntermediate, OVRSkeleton.BoneId.XRHand_LittleDistal, OVRSkeleton.BoneId.XRHand_LittleTip);
+        float spread = Vector3.Distance(thumb.position, knuckle.position), near = Vector3.Distance(palm.position, head);
+        measured = $"index {index:F0} middle {middle:F0} ring {ring:F0} little {little:F0} thumb {spread * 100:F1} cm, {near * 100:F0} cm from the eyes";
+        return PhoneSign.Pose(true, index, middle, ring, little, spread, near);
+    }
+
     // Holding the ball (ZrBall): a controller's grip past the first to close, open again under the second; a tracked
     // hand's three outer fingers curled round it (Curl, less than a fist's FistCurl) or a firm pinch, and let go once
     // both are open. First guesses: what each measured is logged as the ball is grabbed and let go.

@@ -46,7 +46,8 @@ private const val KEY = 23
 private const val COMPANION = 24
 private const val COMPANION_EVENT = 25
 private const val VOICE = 26
-private const val VERSION = 15
+private const val HEAR = 27
+private const val VERSION = 16
 /** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
 private const val MIN_CODED = 128
 /**
@@ -682,6 +683,19 @@ class Windows(private val host: String, private val port: Int, private val key: 
         val id = app.toByteArray(Charsets.UTF_8)
         val b = ByteBuffer.allocate(5 + 2 + id.size).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + 2 + id.size).put(LAUNCH.toByte()).putShort(id.size.toShort()).put(id)
+        return try {
+            synchronized(o) { o.write(b.array()) }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** A piece of what the user says to iris (proto/wire.md, HEAR): s16le PCM at 16 kHz; `last` ends the utterance. */
+    fun hear(utterance: Int, last: Boolean, pcm: ByteArray): Boolean {
+        val o = out ?: return false
+        val b = ByteBuffer.allocate(5 + 5 + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(1 + 5 + pcm.size).put(HEAR.toByte()).putInt(utterance).put(if (last) 1 else 0).put(pcm)
         return try {
             synchronized(o) { o.write(b.array()) }
             true

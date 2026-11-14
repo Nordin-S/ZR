@@ -620,6 +620,8 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       diamond in its top edge's gap. Checked on the headset by the user: turned on for one window, its title
       reached `zr-mcp` and no other window's did. Pixels will be held to the same flag when AI can see them)
 - [ ] Voice input → agent → actions (input layer + `hyprctl` + AT-SPI)
+      (2026-11-14: voice to iris is built, the avatar spec's Listening; acting on windows by voice goes through her
+      tools, which ask the user first, and isn't tried yet)
 - [ ] NPCs: pet and avatar driven by AI intents; local animation and navigation on the headset
       (The design agreed 2026-11-03 is in ARCHITECTURE, Scene graph & AI: Claude plans the next 5-15 s each turn,
       the NPC carries it out with its own autonomous logic in between, snapshots from its eyes and interrupts go
@@ -1112,6 +1114,9 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     on the laptop, VOICE to the headset (wire v15), from her head or the orb, her heart lit by it; the first sentence
     110-140 ms after the card. Sound › Sound in VR: overall, environment, voice, companions and menu levels, − / + and
     on/off, the user's layout. A5's voice waits for the final pass.)
+    (2026-11-14, Listening (the spec's Listening, the user's pick): hold left X or make the phone sign and talk to
+    her; whisper base.en on the laptop's CPU (~1 s), the words to her session first, her answer aloud. The user:
+    "works awesome". Swedish waits for a multilingual model and voice; A11 for the final pass.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

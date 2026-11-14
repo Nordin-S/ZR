@@ -54,6 +54,9 @@ public class ZrKeyboard : MonoBehaviour
     /// keyboard's this frame, not the panel's behind it.
     public static bool TakesRight => instance != null && instance.open && instance.captured[1] != null;
 
+    /// Open: its X picks a suggestion, so X doesn't talk to iris (ZrListen).
+    public static bool Open => instance != null && instance.open;
+
     /// A word is composing, or the layout is being edited: the sticks, A/X and stick clicks belong to the keyboard,
     /// so panels and locomotion leave them alone.
     public static bool TakesControls => instance != null && instance.open && instance.composer != null

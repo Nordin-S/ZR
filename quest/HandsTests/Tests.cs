@@ -41,6 +41,7 @@ static class Tests
         MoveFistNeverAims();
         MoveTurns();
         MoveBroken();
+        Phone();
         Console.WriteLine($"{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
@@ -610,6 +611,34 @@ static class Tests
         Check("move: the fist opened cancels", !open[^1].Aiming && !open[^1].Ready);
         var after = Move(m, ref t, 10, 0.06f);
         Check("move: and no jump after", Count(after, s => s.Jump) == 0);
+    }
+
+    /// The phone sign: only the whole sign by the head; held a moment to start, a blip doesn't end it.
+    static void Phone()
+    {
+        Check("phone: the sign by the head", PhoneSign.Pose(true, 150, 160, 150, 30, 0.08f, 0.15f));
+        Check("phone: not a fist", !PhoneSign.Pose(true, 150, 160, 150, 170, 0.03f, 0.15f));
+        Check("phone: not an open hand", !PhoneSign.Pose(true, 20, 20, 20, 20, 0.08f, 0.15f));
+        Check("phone: not pointing", !PhoneSign.Pose(true, 20, 160, 150, 160, 0.08f, 0.15f));
+        Check("phone: not away from the head", !PhoneSign.Pose(true, 150, 160, 150, 30, 0.08f, 0.45f));
+        Check("phone: not untracked", !PhoneSign.Pose(false, 150, 160, 150, 30, 0.08f, 0.15f));
+        var p = new PhoneSign();
+        float t = 0;
+        for (; t < 0.15f; t += 1 / 72f)
+            p.Update(true, t);
+        Check("phone: not at once", !p.On);
+        for (; t < 0.3f; t += 1 / 72f)
+            p.Update(true, t);
+        Check("phone: held, on", p.On);
+        float blip = t;
+        for (; t < blip + 0.2f; t += 1 / 72f)
+            p.Update(false, t);
+        Check("phone: a blip keeps it", p.On);
+        p.Update(true, t);
+        float off = t;
+        for (; t < off + 0.5f; t += 1 / 72f)
+            p.Update(false, t);
+        Check("phone: broken, off", !p.On);
     }
 
     static void Check(string name, bool ok)

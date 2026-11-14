@@ -81,6 +81,9 @@ public class ZrCompanionMessage
     public string intent, target, behaviour, emote, on;
     // iris's gesture intent (slice 4); on `say`, what she says (slice 5).
     public string gesture, text;
+    // On `heard` (what the user said to iris): why nothing came of it, if not "", and whether her session got it.
+    public string error;
+    public bool given;
     public int seconds;
     public long @event;
     // On `state` and `persona`: what Claude set (companion_persona).

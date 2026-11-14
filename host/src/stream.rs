@@ -87,6 +87,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     companion::Companions::bridge(&companions, status.clone(), memory.clone());
     companion::watch(companions.clone(), &windows, &status);
     crate::voice::start(&companions);
+    companions.lock().unwrap().can_hear = crate::listen::start();
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),
@@ -397,6 +398,7 @@ fn list(
                 wire::COMPANION_EVENT => Fields::new(&payload)
                     .str()
                     .and_then(|json| companions.lock().unwrap().headset(&json)),
+                wire::HEAR => companion::Companions::hear(&companions, &payload),
                 wire::PLACED => save_placed(&windows, &layout, &payload),
                 wire::SHOW => show(&windows, &payload),
                 wire::AI => ai(&windows, &payload),

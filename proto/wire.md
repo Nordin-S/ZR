@@ -1,4 +1,4 @@
-# zr wire protocol v15
+# zr wire protocol v16
 
 The host listens on `127.0.0.1:7600`; over USB the headset reaches it through `adb reverse tcp:7600 tcp:7600`.
 The headset opens one connection for the window list and one per window it shows. Separate connections keep
@@ -43,6 +43,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 24 | COMPANION | host → headset | `str json` (cut only at the u16 length): the pet's saved state, then the desktop events it reacts to (below), on the window-list connection |
 | 25 | COMPANION_EVENT | headset → host | `str json`: the pet's state, its behaviour changes and reactions (below), on the window-list connection |
 | 26 | VOICE | host → headset | `u64 id`, `u16 step`, `u8 last`, then s16le mono PCM at 24 kHz to the message's end: a piece of iris's voice for a say (below), at most a second each, on the window-list connection |
+| 27 | HEAR | headset → host | `u32 utterance`, `u8 last`, then s16le mono PCM at 16 kHz to the message's end (at most 3,200 bytes, a tenth of a second): what the user says to iris while they hold left X or the phone sign (below), on the window-list connection |
 
 `str` is a `u16` byte length followed by UTF-8 (the host cuts titles at 512 bytes, never a STATUS state).
 ## Security
@@ -148,6 +149,12 @@ Her voice (v15): `said` asks for it, for a say on its own (`step` 0 or left out)
 `step`, sentence by sentence; `last` on the final piece, which may be empty (nothing could be spoken). Without a voice
 on the host no VOICE comes, and the card is all there is.
 
+Listening (v16): HEAR carries the user's words to iris as they are recorded, `last` on the final piece; utterance
+numbers are the headset's. The host keeps the audio only until it is transcribed, then sends
+`{"type":"heard","companion":2,"id","text","error"}` (`id` the event it was logged as, 0 and `""` for none):
+`text` what it heard, or `error` why nothing will come of it (nothing caught, no whisper, her session down). Once
+her session is given the words, `{"type":"heard","companion":2,"id","given":true}`; her answer comes as a `say`.
+
 Layout: when a pose was saved for a window, PLACE follows the first WINDOW that shows it (not later ones, which only
 carry a new title). The headset sends PLACED on the window-list connection whenever the user finishes moving or
 resizing a panel, and when a resize from a handle shifts it. The host keeps the pose per app, with the window's size
@@ -205,7 +212,7 @@ The host computes the logical size as buffer size ÷ the window's monitor scale 
 always describes the frames that follow. Hyprland's own window size is the layout target, which runs ahead
 of what the app has drawn during a resize. If Hyprland can't report the scale, the host assumes 1.
 
-v15 added VOICE (iris's voice) and `said`'s `step`; v14 added COMPANION and COMPANION_EVENT, and PING on the window list (the pet's reaction times); v13 added TEXT's and KEY's `sent_ns` (input → response latency, P7); v12 added TEXT and KEY; v11 added VIEW and PLACE from AI; v10 added AI and WINDOW's `ai`; v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
+v16 added HEAR (talking to iris) and `heard`; v15 added VOICE (iris's voice) and `said`'s `step`; v14 added COMPANION and COMPANION_EVENT, and PING on the window list (the pet's reaction times); v13 added TEXT's and KEY's `sent_ns` (input → response latency, P7); v12 added TEXT and KEY; v11 added VIEW and PLACE from AI; v10 added AI and WINDOW's `ai`; v9 added STATUS and ACTION; v8 added APPS and LAUNCH; v7 added SHOW; v6 made WINDOW's flag a state (listed or shown); v5 added PLACE and PLACED; v4 added RESIZE; v3 added LIST, OPEN and WINDOW (multiple windows); v2 added POINTER and SCROLL; v1 added the logical size; v0 was HELLO with buffer size only.
 
 ## Why not protobuf yet
 

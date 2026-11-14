@@ -72,6 +72,16 @@ public class ZrDesktop : MonoBehaviour
     /// COMPANION_EVENT to the host: false while there's no connection (the pet keeps its state on the headset then).
     public bool SendCompanion(string json) => windows != null && windows.Call<bool>("companion", json);
 
+    /// HEAR to the host: a piece of what the user says to iris (ZrListen); false without a connection.
+    public bool SendHear(int utterance, bool last, byte[] pcm)
+    {
+        if (windows == null)
+            return false;
+        var b = new sbyte[pcm.Length];
+        System.Buffer.BlockCopy(pcm, 0, b, 0, pcm.Length);
+        return windows.Call<bool>("hear", utterance, last, b);
+    }
+
     /// Whether the host is connected now (false off the headset).
     public bool Connected => windows != null && windows.Call<bool>("connected");
 
