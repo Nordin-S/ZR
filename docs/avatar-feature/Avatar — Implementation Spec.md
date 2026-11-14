@@ -237,14 +237,18 @@ where it is to land (IK, as her point) and the ball leaves her palm at the top w
 (zr/Streak) behind it for its flight. No captured throw: the Rokoko quarterback throw was cut and rendered on her, and
 read human and athletic (side-on, a step, an overhand whip), so the user picked the light flick. The fox fetches it
 back to her rather than to the user (ZrBall.ByIris), she calls it out of its mouth as it comes within 1.8 m, and so
-for three throws; then the fox keeps it and drops it at her feet. Where she tosses it: 4.5 m (then 3 m) out, round
-from away from the user, the first throw whose rest spot, run through the ball's own physics bounces and all
-(ZrBall.RestsAt), the fox can reach, 2.5 m or more from the user and clear of panels (aimed straight out from the
-user, the first throws went off the deck's edge). Her mind's `Play`: on her own while the user idles 20 s with the
+for three throws; then the fox keeps it and drops it at her feet. Where she tosses it: a low lob (0.85 s and 0.1 s a
+metre aloft); every throw of 1.5 to 4.5 m at 12 angles round her is run through the ball's own physics, bounces and
+all (ZrBall.RestsAt), and she picks the one resting nearest 4.5 m off whose spot the fox can reach, 0.7 m in from the
+deck's edge, 2.5 m or more from the user, clear of panels and not flying over the core (a lob across it fell into the
+well); re-checked at release, shortened if the spot no longer holds; with none, 1.5 m toward the user. (Aimed
+straight out from the user, the first throws went off the deck's edge.) Her mind's `Play`: on her own while the user idles 20 s with the
 ball loose within 12 m and the fox within 10 m, at most every 3 min; asked by a plan step `behave play` (done once the
-game is on); below Watch, so the user's work ends it; the user taking the ball ends it; 30 s with nothing happening
+game is on); below Watch, so the user's work ends it; moving out of the user's way (Follow) pauses it and she goes back to the
+game after; the user taking the ball ends it; 30 s with nothing happening
 gives it up. First on the headset (2026-11-14): three throws fetched and called back out of the fox's mouth; the
-user's look and feel not yet asked.
+user's look and feel not yet asked. With the searched aim (2026-11-14): three throws resting 4.6 to 5.0 m from the
+centre, all on the deck; the user: "looks okey".
 
 ## Acceptance criteria
 

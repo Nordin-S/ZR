@@ -17,6 +17,7 @@ using System;
 ///
 /// Play (avatar spec, Play): a game of fetch with the fox, on her own while the user idles with the ball loose and the
 /// fox about, at most every PlayEvery; or asked (Claude's plan, behave play). Below watching: the user's work ends it.
+/// Moving out of the user's way (Follow) only pauses a game: it goes on after (InGame); anything else ends it.
 public class ZrAvatarMind
 {
     public enum Behaviour { In, Out, Rest, Follow, Watch, Greet, Investigate, Come, Leave, Intent, Play }
@@ -61,6 +62,9 @@ public class ZrAvatarMind
 
     bool greeting, coming, calledOut, sentBack, askedOut, askedIn, intending, askedPlay;
     float beckoned, noticed, worked, breakFor, sincePlay = PlayEvery;
+
+    /// A game of fetch going: playing, or paused while she moves out of the user's way.
+    public bool InGame { get; private set; }
 
     /// The user's call (the triangle, the wrist hub's tile): out, or back in. Out without her session, she stays in.
     public void Call(bool @out)
@@ -125,9 +129,12 @@ public class ZrAvatarMind
                 break;
             case Behaviour.Play:
                 askedPlay = false;
+                InGame = false;
                 break;
         }
-        if (b != Behaviour.Out && b != Behaviour.Leave)
+        if (b == Behaviour.Follow && InGame)
+            Switch(Behaviour.Play, "back to the game");
+        else if (b != Behaviour.Out && b != Behaviour.Leave)
             Switch(Behaviour.Rest, $"{Name(b)} done");
     }
 
@@ -153,7 +160,7 @@ public class ZrAvatarMind
         Company = Clamp(Company + dt * (together ? -CompanyAttended : CompanyAlone));
         Curiosity = Clamp(Curiosity + dt * CuriosityQuiet);
         Since += dt;
-        sincePlay = Current == Behaviour.Play ? 0 : sincePlay + dt;
+        sincePlay = InGame ? 0 : sincePlay + dt;
         noticed = Current == Behaviour.Investigate ? (Since > InvestigateGiveUp ? 0 : noticed) : noticed - dt;
         if (Current == Behaviour.Greet && Since > GreetGiveUp)
             greeting = false;
@@ -190,6 +197,14 @@ public class ZrAvatarMind
 
     void Switch(Behaviour b, string why)
     {
+        // Asked, the game starts; from there it is a game like her own.
+        if (b == Behaviour.Play)
+        {
+            InGame = true;
+            askedPlay = false;
+        }
+        else if (b != Behaviour.Follow)
+            InGame = false;
         Current = b;
         Since = 0;
         Why = why;
@@ -253,7 +268,7 @@ public class ZrAvatarMind
             case Behaviour.Play:
                 if (askedPlay)
                     return 0.9f;
-                if (Current == Behaviour.Play)
+                if (Current == Behaviour.Play || InGame)
                     return 0.5f;
                 return !s.Working && s.BallFree && s.Quiet >= PlayQuiet && sincePlay >= PlayEvery ? 0.5f : 0;
         }

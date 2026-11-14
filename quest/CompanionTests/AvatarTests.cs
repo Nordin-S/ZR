@@ -31,6 +31,7 @@ static class AvatarTests
         NoSessionNoAsks();
         PlaysWhenIdleWithTheBallLoose();
         AskedToPlay();
+        MovingAsidePausesTheGame();
     }
 
     static ZrAvatarMind.Senses Here() => new ZrAvatarMind.Senses { Present = true };
@@ -421,5 +422,24 @@ static class AvatarTests
         m.Finished(B.Greet);
         Tests.Check("then plays, even with the ball not loose", Run(m, Here(), Tick) == B.Play, m.Current.ToString());
         Tests.Check("asked", m.Why == "asked to play", m.Why);
+    }
+
+    static void MovingAsidePausesTheGame()
+    {
+        var m = new ZrAvatarMind();
+        m.Ask(B.Play);
+        Run(m, Here(), Tick);
+        m.Finished(B.Out);
+        Run(m, Here(), Tick);
+        m.Finished(B.Greet);
+        Run(m, Here(), Tick);
+        var s = Here();
+        s.PlaceBad = true;
+        Tests.Check("in the user's way mid-game, she moves", Run(m, s, Tick) == B.Follow, m.Current.ToString());
+        Tests.Check("the game paused, not over", m.InGame);
+        m.Finished(B.Follow);
+        Tests.Check("moved, the game goes on", Run(m, Here(), Tick) == B.Play, m.Current.ToString());
+        m.Finished(B.Play);
+        Tests.Check("over, no game", !m.InGame && Run(m, Here(), 5) == B.Rest, m.Current.ToString());
     }
 }

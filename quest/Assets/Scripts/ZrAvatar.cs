@@ -103,16 +103,20 @@ public class ZrAvatar : MonoBehaviour
     // Her chest above her feet (m).
     const float Chest = 1.2f;
     // Play (fetch with the fox, her light flick; the user's pick, 2026-11-14, over a captured throw that read human and
-    // athletic): Rounds throws a game; the fox within FoxAbout m to count as about; the ball to land Toss m from her
-    // (or TossShort), in a flight of FlightBase + FlightPer s a metre, and to come to rest, bounces and all, where the
-    // fox can get it and at least UserClear m from the user (aimed straight out from the user, the first throws went
-    // off the deck's edge, 2026-11-14). Her hand up toward it over FlickUp s, the ball off at the top, the hand down over FlickDown;
+    // athletic): Rounds throws a game; the fox within FoxAbout m to count as about; the ball to come to rest about
+    // Toss m from her (TossTo), in a flight of FlightBase + FlightPer s a metre, where the fox can get it and at least
+    // UserClear m from the user (aimed straight out from the user, the first throws went off the deck's edge,
+    // 2026-11-14). Her hand up toward it over FlickUp s, the ball off at the top, the hand down over FlickDown;
     // the ball in her hand HoldFor s first. The fox bringing it back, she calls it within TakeFrom m; the game given up
     // after PlayStuck s with nothing happening. The ball's streak: TrailFor s behind it, BallTrail m wide, StreakFor s.
     const int Rounds = 3;
-    const float FoxAbout = 10, Toss = 4.5f, TossShort = 3, UserClear = 2.5f, FlightBase = 0.6f, FlightPer = 0.12f;
+    // A lob: flat and fast, a throw rolled metres past where it landed, and a little off in where it left her hand put
+    // it off the deck (2026-11-14); a second apart, 3.4 m high, too high. EdgeClear: its rest this far in from where
+    // the fox can't go; never over the core (one predicted to cross it fell into the well).
+    const float FoxAbout = 10, Toss = 4.5f, UserClear = 2.5f, FlightBase = 0.85f, FlightPer = 0.1f, EdgeClear = 0.7f;
     const float FlickUp = 0.45f, FlickDown = 0.6f, HoldFor = 1, TakeFrom = 1.8f, PlayStuck = 30;
     const float BallTrailLag = 0.22f, BallTrailWidth = 0.05f, StreakFor = 1.6f;
+    static readonly float[] TossFar = { 1.5f, 2.25f, 3, 3.75f, 4.5f };
     static readonly float[] TossAngles = { 0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180 };
 
     // Her eyes' lights in her head bone's own frame, from the mask's eye channel on the model (measured 2026-11-14):
@@ -858,10 +862,16 @@ public class ZrAvatar : MonoBehaviour
     void Begin(ZrAvatarMind.Behaviour was, ZrAvatarMind.Behaviour b, Vector3 eye)
     {
         Debug.Log($"zr: iris {b.ToString().ToLowerInvariant()} ({mind.Why})");
+        // Out of the user's way mid-game, it pauses (the ball let go if she has it) and picks up after.
         if (was == ZrAvatarMind.Behaviour.Play)
-            EndGame();
-        if (b == ZrAvatarMind.Behaviour.Play)
+            EndGame(mind.InGame);
+        if (b == ZrAvatarMind.Behaviour.Play && was != ZrAvatarMind.Behaviour.Follow)
             BeginGame();
+        else if (b == ZrAvatarMind.Behaviour.Play)
+        {
+            fetch = Fetch.Waiting;
+            fetchAt = fetchMoved = Time.time;
+        }
         Report(new ZrAvatarReport
         {
             type = "behaviour", from = was.ToString().ToLowerInvariant(), to = b.ToString().ToLowerInvariant(),
@@ -1528,13 +1538,13 @@ public class ZrAvatar : MonoBehaviour
         fetchMoved = Time.time;
     }
 
-    // The game over (or cut): the ball let go if she has it, her hand down.
-    void EndGame()
+    // The game over, or paused: the ball let go if she has it, her hand down.
+    void EndGame(bool paused)
     {
         var ball = pet != null ? pet.Toy : null;
         if (ball != null && ball.Held == ZrBall.Holder.Iris)
             ball.Release();
-        Debug.Log($"zr: iris game over after {rounds} throws");
+        Debug.Log(paused ? $"zr: iris game paused after {rounds} throws" : $"zr: iris game over after {rounds} throws");
         fetch = Fetch.None;
     }
 
@@ -1616,7 +1626,7 @@ public class ZrAvatar : MonoBehaviour
             case Fetch.Flicking:
                 if (t >= FlickUp && ball.Held == ZrBall.Holder.Iris)
                 {
-                    ball.Launch(Flight(ball.Position, tossTo));
+                    ball.Launch(Aim(ball, tossTo));
                     rounds++;
                     launchedAt = Time.time;
                     ballTrailed.Clear();
@@ -1644,31 +1654,84 @@ public class ZrAvatar : MonoBehaviour
         }
     }
 
-    // Where to toss it: Toss (then TossShort) m out from her, starting away from the user and round from there, the
-    // first whose throw, run through the ball's own physics, comes to rest where the fox can get it, clear of the user
-    // and the panels; else short toward the user's side of her, which is on the deck.
+    // Where to toss it: each of TossAngles round from away from the user, each of TossFar out, the throw run through
+    // the ball's own physics, bounces and roll and all; of those that come to rest somewhere fine and not over the
+    // core, the one whose rest is nearest Toss m from her. A throw always rolls on past where it lands, so asking its
+    // rest to be near where it was aimed found none (2026-11-14). Else short toward the user's side of her.
     Vector3 TossTo(ZrBall ball)
     {
         Vector3 user = rig.centerEyeAnchor.position;
         Vector3 away = Flat(transform.position - user);
         away = away.sqrMagnitude > 1e-4f ? away.normalized : transform.forward;
         float floor = area != null ? area.Floor : transform.position.y;
-        Vector3 from = Palm();
-        foreach (float far in new[] { Toss, TossShort })
+        Vector3 from = Palm(), best = Vector3.zero;
+        float bestOff = float.MaxValue, bestFar = 0, bestAngle = 0, bestRest = 0;
+        foreach (float far in TossFar)
             foreach (float a in TossAngles)
             {
                 Vector3 p = transform.position + Quaternion.Euler(0, a, 0) * away * far;
                 p.y = floor + ZrBall.Radius;
-                Vector3 rest = ball.RestsAt(from, Flight(from, p));
-                if (pet.Reaches(rest) && Flat(rest - user).magnitude >= UserClear && NearestPanel(rest) >= PanelClear)
+                Vector3 rest = ball.RestsAt(from, Flight(from, p), 5);
+                float off = Mathf.Abs(Flat(rest - transform.position).magnitude - Toss);
+                if (off < bestOff && Fine(rest, user) && !OverCore(from, rest))
                 {
-                    Debug.Log($"zr: iris tosses {far:F1} m at {a:F0} deg from away, to rest {Flat(rest - transform.position).magnitude:F1} m off");
-                    return p;
+                    best = p;
+                    bestOff = off;
+                    bestFar = far;
+                    bestAngle = a;
+                    bestRest = Flat(rest - transform.position).magnitude;
                 }
             }
+        if (bestOff < float.MaxValue)
+        {
+            Debug.Log($"zr: iris tosses {bestFar:F1} m at {bestAngle:F0} deg from away, to rest {bestRest:F1} m off");
+            return best;
+        }
         Debug.Log("zr: iris tosses short: no throw comes to rest where the fox can get it");
-        Vector3 near = transform.position - away * TossShort * 0.5f;
+        Vector3 near = transform.position - away * 1.5f;
         return new Vector3(near.x, floor + ZrBall.Radius, near.z);
+    }
+
+    // A rest spot the fox can reach with room to spare, clear of the user and the panels.
+    bool Fine(Vector3 rest, Vector3 user)
+    {
+        Vector3 c = area != null ? area.transform.position : Vector3.zero;
+        Vector3 outward = Flat(rest - c);
+        outward = outward.sqrMagnitude > 1e-4f ? outward.normalized : Vector3.forward;
+        return pet.Reaches(rest) && pet.Reaches(rest + outward * EdgeClear) && pet.Reaches(rest - outward * EdgeClear) &&
+               Flat(rest - user).magnitude >= UserClear && NearestPanel(rest) >= PanelClear;
+    }
+
+    // Whether the way from `a` to `b` passes nearer the core than either end: over the core, not round the deck.
+    bool OverCore(Vector3 a, Vector3 b)
+    {
+        Vector3 c = area != null ? area.transform.position : Vector3.zero;
+        Vector3 ab = Flat(b - a), ac = Flat(c - a);
+        float t = ab.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector3.Dot(ac, ab) / ab.sqrMagnitude) : 0;
+        float least = Flat(a + ab * t - c).magnitude;
+        return least < Mathf.Min(Flat(a - c).magnitude, Flat(b - c).magnitude) - 0.5f;
+    }
+
+    // At the release, from where the ball really is: the throw to `to`, checked again, else shorter along the same
+    // line until one comes to rest somewhere fine; else the shortest.
+    Vector3 Aim(ZrBall ball, Vector3 to)
+    {
+        Vector3 from = ball.Position, user = rig.centerEyeAnchor.position;
+        Vector3 v = Flight(from, to);
+        foreach (float k in new[] { 1, 0.8f, 0.6f, 0.4f, 0.2f })
+        {
+            Vector3 p = Vector3.Lerp(new Vector3(from.x, to.y, from.z), to, k);
+            v = Flight(from, p);
+            Vector3 rest = ball.RestsAt(from, v, 6);
+            if (Fine(rest, user) && !OverCore(from, rest))
+            {
+                if (k < 1)
+                    Debug.Log($"zr: iris shortens her toss to {k:P0}");
+                return v;
+            }
+        }
+        Debug.Log("zr: iris tosses short, no rest spot fine from her hand");
+        return v;
     }
 
     // The velocity that carries it from `from` to `to` in a flight as long as the distance asks.
