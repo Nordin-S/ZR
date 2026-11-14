@@ -17,7 +17,8 @@
 // the orb's pulse (_Heart, a phase ZrAvatar keeps on ZrCoreMotion's clock: faster working, uneven unsure, held when
 // interrupted) and her glints run on a clock that runs faster while she works (_GlintClock); unsure, her lines waver;
 // an error, they break into pieces and her body jumps in slices for a moment; a finding, a front of light runs out
-// from her heart along every line and they flare; away, she is dimmer; looking, her eyes brighter.
+// from her heart along every line and they flare; away, she is dimmer; looking, her eyes brighter; speaking, her heart
+// swells with her voice and lights her lines near it (_ZrVoice, ZrAvatarVoice).
 //
 // From art/avatar/avatar.py: _Colour Tripo's colour texture; _Mask where the light runs (R lines, G orb and rings,
 // B eyes, A the lines' glow); uv1.x how far the vertex is from the heart along the body (metres).
@@ -75,6 +76,8 @@ Shader "zr/Avatar"
 
         // The orb's moments (ZrOrbPresence's globals; 0 when unset, as in the editor and ZrLook's references).
         float _ZrAwake, _ZrWork, _ZrUnsure, _ZrFracture, _ZrAlign, _ZrAlignFront;
+        // Her voice's loudness, eased (ZrAvatarVoice): 0 silent, ~1 at full voice.
+        float _ZrVoice;
 
         // How high she is drawn, metres above the feet: past her head when whole, so nothing is cut; and the edge's
         // light just below it.
@@ -215,12 +218,15 @@ Shader "zr/Avatar"
                             * (1 + 1.2 * _ZrAlign)
                             * (1 - _ZrFracture * step(Hash2(floor(i.uv * 60) + floor(t * 20)), 0.6));
                 half front = _ZrAlignFront > 0 ? exp(-abs(i.body.x - _ZrAlignFront * 1.35) / 0.05) * 3 : 0;
+                // Speaking, her heart swells with her voice and its light runs a little way out along her lines.
+                half voice = _ZrVoice * exp(-i.body.x / 0.35);
 
                 half3 light = c * _Body
                             + _Amber.rgb * lineAt * _LineStrength
                             + _Hot.rgb * glint * (lineAt * _Glints + near * _GlintGlow)
                             + _Hot.rgb * front * (m.r + near * 0.5)
-                            + lerp(_Amber.rgb, _Hot.rgb, m.g * m.g) * m.g * _OrbStrength * beat * (1 + 0.5 * _ZrAlign)
+                            + _Hot.rgb * voice * (lineAt * 1.5 + near * 0.6)
+                            + lerp(_Amber.rgb, _Hot.rgb, m.g * m.g) * m.g * _OrbStrength * beat * (1 + 0.5 * _ZrAlign + 1.6 * _ZrVoice)
                             + _Hot.rgb * m.b * _EyeStrength * (1 + _Looking)
                             + _Amber.rgb * rim * _Rim;
                 half cover = saturate(_Glass + rim * _RimCover);

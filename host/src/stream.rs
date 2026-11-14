@@ -86,6 +86,7 @@ pub fn run(policy: Policy, targets: Vec<String>, port: u16) -> anyhow::Result<()
     let memory = crate::memory::open();
     companion::Companions::bridge(&companions, status.clone(), memory.clone());
     companion::watch(companions.clone(), &windows, &status);
+    crate::voice::start(&companions);
     let layout: layout::Shared = Arc::new(Mutex::new(Layout::load()));
     let headless = match Headless::ensure() {
         Ok(h) => Some(Arc::new(h)),
@@ -359,6 +360,7 @@ fn list(
         status_message(&module, &state).send(&mut sock)?;
     }
     let (states, companion_events) = companions.lock().unwrap().subscribe();
+    let voice = companions.lock().unwrap().subscribe_voice();
     for state in &states {
         companion_message(state).send(&mut sock)?;
     }
@@ -366,7 +368,8 @@ fn list(
     let (tx, out) = mpsc::channel();
     forward(changes, tx.clone(), Out::Window);
     forward(module_changes, tx.clone(), |(m, s)| Out::Status(m, s));
-    forward(companion_events, tx, Out::Companion);
+    forward(companion_events, tx.clone(), Out::Companion);
+    forward(voice, tx, Out::Voice);
 
     let gone = Arc::new(AtomicBool::new(false));
     let mut reader = sock.try_clone()?;
@@ -415,6 +418,7 @@ fn list(
             Ok(Out::Window(change)) => send(&mut sock, change)?,
             Ok(Out::Status(module, state)) => status_message(&module, &state).send(&mut sock)?,
             Ok(Out::Companion(json)) => companion_message(&json).send(&mut sock)?,
+            Ok(Out::Voice(payload)) => Message::new(wire::VOICE).bytes(&payload).send(&mut sock)?,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => bail!("window registry and status gone"),
         }
@@ -427,6 +431,8 @@ enum Out {
     Window(Change),
     Status(String, String),
     Companion(String),
+    /// A piece of iris's voice (voice.rs), its payload.
+    Voice(Vec<u8>),
 }
 
 /// Ends when either side does: the source dropping its subscribers, or the connection its queue.

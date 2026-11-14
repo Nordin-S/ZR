@@ -8,15 +8,15 @@ using UnityEngine;
 public class ZrMenuPages
 {
     /// One row: its text, whether it does anything (drawn dim if not), what picking it does, and what happens every
-    /// frame it is pointed at (the volume row's stick).
+    /// frame it is pointed at (the volume row's stick); a level's row also has − and + buttons at its ends.
     public struct Row
     {
         public string Label;
         public bool Active;
-        public System.Action Action, Hover;
+        public System.Action Action, Hover, Minus, Plus;
     }
 
-    public enum Page { Windows, Window, Apps, Tray, TrayItem, Notifications, Sound, Connections, Wifi, Bluetooth, Link, Settings, Environment, Hub, PokeTest }
+    public enum Page { Windows, Window, Apps, Tray, TrayItem, Notifications, Sound, Connections, Wifi, Bluetooth, Link, Settings, Environment, Hub, PokeTest, SoundInVr }
 
     // Volume change at full stick deflection, in percent per second, and the fastest the host is asked to follow.
     const float VolumePerSecond = 60f;
@@ -63,6 +63,7 @@ public class ZrMenuPages
             volumeSentAt = Time.time;
             desktop.Act("volume", "set", volumeSent.ToString());
         }
+        ZrSoundLevels.Flush();
         // The host's volume again once the user has let go of it.
         if (volume >= 0 && Time.time - volumeChangedAt > 1)
             volume = -1;
@@ -289,6 +290,7 @@ public class ZrMenuPages
                 break;
             case Page.Sound:
                 Title("Sound", null);
+                Row("Sound in VR  ›", () => Go(Page.SoundInVr));
                 if (sound == null && media == null)
                     Row("Not available", null);
                 if (sound != null)
@@ -308,6 +310,26 @@ public class ZrMenuPages
                     Row(media[0][1] == "Playing" ? "Pause" : "Play", () => desktop.Act("media", "play-pause"));
                     Row("Next", () => desktop.Act("media", "next"));
                     Row("Previous", () => desktop.Act("media", "previous"));
+                }
+                break;
+            case Page.SoundInVr:
+                // The headset's own levels (ZrSoundLevels), the user's layout (2026-11-14): − and + either side step it,
+                // the row itself turns it off and on, and the stick on it sets it.
+                Title("Sound in VR", Page.Sound);
+                for (int i = 0; i < ZrSoundLevels.Names.Length; i++)
+                {
+                    var k = (ZrSoundLevels.Kind)i;
+                    Row($"{ZrSoundLevels.Names[i]} {(ZrSoundLevels.Off(k) ? "off" : $"{ZrSoundLevels.Level(k) * 100:F0}%")}",
+                        () => ZrSoundLevels.Toggle(k),
+                        () =>
+                        {
+                            if (ZrInput.Stick.x != 0)
+                                ZrSoundLevels.Set(k, ZrSoundLevels.Level(k) + ZrInput.Stick.x * VolumePerSecond / 100 * Time.deltaTime);
+                        });
+                    var r = rows[rows.Count - 1];
+                    r.Minus = () => ZrSoundLevels.Nudge(k, -1);
+                    r.Plus = () => ZrSoundLevels.Nudge(k, 1);
+                    rows[rows.Count - 1] = r;
                 }
                 break;
             case Page.Notifications:

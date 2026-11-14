@@ -26,6 +26,7 @@ mod status;
 mod stream;
 mod theme;
 mod tray;
+mod voice;
 mod windows;
 mod wire;
 mod wl;

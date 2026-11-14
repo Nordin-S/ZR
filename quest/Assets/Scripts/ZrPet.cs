@@ -739,6 +739,7 @@ public class ZrPet : MonoBehaviour
             return;
         sayAt = Time.time;
         voice.pitch = Random.Range(0.95f, 1.05f);
+        voice.volume = Voice * ZrSoundLevels.Of(ZrSoundLevels.Kind.Companions);
         voice.PlayOneShot(clip);
     }
 

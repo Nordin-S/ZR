@@ -85,6 +85,8 @@ Shader "zr/Orb"
         // so unset is none).
         float _ZrAlign;
         float _ZrAlignFront;
+        // iris's voice's loudness, eased (ZrAvatarVoice): the orb speaks for her while she is in it.
+        float _ZrVoice;
 
         struct Attributes
         {
@@ -166,8 +168,10 @@ Shader "zr/Orb"
             half pulse = exp(-(rho - front) * (rho - front) / 0.004);
             half glint = (0.7 + 0.3 * sin(t * 3 + rho * 47 + q.x * 13)) * (1 + 2 * _ZrFracture);
             half found = _ZrAlignFront > 0 ? exp(-(rho - _ZrAlignFront) * (rho - _ZrAlignFront) / 0.0015) : 0;
-            half lines = 1 + 0.9 * _ZrAwake + 0.6 * _ZrWork + 0.5 * _ZrNear + 1.5 * _ZrAlign;
-            half vias = 1 + 0.8 * _ZrAwake + 0.3 * _ZrNear + _ZrAlign;
+            // Out, she speaks with her own heart; the dimmed orb barely follows.
+            half voice = _ZrVoice * (1 - _ZrDim);
+            half lines = 1 + 0.9 * _ZrAwake + 0.6 * _ZrWork + 0.5 * _ZrNear + 1.5 * _ZrAlign + 1.8 * voice;
+            half vias = 1 + 0.8 * _ZrAwake + 0.3 * _ZrNear + _ZrAlign + 1.2 * voice;
             half3 board = _Line.rgb * _LineStrength * lines * c.r * (1 + 2.5 * pulse + 5 * found) + _Via.rgb * _ViaStrength * vias * c.g * glint;
             return board * (1 - 0.7 * _ZrDim);
         }

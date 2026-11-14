@@ -56,6 +56,7 @@ public class ZrInput : MonoBehaviour
     int lastButtons;
     float lostSince = -1;
     AudioSource tick;
+    const float TickVolume = 0.35f;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Create() => instance = new GameObject("zr input").AddComponent<ZrInput>();
@@ -89,7 +90,7 @@ public class ZrInput : MonoBehaviour
         tick.clip = TickClip();
         tick.playOnAwake = false;
         tick.spatialBlend = 0;
-        tick.volume = 0.35f;
+        tick.volume = TickVolume;
     }
 
     void Update()
@@ -315,11 +316,17 @@ public class ZrInput : MonoBehaviour
         return true;
     }
 
+    void PlayTick()
+    {
+        tick.volume = TickVolume * ZrSoundLevels.Of(ZrSoundLevels.Kind.Menu);
+        tick.Play();
+    }
+
     /// The click's tick, for presses that aren't the pinch's (a poke).
     public static void Tick()
     {
         if (instance != null && instance.tick != null)
-            instance.tick.Play();
+            instance.PlayTick();
     }
 
     void FromController()
@@ -385,7 +392,7 @@ public class ZrInput : MonoBehaviour
         Release = step.Release;
         Scroll = step.Scroll;
         if (step.Clicked || (step.Raw & ~lastButtons & InputModes.Right) != 0)
-            tick.Play();
+            PlayTick();
         // H2: a release that isn't at the frozen ray is a drag; how far the ray had turned says whether it was
         // meant (past Hands.FollowDegrees) or the pinch's own drift.
         if (tracked && (lastButtons & InputModes.Left) != 0 && (step.Raw & InputModes.Left) == 0)

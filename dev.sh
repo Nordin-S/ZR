@@ -878,6 +878,14 @@ warp() {
     warp-cli --accept-tos status | head -1
 }
 
+# iris's voice (host/src/voice.rs): its own venv, so zr needs no one else's. uv links what it has cached.
+voice() {
+    local venv="$HOME/.local/share/zr/kokoro"
+    uv venv -q --allow-existing --python 3.11 "$venv" &&
+        uv pip install -q --python "$venv/bin/python" -r "$root/host/voice/requirements.txt" &&
+        "$venv/bin/python" -c "import kokoro, torch; print('voice ready, cuda:', torch.cuda.is_available())"
+}
+
 case "${1:-help}" in
     host) host ;;
     apk) apk ;;
@@ -915,6 +923,7 @@ case "${1:-help}" in
     route-eval) "$root/host/target/release/zr-host" route-eval ;;
     pet-way-report) pet_way_summary "${2:?usage: ./dev.sh pet-way-report logs/pet-way-<time>}" ;;
     pair) pair ;;
+    voice) voice ;;
     wifi) wifi ;;
     wifilock) wifilock "${2:-}" ;;
     usb) usb ;;
@@ -953,6 +962,8 @@ usage: ./dev.sh <command>
                   the summary again, from that run's logs
   route-label [n]  companions R2: label up to n (default 100) events the router routed, newest first, one per event
                   whatever its state line, each label a router example (zr-host route-label; --by claude for Claude's)
+  voice           make iris's voice: a Kokoro venv at ~/.local/share/zr/kokoro (host/voice/requirements.txt);
+                  zr-host speaks her says with it when it's there, and shows them on her card alone when not
   route-eval      companions R2: each labelled text routed with its own left out; accuracy, misses up and down
   router-ab [secs]
                   companions R1, R3, R4: multi 6 for secs (default 240) while the router and the small LLM are

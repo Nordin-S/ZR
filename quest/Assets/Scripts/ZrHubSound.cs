@@ -5,11 +5,14 @@ using UnityEngine;
 /// machinery, louder and higher the faster their waves lift them; the force field's electric hum, on the field where
 /// it is nearest you; the wormhole's rumble overhead. Nothing from outside: in space nothing carries a sound to the
 /// deck, so the meteors and shooting stars pass silently (the user's call, 2026-11-03). It ducks while the desktop
-/// plays media, whose sound comes from the laptop, not the headset.
+/// plays media, whose sound comes from the laptop, not the headset, and a little while iris speaks (ZrAvatarVoice), so
+/// she is heard over it.
 public class ZrHubSound : MonoBehaviour
 {
     public AudioClip ambience, orb, tick, rings, field, wormhole;
     [Range(0, 1)] public float duck = 0.35f;
+    // Under her voice: less than for media, and quicker in and out (s for the whole way), as she speaks in bursts.
+    const float VoiceDuck = 0.55f, VoiceRamp = 0.3f;
 
     // Heights over the deck (art/hub/platform.py): the orb (CORE_Z), the rings' tops, a little up the wormhole's
     // throat (WORMHOLE_Z 8.3, its mouth).
@@ -86,9 +89,10 @@ public class ZrHubSound : MonoBehaviour
     void Update()
     {
         bool playing = desktop != null && desktop.MediaPlaying;
-        gain = Mathf.MoveTowards(gain, playing ? duck : 1, Time.deltaTime / 1.5f);
+        float to = Mathf.Min(playing ? duck : 1, ZrAvatarVoice.Talking ? VoiceDuck : 1);
+        gain = Mathf.MoveTowards(gain, to, Time.deltaTime / (to < gain && ZrAvatarVoice.Talking || gain < to && !playing ? VoiceRamp : 1.5f));
         for (int i = 0; i < sources.Length; i++)
-            sources[i].volume = levels[i] * gain;
+            sources[i].volume = levels[i] * gain * ZrSoundLevels.Of(ZrSoundLevels.Kind.Environment);
 
         if (core != null)
         {

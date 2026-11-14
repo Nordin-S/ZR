@@ -66,6 +66,9 @@ public class ZrDesktop : MonoBehaviour
     public string CompanionState(int companion) => companionStates.TryGetValue(companion, out var s) ? s : null;
     readonly Dictionary<int, string> companionStates = new Dictionary<int, string>();
 
+    /// VOICE from the host (proto/wire.md): a piece of iris's voice, its payload as sent (id, step, last, PCM).
+    public event System.Action<byte[]> Voice;
+
     /// COMPANION_EVENT to the host: false while there's no connection (the pet keeps its state on the headset then).
     public bool SendCompanion(string json) => windows != null && windows.Call<bool>("companion", json);
 
@@ -177,6 +180,13 @@ public class ZrDesktop : MonoBehaviour
         string e;
         while ((e = windows.Call<string>("poll")) != null)
             Apply(e);
+        sbyte[] v;
+        while ((v = windows.Call<sbyte[]>("voice")) != null)
+        {
+            var b = new byte[v.Length];
+            System.Buffer.BlockCopy(v, 0, b, 0, v.Length);
+            Voice?.Invoke(b);
+        }
         if (Time.time - viewSentAt >= ViewSeconds)
         {
             viewSentAt = Time.time;

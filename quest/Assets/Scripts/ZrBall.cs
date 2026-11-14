@@ -259,7 +259,7 @@ public class ZrBall : MonoBehaviour
         rezAt = Time.time;
         velocity = Vector3.zero;
         sound.pitch = 1;
-        sound.PlayOneShot(derez, 0.5f);
+        sound.PlayOneShot(derez, 0.5f * ZrSoundLevels.Of(ZrSoundLevels.Kind.Companions));
         Debug.Log($"zr: ball out of the fox's reach, {area.Distance(transform.position):F2} m from the centre, " +
                   $"{transform.position.y - area.Floor:F2} m up: back on the deck {Vector3.Distance(transform.position, rezTo):F1} m off");
     }
@@ -291,7 +291,7 @@ public class ZrBall : MonoBehaviour
                 {
                     // The force field rings higher than the floor.
                     sound.pitch = Random.Range(0.92f, 1.08f) * (field ? 1.7f : 1);
-                    sound.PlayOneShot(bounce, Mathf.Clamp01(impact / 4) * 0.7f);
+                    sound.PlayOneShot(bounce, Mathf.Clamp01(impact / 4) * 0.7f * ZrSoundLevels.Of(ZrSoundLevels.Kind.Companions));
                 }
                 Vector3 flat = new Vector3(velocity.x, 0, velocity.z);
                 if (grounded)
@@ -307,7 +307,7 @@ public class ZrBall : MonoBehaviour
                 if (t >= DerezFor && transform.position != rezTo)
                 {
                     transform.position = rezTo;
-                    sound.PlayOneShot(rez, 0.5f);
+                    sound.PlayOneShot(rez, 0.5f * ZrSoundLevels.Of(ZrSoundLevels.Kind.Companions));
                 }
                 if (t >= DerezFor + RezFor)
                 {

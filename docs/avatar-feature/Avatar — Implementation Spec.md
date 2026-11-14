@@ -250,6 +250,27 @@ gives it up. First on the headset (2026-11-14): three throws fetched and called 
 user's look and feel not yet asked. With the searched aim (2026-11-14): three throws resting 4.6 to 5.0 m from the
 centre, all on the deck; the user: "looks okey".
 
+## Voice
+
+Added 2026-11-14 at the user's pick, after Play (it was future work). What she says is spoken as well as shown: a
+`companion_say` and a plan's say step alike. Kokoro on the laptop, the voice `af_bella` with "the light" on it (a
+chorus and a short echo), both the user's picks from samples of eight Kokoro and six Piper voices; one process zr-host
+starts and keeps warm (voice.rs, `host/voice/iris-voice.py`, the venv `./dev.sh voice` makes). The headset asks for a
+say's voice as its card shows (`said`, with the plan step's index for a step), so a plan's say is heard when its step
+comes; the host speaks only its own accepted copy of the text, once, and sends it sentence by sentence as VOICE
+(proto/wire.md). On the headset (ZrAvatarVoice) it plays from her head while she is out and from the orb while she is
+in, with Unity's 3D panning; only the say on her card is heard, a new one cutting the last. The card stays while she
+speaks and 0.8 s after; a say step ends once both its reading time and her voice are done. Her loudness, eased, lights
+her heart and the lines near it, and the orb's board while she is in it (`_ZrVoice`); the Hub's sound dips to 55%
+under her. Each sentence is brought to one speaking level (RMS 0.2, soft-limited): Kokoro's own was lost under the
+Hub's ambience on the headset. The headset's own levels (overall, environment, her voice, companions, menu) are the
+user's, in Sound › Sound in VR. Without a voice on the host (no venv, the process gone), she speaks on her card alone;
+without room on the GPU, on the CPU.
+
+First on the headset (2026-11-14): the voice from the core and out on the deck; the first sentence ready 110-140 ms
+after the card showed (`voice_ms` on the say's event); too quiet at first, then "better" with the speaking level, and
+the levels asked for and built. Measured in the final pass with the rest: A5 for the voice.
+
 ## Acceptance criteria
 
 Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 where it says so.
@@ -260,7 +281,7 @@ Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 whe
 | A2 | Out of the way: in 10 minutes of the user working panels with it out, it is in the line from the eyes to the working panel at most 2 s at a time, never within 0.6 m of the user, never inside the core's ledge (logged each frame it happens) |
 | A3 | Presence: a change of iris's state shows on the avatar p95 ≤ 2.5 s after it happens (the bridge polls every 2 s) |
 | A4 | Plans: a `companion_plan` for her starts within 1 s of the call; each step kind carried out once; pointing at a window's (u, v) lands within 3° of the point, from the hand along the index finger |
-| A5 | Say: text shows within 1 s of `companion_say`, readable on the headset at its distance, held its reading time |
+| A5 | Say: text shows within 1 s of `companion_say`, readable on the headset at its distance, held its reading time; her voice starts within 0.5 s of the card (warm), heard from where she is |
 | A6 | Privacy: with a canary window never made visible to AI open all session, its title appears in no `say`, snapshot, plan, log or memory row (as C3) |
 | A7 | The look and the motion: `./dev.sh look` against the chosen concept art, side by side kept; walking, turning, idling, pointing and the gestures the user's call |
 | A8 | Fail soft: with zr-host stopped, or iris's session ended, it goes back into the core within 5 s; no exceptions in logcat |
@@ -294,7 +315,7 @@ Each has a recommendation, which this spec already assumes.
 
 ## Future work
 
-- A voice: iris's words spoken by a local TTS, the chest orb and eyes following it; then listening (P9's voice input).
+- Listening: the user's voice to iris (P9's voice input); her own voice is built (Voice, above).
 - Touch: handing the ball, throwing it for the fox, a high five.
 - Snapshots with allowed windows composed in, so pointing can be at a line, not a region.
 - Sitting (the Hub's tiers), and following the user between environments.

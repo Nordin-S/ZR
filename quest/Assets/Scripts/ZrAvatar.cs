@@ -164,6 +164,7 @@ public class ZrAvatar : MonoBehaviour
     // Her eyes for Claude (companion_look), what she says (say), and the orb whose presence her body carries.
     ZrPetEyes eyes;
     ZrAvatarSay says;
+    ZrAvatarVoice voice;
     ZrOrbPresence presence;
     ZrCoreMotion core;
     float heartPhase, glintClock;
@@ -269,6 +270,7 @@ public class ZrAvatar : MonoBehaviour
     {
         rig = FindFirstObjectByType<OVRCameraRig>();
         says = gameObject.AddComponent<ZrAvatarSay>();
+        voice = new GameObject("iris voice").AddComponent<ZrAvatarVoice>();
         presence = FindFirstObjectByType<ZrOrbPresence>();
         core = FindFirstObjectByType<ZrCoreMotion>();
         var halo = Shader.Find("zr/Halo");
@@ -318,10 +320,10 @@ public class ZrAvatar : MonoBehaviour
         OVRManager.HMDMounted += Mounted;
         OVRManager.HMDUnmounted += Unmounted;
         // From her chest, where she builds up from and sinks into.
-        var voice = new GameObject("Sound").transform;
-        voice.SetParent(transform, false);
-        voice.localPosition = Vector3.up * Chest;
-        sound = voice.gameObject.AddComponent<AudioSource>();
+        var from = new GameObject("Sound").transform;
+        from.SetParent(transform, false);
+        from.localPosition = Vector3.up * Chest;
+        sound = from.gameObject.AddComponent<AudioSource>();
         sound.playOnAwake = false;
         sound.spatialBlend = 1;
         sound.rolloffMode = AudioRolloffMode.Linear;
@@ -337,6 +339,8 @@ public class ZrAvatar : MonoBehaviour
 
     void OnDestroy()
     {
+        if (voice != null)
+            Destroy(voice.gameObject);
         foreach (var g in eyeGlows)
             if (g != null)
                 Destroy(g.gameObject);
@@ -469,6 +473,7 @@ public class ZrAvatar : MonoBehaviour
     {
         if (string.IsNullOrEmpty(text) || says == null || !says.Say(text))
             return;
+        voice.Expect(id, 0);
         Debug.Log($"zr: iris says ({id}, {ZrAvatarSay.ReadingTime(text):F1} s): {text.Length} characters");
         Report(new ZrAvatarReport { type = "said", id = id });
     }
@@ -565,8 +570,12 @@ public class ZrAvatar : MonoBehaviour
                 }
                 else if (step.intent == "gesture")
                     Act(step.gesture);
-                else if (step.intent == "say")
-                    says.Say(step.text);
+                else if (step.intent == "say" && says.Say(step.text))
+                {
+                    // Her voice for it, now its step has come: the plan's id and the step from 1.
+                    voice.Expect(planId, planAt + 1);
+                    Report(new ZrAvatarReport { type = "said", id = planId, step = planAt + 1 });
+                }
             }
             if (step.intent == "point_at" && stepMoved && act == null && moving == 0)
             {
@@ -576,7 +585,7 @@ public class ZrAvatar : MonoBehaviour
             }
             bool over = step.intent == "go_to" ? stepMoved
                 : step.intent == "point_at" || step.intent == "gesture" ? act == null && moving == 0 && Time.time > actAt
-                : step.intent == "say" ? Time.time - stepBegan >= ZrAvatarSay.ReadingTime(step.text)
+                : step.intent == "say" ? Time.time - stepBegan >= ZrAvatarSay.ReadingTime(step.text) && !voice.Speaking
                 : Time.time - stepBegan >= Mathf.Max(step.seconds, 1);
             if (over)
                 outcome = "done";
@@ -584,7 +593,8 @@ public class ZrAvatar : MonoBehaviour
         // Given up StepMost s past what it should take, counted from when it began (it may wait for her to come out or
         // finish looking into something): its seconds, its gesture, a walk's StepWalk more.
         float most = StepMost + step.seconds + (act != null ? actFor : 0) + (step.intent == "go_to" || step.intent == "point_at" ? StepWalk : 0)
-                     + (step.intent == "say" ? ZrAvatarSay.ReadingTime(step.text) : 0);
+                     // Twice its reading time for a say: her voice may take longer than reading it.
+                     + (step.intent == "say" ? 2 * ZrAvatarSay.ReadingTime(step.text) : 0);
         if (outcome == null && Time.time - (stepBegan >= 0 ? stepBegan : stepAt) > most)
             outcome = "expired";
         if (outcome != null)
@@ -797,10 +807,15 @@ public class ZrAvatar : MonoBehaviour
         BallStreak();
         Watched(eye);
         EyeGlows();
-        // Above her head while she is out, else above the orb she is.
+        // Above her head while she is out, else above the orb she is; her voice from the same place, the card held
+        // while she speaks.
+        Vector3 speaker = Whole && headBone != null ? headBone.position : presence != null ? presence.Heart : transform.position;
+        voice.At(speaker);
         if (says != null)
-            says.Over(Whole && headBone != null ? headBone.position : presence != null ? presence.Heart : transform.position,
-                      !Whole);
+        {
+            says.Held = voice.Speaking;
+            says.Over(speaker, !Whole);
+        }
     }
 
     void Senses(Vector3 eye)
@@ -907,7 +922,7 @@ public class ZrAvatar : MonoBehaviour
         // One cuts the other short: called back mid-rez, she doesn't finish the bell.
         sound.Stop();
         sound.clip = clip;
-        sound.volume = volume;
+        sound.volume = volume * ZrSoundLevels.Of(ZrSoundLevels.Kind.Companions);
         sound.Play();
     }
 

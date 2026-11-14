@@ -45,7 +45,8 @@ private const val TEXT = 22
 private const val KEY = 23
 private const val COMPANION = 24
 private const val COMPANION_EVENT = 25
-private const val VERSION = 14
+private const val VOICE = 26
+private const val VERSION = 15
 /** The host pads pictures smaller than this to it, the decoder's smallest size; the picture is the top-left. */
 private const val MIN_CODED = 128
 /**
@@ -601,6 +602,8 @@ private class Clock {
  */
 class Windows(private val host: String, private val port: Int, private val key: String) {
     private val events = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    /** iris's voice as it comes (VOICE's payload: id, step, last, PCM), for ZrAvatarVoice to play. */
+    private val voices = java.util.concurrent.ConcurrentLinkedQueue<ByteArray>()
     @Volatile private var running = true
     @Volatile private var socket: Socket? = null
     @Volatile private var out: OutputStream? = null
@@ -768,6 +771,8 @@ class Windows(private val host: String, private val port: Int, private val key: 
 
     fun poll(): String? = events.poll()
 
+    fun voice(): ByteArray? = voices.poll()
+
     /** The link monitor's numbers ([Link.summary]); over USB the host is reached through adb reverse. */
     fun link(): String = Link.summary(host == "127.0.0.1" || host == "localhost")
 
@@ -832,6 +837,7 @@ class Windows(private val host: String, private val port: Int, private val key: 
                             events.add("place\t$id\t$pose")
                         }
                         COMPANION -> events.add("companion\t${string(b)}")
+                        VOICE -> voices.add(payload.copyOfRange(1, len))
                         PONG -> clock.update(b.long, b.long, b.long, System.nanoTime())
                     }
                 }

@@ -45,6 +45,8 @@ public class ZrHandMenu : MonoBehaviour
     const float Raise = 0.003f;
     // Text 9 mm, a 6.3 mm cap height: the spec's least at ~0.4 m (H6). The clock larger.
     const float FontSize = 0.009f, ClockSize = 0.022f, IconSize = 0.016f;
+    // A level's − and +: their sign's size, and the gap between them and the row they stand either side of.
+    const float SideSize = 0.013f, SideGap = 0.003f;
     const int MaxLabel = 28;
     // Metres per canvas unit: fonts rasterise at their size in units, so this keeps glyphs ~45 px tall.
     const float CanvasScale = 0.0002f;
@@ -120,6 +122,8 @@ public class ZrHandMenu : MonoBehaviour
     // The plates behind: they take the ray, and are drawn as glass.
     readonly List<Button> plates = new List<Button>();
     Button[] rowButtons, ringButtons, mediaButtons;
+    // A level's − and + at the ends of its row (Sound in VR), hidden on other rows.
+    Button[] minusButtons, plusButtons;
     Button toast, iris;
     ZrAvatar avatar;
     Text clock, date, wifiLine, media;
@@ -285,10 +289,19 @@ public class ZrHandMenu : MonoBehaviour
         var listCanvas = Canvas(list, ListSize);
         Plate(list, Vector2.zero, ListSize, true);
         rowButtons = new Button[MaxRows];
+        minusButtons = new Button[MaxRows];
+        plusButtons = new Button[MaxRows];
         for (int i = 0; i < MaxRows; i++)
         {
             var b = rowButtons[i] = Add(list, new Vector2(0, RowY(i)), new Vector2(ListSize.x - 2 * Pad, RowHeight - 0.002f), Raise);
             b.Label = Label(listCanvas, b, FontSize, TextAnchor.MiddleLeft, 0.006f);
+            float side = RowHeight - 0.002f, end = (ListSize.x - 2 * Pad - side) / 2;
+            for (int s = 0; s < 2; s++)
+            {
+                var e = Add(list, new Vector2(s == 0 ? -end : end, RowY(i)), new Vector2(side, side), Raise);
+                e.Label = Label(listCanvas, e, SideSize, TextAnchor.MiddleCenter, 0);
+                (s == 0 ? minusButtons : plusButtons)[i] = e;
+            }
         }
 
         var ring = ringSurface = Surface("ring", new Vector2(0, RingY), 0, 0);
@@ -402,6 +415,20 @@ public class ZrHandMenu : MonoBehaviour
         t.verticalOverflow = VerticalWrapMode.Overflow;
         t.raycastTarget = false;
         return t;
+    }
+
+    // A row button `width` wide about its centre, its text so aligned; the shape and text follow.
+    void Fit(Button b, float width, TextAnchor anchor)
+    {
+        if (Mathf.Approximately(b.Size.x, width) && b.Label.alignment == anchor)
+            return;
+        b.Size = new Vector2(width, b.Size.y);
+        var quadSize = b.Size + Vector2.one * 2 * HaloMargin;
+        b.Quad.localScale = new Vector3(quadSize.x, quadSize.y, 1);
+        b.Shape.SetVector("_Size", b.Size);
+        b.Shape.SetVector("_Quad", quadSize);
+        b.Label.alignment = anchor;
+        ((RectTransform)b.Label.transform).sizeDelta = (b.Size - new Vector2(2 * 0.006f, 0)) / CanvasScale;
     }
 
     // A button's text, a hair in front of it, inset by `inset` either side.
@@ -638,6 +665,10 @@ public class ZrHandMenu : MonoBehaviour
         int at;
         if ((at = System.Array.IndexOf(rowButtons, b)) >= 0)
             return $"row {at}";
+        if ((at = System.Array.IndexOf(minusButtons, b)) >= 0)
+            return $"row {at} −";
+        if ((at = System.Array.IndexOf(plusButtons, b)) >= 0)
+            return $"row {at} +";
         if ((at = System.Array.IndexOf(ringButtons, b)) >= 0)
             return $"ring {at}";
         if ((at = System.Array.IndexOf(mediaButtons, b)) >= 0)
@@ -655,6 +686,18 @@ public class ZrHandMenu : MonoBehaviour
             b.Label.text = b.Shown ? rows[i].Label : "";
             b.Active = b.Shown && rows[i].Active;
             b.Action = b.Shown ? rows[i].Action : null;
+            // A level's row: narrowed between its − and +, its text centred.
+            bool ends = b.Shown && (rows[i].Minus != null || rows[i].Plus != null);
+            float full = ListSize.x - 2 * Pad, side = RowHeight - 0.002f;
+            Fit(b, ends ? full - 2 * (side + SideGap) : full, ends ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft);
+            var (minus, plus) = (minusButtons[i], plusButtons[i]);
+            // A hidden button's quad goes, but its text stays unless emptied, as the rows' own.
+            minus.Shown = plus.Shown = ends;
+            minus.Label.text = ends ? "−" : "";
+            plus.Label.text = ends ? "+" : "";
+            minus.Active = plus.Active = ends;
+            minus.Action = ends ? rows[i].Minus : null;
+            plus.Action = ends ? rows[i].Plus : null;
         }
         int section = Section(pages.Current);
         for (int i = 0; i < Ring.Length; i++)

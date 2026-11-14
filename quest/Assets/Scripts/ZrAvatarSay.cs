@@ -16,6 +16,8 @@ public class ZrAvatarSay : MonoBehaviour
     // and out (s).
     // From her head bone, at the base of her skull: 0.14 put the card through her head (2026-11-14).
     const float Above = 0.32f, AboveOrb = 0.35f, Follow = 8, FadeIn = 0.25f, FadeOut = 0.4f;
+    // How long it stays after her voice ends (s).
+    const float HoldAfter = 0.8f;
     // The glass, as the hub's (GlassAlpha), warm; her light (zr/Avatar's _Amber and _Hot); the text a little hotter.
     static readonly Color Glass = new Color(0.035f, 0.026f, 0.018f, 0.72f);
     static readonly Color Amber = new Color(1, 0.62f, 0.28f), Hot = new Color(1, 0.88f, 0.62f);
@@ -29,6 +31,9 @@ public class ZrAvatarSay : MonoBehaviour
     float hideAt = -1, level;
     bool placed;
     Vector2 size;
+
+    /// Her voice still speaking it (ZrAvatarVoice): held a moment past the voice's end.
+    public bool Held;
 
     /// Shown now, or fading out.
     public bool Showing => level > 0 || Time.time < hideAt;
@@ -116,6 +121,8 @@ public class ZrAvatarSay : MonoBehaviour
     {
         if (root == null || !Showing)
             return;
+        if (Held)
+            hideAt = Mathf.Max(hideAt, Time.time + HoldAfter);
         bool on = Time.time < hideAt;
         level = Mathf.MoveTowards(level, on ? 1 : 0, Time.deltaTime / (on ? FadeIn : FadeOut));
         if (level <= 0 && !on)

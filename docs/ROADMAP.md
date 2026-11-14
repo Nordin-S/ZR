@@ -1108,6 +1108,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     2026-11-14): A1, A3-A6, R3 for two.)
     (2026-11-14, Play (the spec's Play, the user's pick): iris plays fetch with the fox, her light flick rather than a
     captured throw; three throws fetched back to her on the headset; aimed by simulating the ball, all on the deck, the user: "looks okey".)
+    (2026-11-14, Voice (the spec's Voice, the user's pick): iris speaks what she says, Kokoro's af_bella with "the light"
+    on the laptop, VOICE to the headset (wire v15), from her head or the orb, her heart lit by it; the first sentence
+    110-140 ms after the card. Sound › Sound in VR: overall, environment, voice, companions and menu levels, − / + and
+    on/off, the user's layout. A5's voice waits for the final pass.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

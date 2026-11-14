@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::router::{self, Decision, Example, Pending, Route};
 use crate::windows::{self, Change};
 use crate::wl::monotonic_ns;
-use crate::{environment, herdr, notifications, status, theme};
+use crate::{environment, herdr, notifications, status, theme, voice};
 
 pub type Shared = Arc<Mutex<Companions>>;
 
@@ -100,7 +100,19 @@ pub struct Companions {
     /// heard from, so a session without the hooks never reads as interrupted.
     session: herdr::State,
     finished: Option<std::time::Instant>,
+    /// iris's voice (voice.rs); None until it starts, if it can't, and in tests.
+    pub voice: Option<voice::Voice>,
+    /// Each window-list connection's queue of VOICE payloads.
+    voices: Vec<Sender<Vec<u8>>>,
+    /// What iris may say aloud, by (say's id, 0) or (plan's id, step): what the host accepted, waiting for the
+    /// headset to show it.
+    spoken: HashMap<(i64, u16), String>,
+    /// Utterances asked of the voice and not yet heard back from it: when they were asked (host ns).
+    speaking: HashMap<(i64, u16), u64>,
 }
+
+/// The most says kept for their voice: a plan's say steps the headset never reaches mustn't pile up.
+const SPOKEN_MOST: usize = 64;
 
 /// The least time between two findings on the orb.
 const FOUND_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
@@ -153,6 +165,10 @@ impl Companions {
             found_at: None,
             session: herdr::State::Absent,
             finished: None,
+            voice: None,
+            voices: Vec::new(),
+            spoken: HashMap::new(),
+            speaking: HashMap::new(),
         };
         for who in COMPANIONS {
             if let Some(m) = c
@@ -234,6 +250,51 @@ impl Companions {
 
     fn broadcast(&mut self, message: String) {
         self.subscribers.retain(|s| s.send(message.clone()).is_ok());
+    }
+
+    /// Each window-list connection's VOICE payloads.
+    pub fn subscribe_voice(&mut self) -> Receiver<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        self.voices.push(tx);
+        rx
+    }
+
+    /// Keeps `text` for its voice, as (id, step).
+    fn may_speak(&mut self, id: i64, step: u16, text: &str) {
+        while self.spoken.len() >= SPOKEN_MOST {
+            let oldest = *self.spoken.keys().min().unwrap();
+            self.spoken.remove(&oldest);
+        }
+        self.spoken.insert((id, step), text.to_string());
+    }
+
+    /// The headset showed a say (its id and step): its voice, if she has one. Each is spoken once.
+    fn speak(&mut self, id: i64, step: u16) {
+        let Some(text) = self.spoken.remove(&(id, step)) else {
+            return;
+        };
+        let Some(v) = self.voice.as_mut().filter(|v| v.up()) else {
+            return;
+        };
+        match v.speak(id, step, &text) {
+            Ok(()) => {
+                self.speaking.insert((id, step), monotonic_ns());
+            }
+            Err(e) => println!("voice: couldn't ask for {id}: {e:#}"),
+        }
+    }
+
+    /// A piece of a say's voice (voice.rs): to the headset; how long the first took to come, on the say's event.
+    pub fn voiced(&mut self, id: i64, step: u16, payload: Vec<u8>) {
+        if let Some(asked) = self.speaking.remove(&(id, step)) {
+            let ms = monotonic_ns().saturating_sub(asked) as f64 / 1e6;
+            let field = match step {
+                0 => "voice_ms".to_string(),
+                s => format!("voice_ms_{s}"),
+            };
+            self.note(id, json!({ field: (ms * 10.0).round() / 10.0 }));
+        }
+        self.voices.retain(|s| s.send(payload.clone()).is_ok());
     }
 
     /// Tells `iris` of events routed `claude` from now on (herdr.rs).
@@ -653,15 +714,22 @@ impl Companions {
             .log("claude", "say", &json!({"companion": IRIS, "text": text}))
             .context("what iris says couldn't be logged")?;
         self.sent.insert(id, monotonic_ns());
+        self.may_speak(id, 0, text);
         self.broadcast(
             json!({"type": "say", "companion": IRIS, "id": id, "text": text}).to_string(),
         );
         Ok(id)
     }
 
-    /// The headset showed what iris says (`say`'s id): how long after it was sent, on the say's event.
+    /// The headset showed what iris says (a say's id, or a plan's and its step's): her voice for it, and for a say on
+    /// its own how long after it was sent, on the say's event.
     fn said(&mut self, m: &Value) -> anyhow::Result<()> {
         let id = m["id"].as_i64().context("said without an id")?;
+        let step = m["step"].as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
+        self.speak(id, step);
+        if step > 0 {
+            return Ok(());
+        }
         let Some(sent) = self.sent.remove(&id) else {
             return Ok(()); // from a plan's step, or from before this host started
         };
@@ -697,6 +765,13 @@ impl Companions {
                 .context("the plan couldn't be logged")?;
             let sent = monotonic_ns();
             c.plans.insert(id, (sent, Some(tx)));
+            if who == IRIS {
+                for (i, s) in steps.iter().enumerate() {
+                    if let (Some("say"), Some(text)) = (s["intent"].as_str(), s["text"].as_str()) {
+                        c.may_speak(id, i as u16 + 1, text);
+                    }
+                }
+            }
             c.broadcast(
                 json!({"type": "plan", "companion": who, "id": id, "seconds": seconds, "steps": steps})
                     .to_string(),
@@ -1490,6 +1565,70 @@ mod tests {
         let said = log.iter().find(|e| e["id"] == id).unwrap();
         assert_eq!(said["kind"], "say");
         assert!(said["outcome"]["shown_ms"].is_number(), "{said}");
+    }
+
+    #[test]
+    fn her_voice_speaks_what_the_host_accepted_once_when_the_headset_shows_it() {
+        let shared: Shared = Arc::new(Mutex::new(memory()));
+        let heard = voice::Heard::default();
+        let lines = || String::from_utf8(heard.0.lock().unwrap().clone()).unwrap();
+        let (_, rx) = shared.lock().unwrap().subscribe();
+        let voices = {
+            let mut c = shared.lock().unwrap();
+            c.voice = Some(voice::Voice::to(Box::new(heard.clone())));
+            let her = json!({"type": "state", "companion": IRIS, "kind": "avatar", "name": "iris", "updated": 1,
+                             "state": {"behaviour": "watch", "present": true}});
+            c.headset(&her.to_string()).unwrap();
+            c.subscribe_voice()
+        };
+        // A plan's say steps wait for their step; the plan's other steps have nothing to say.
+        let headset = std::thread::spawn(move || {
+            let plan = rx
+                .iter()
+                .map(|m| serde_json::from_str::<Value>(&m).unwrap())
+                .find(|m| m["type"] == "plan")
+                .unwrap();
+            plan["id"].as_i64().unwrap()
+        });
+        let steps = vec![
+            json!({"intent": "gesture", "gesture": "wave"}),
+            json!({"intent": "say", "text": "over here"}),
+        ];
+        Companions::plan(&shared, IRIS, steps, 5).unwrap();
+        let plan = headset.join().unwrap();
+        let mut c = shared.lock().unwrap();
+        let id = c.say("hello\tthere").unwrap();
+        assert_eq!(lines(), "", "not before the headset shows it");
+        let said = |c: &mut Companions, id: i64, step: u64| {
+            c.headset(
+                &json!({"type": "said", "companion": IRIS, "id": id, "step": step, "at": 0})
+                    .to_string(),
+            )
+            .unwrap()
+        };
+        said(&mut c, id, 0);
+        said(&mut c, id, 0);
+        said(&mut c, plan, 1);
+        said(&mut c, plan, 2);
+        said(&mut c, 999, 0);
+        let k = |id: i64, step: u64| ((id as u64) << 16) | step;
+        assert_eq!(
+            lines(),
+            format!("{}\thello there\n{}\tover here\n", k(id, 0), k(plan, 2))
+        );
+        c.voiced(id, 0, vec![1, 2, 3]);
+        c.voiced(id, 0, vec![4]);
+        assert_eq!(
+            voices.try_iter().collect::<Vec<_>>(),
+            [vec![1, 2, 3], vec![4]]
+        );
+        let (log, _) = c.events(None, None, 10).unwrap();
+        let say = log.iter().find(|e| e["id"] == id).unwrap();
+        assert!(say["outcome"]["voice_ms"].is_number(), "{say}");
+        assert!(
+            say["outcome"]["shown_ms"].is_number(),
+            "the card's timing stays: {say}"
+        );
     }
 
     #[test]
