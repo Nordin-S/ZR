@@ -228,6 +228,24 @@ say, wave) worked; her chest showed nothing, as her herdr session had lost its n
 absent and the orb stayed asleep (renamed; and the headset now takes `absent` as her session down, which it took as
 up); her heartbeat made stronger (0.3 went unseen), brighter awake and working.
 
+## Play: fetch with the fox
+
+Added 2026-11-14 at the user's pick (proposed in slice 4: iris playing with the fox), after slice 5. A game of fetch:
+she calls the ball into her right hand (it rises to her palm over 0.8 s, off the deck or out of the fox's mouth),
+holds it a second looking at it, turns so the spot is a little to her right, and flicks it: her hand rises toward
+where it is to land (IK, as her point) and the ball leaves her palm at the top with a streak of her amber light
+(zr/Streak) behind it for its flight. No captured throw: the Rokoko quarterback throw was cut and rendered on her, and
+read human and athletic (side-on, a step, an overhand whip), so the user picked the light flick. The fox fetches it
+back to her rather than to the user (ZrBall.ByIris), she calls it out of its mouth as it comes within 1.8 m, and so
+for three throws; then the fox keeps it and drops it at her feet. Where she tosses it: 4.5 m (then 3 m) out, round
+from away from the user, the first throw whose rest spot, run through the ball's own physics bounces and all
+(ZrBall.RestsAt), the fox can reach, 2.5 m or more from the user and clear of panels (aimed straight out from the
+user, the first throws went off the deck's edge). Her mind's `Play`: on her own while the user idles 20 s with the
+ball loose within 12 m and the fox within 10 m, at most every 3 min; asked by a plan step `behave play` (done once the
+game is on); below Watch, so the user's work ends it; the user taking the ball ends it; 30 s with nothing happening
+gives it up. First on the headset (2026-11-14): three throws fetched and called back out of the fox's mouth; the
+user's look and feel not yet asked.
+
 ## Acceptance criteria
 
 Measured on the headset in the Hub with 6 panels streaming over USB, p50/p95 where it says so.

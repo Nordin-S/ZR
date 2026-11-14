@@ -33,17 +33,21 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _Away: 0
     - _Body: 0.35
     - _EyeStrength: 2
     - _Feet: 0
     - _Flicker: 0.12
     - _Glass: 0.3
+    - _GlintClock: 0
     - _GlintGlow: 1.5
     - _GlintLength: 0.08
     - _Glints: 4
     - _Glitch: 0.12
     - _GlitchShift: 0.025
+    - _Heart: 0
     - _LineStrength: 1.1
+    - _Looking: 0
     - _OrbStrength: 1.6
     - _Rez: 1
     - _Rim: 0.45

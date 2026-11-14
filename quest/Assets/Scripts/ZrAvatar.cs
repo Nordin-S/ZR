@@ -102,6 +102,18 @@ public class ZrAvatar : MonoBehaviour
     const float WaveFor = 4.5f, LookFor = 7, Idle2Every = 30, Idle2For = 8.6f;
     // Her chest above her feet (m).
     const float Chest = 1.2f;
+    // Play (fetch with the fox, her light flick; the user's pick, 2026-11-14, over a captured throw that read human and
+    // athletic): Rounds throws a game; the fox within FoxAbout m to count as about; the ball to land Toss m from her
+    // (or TossShort), in a flight of FlightBase + FlightPer s a metre, and to come to rest, bounces and all, where the
+    // fox can get it and at least UserClear m from the user (aimed straight out from the user, the first throws went
+    // off the deck's edge, 2026-11-14). Her hand up toward it over FlickUp s, the ball off at the top, the hand down over FlickDown;
+    // the ball in her hand HoldFor s first. The fox bringing it back, she calls it within TakeFrom m; the game given up
+    // after PlayStuck s with nothing happening. The ball's streak: TrailFor s behind it, BallTrail m wide, StreakFor s.
+    const int Rounds = 3;
+    const float FoxAbout = 10, Toss = 4.5f, TossShort = 3, UserClear = 2.5f, FlightBase = 0.6f, FlightPer = 0.12f;
+    const float FlickUp = 0.45f, FlickDown = 0.6f, HoldFor = 1, TakeFrom = 1.8f, PlayStuck = 30;
+    const float BallTrailLag = 0.22f, BallTrailWidth = 0.05f, StreakFor = 1.6f;
+    static readonly float[] TossAngles = { 0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180 };
 
     // Her eyes' lights in her head bone's own frame, from the mask's eye channel on the model (measured 2026-11-14):
     // placed from her gaze, the glows sat inside her head and below her eyes, as her head turns only part of the way.
@@ -152,6 +164,18 @@ public class ZrAvatar : MonoBehaviour
     ZrCoreMotion core;
     float heartPhase, glintClock;
     readonly Transform[] eyeGlows = new Transform[2];
+    // The game: its step, when it began, throws so far, when anything last happened, where the ball is to land, and
+    // the ball's streak (where it has been lately, since its throw).
+    enum Fetch { None, Calling, Holding, Turning, Flicking, Waiting }
+    Fetch fetch;
+    float fetchAt, fetchMoved;
+    int rounds;
+    Vector3 tossTo;
+    Transform rightHand, rightIndex;
+    MeshRenderer ballStreak;
+    MaterialPropertyBlock ballStreakBlock;
+    readonly Queue<(float t, Vector3 p)> ballTrailed = new Queue<(float, Vector3)>();
+    float launchedAt = -99;
     Material eyeGlow;
     SkinnedMeshRenderer skin;
     MaterialPropertyBlock block;
@@ -274,11 +298,17 @@ public class ZrAvatar : MonoBehaviour
         {
             look = animator.gameObject.AddComponent<ZrAvatarLook>();
             headBone = animator.GetBoneTransform(HumanBodyBones.Head);
+            rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            rightIndex = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
             foreach (var clip in animator.runtimeAnimatorController.animationClips)
                 lengths[clip.name] = clip.length;
         }
         if (trail != null)
+        {
             trailRenderer = Streak(trail);
+            ballStreak = Streak(trail);
+            ballStreakBlock = new MaterialPropertyBlock();
+        }
         if (desktop != null)
             desktop.Companion += FromHost;
         OVRManager.HMDMounted += Mounted;
@@ -462,7 +492,7 @@ public class ZrAvatar : MonoBehaviour
     // (reported cut).
     bool BeginStep(ZrStep s, long id)
     {
-        bool known = s.intent == "behave" ? s.behaviour == "out" || s.behaviour == "in"
+        bool known = s.intent == "behave" ? s.behaviour == "out" || s.behaviour == "in" || s.behaviour == "play" && pet != null
             : s.intent == "go_to" ? s.target == "user" || s.target == "event"
             : s.intent == "point_at" ? s.target == "event" || s.target == "pet" && pet != null
             : s.intent == "gesture" ? s.gesture == "nod" || s.gesture != null && lengths.ContainsKey(s.gesture)
@@ -487,7 +517,8 @@ public class ZrAvatar : MonoBehaviour
         if (act != null)
             EndAct();
         mind.Ask(s.intent != "behave" ? ZrAvatarMind.Behaviour.Intent
-                 : s.behaviour == "out" ? ZrAvatarMind.Behaviour.Out : ZrAvatarMind.Behaviour.Leave);
+                 : s.behaviour == "out" ? ZrAvatarMind.Behaviour.Out
+                 : s.behaviour == "play" ? ZrAvatarMind.Behaviour.Play : ZrAvatarMind.Behaviour.Leave);
         thinkAt = 0;
         Debug.Log($"zr: iris asked {s.intent} {s.target}{s.behaviour}{s.gesture} {(s.seconds > 0 ? s.seconds + " s" : "")} " +
                   $"({(id == PlanStep ? $"plan {planId} step {planAt}" : $"intent {id}")})");
@@ -506,7 +537,9 @@ public class ZrAvatar : MonoBehaviour
             outcome = "refused";
         else if (step.intent == "behave")
         {
-            if (step.behaviour == "out" ? mind.IsOut && whole && b != ZrAvatarMind.Behaviour.Out : b == ZrAvatarMind.Behaviour.In)
+            // Play is done once the game is on: it goes on by itself, longer than a plan.
+            if (step.behaviour == "play" ? b == ZrAvatarMind.Behaviour.Play
+                : step.behaviour == "out" ? mind.IsOut && whole && b != ZrAvatarMind.Behaviour.Out : b == ZrAvatarMind.Behaviour.In)
                 outcome = "done";
         }
         else if (b == ZrAvatarMind.Behaviour.Intent)
@@ -756,6 +789,8 @@ public class ZrAvatar : MonoBehaviour
         if (Time.time - savedAt >= SaveEvery)
             Save();
         Carry(eye);
+        Game();
+        BallStreak();
         Watched(eye);
         EyeGlows();
         // Above her head while she is out, else above the orb she is.
@@ -812,6 +847,7 @@ public class ZrAvatar : MonoBehaviour
             Quiet = quiet,
             Beckoned = beckoned,
             PlaceBad = drawn >= 1 && moving == 0 && PlaceBad(eye),
+            BallFree = BallFree(),
         };
         returned = false;
         var b = mind.Think(ThinkSeconds, s);
@@ -822,6 +858,10 @@ public class ZrAvatar : MonoBehaviour
     void Begin(ZrAvatarMind.Behaviour was, ZrAvatarMind.Behaviour b, Vector3 eye)
     {
         Debug.Log($"zr: iris {b.ToString().ToLowerInvariant()} ({mind.Why})");
+        if (was == ZrAvatarMind.Behaviour.Play)
+            EndGame();
+        if (b == ZrAvatarMind.Behaviour.Play)
+            BeginGame();
         Report(new ZrAvatarReport
         {
             type = "behaviour", from = was.ToString().ToLowerInvariant(), to = b.ToString().ToLowerInvariant(),
@@ -868,7 +908,7 @@ public class ZrAvatar : MonoBehaviour
         float dt = Time.deltaTime;
         // A move belongs to Follow, Come or a step; anything else that wins stops her where she is.
         if (moving != 0 && b != ZrAvatarMind.Behaviour.Follow && b != ZrAvatarMind.Behaviour.Come &&
-            b != ZrAvatarMind.Behaviour.Intent)
+            b != ZrAvatarMind.Behaviour.Intent && b != ZrAvatarMind.Behaviour.Play)
         {
             if (moving == 1)
                 transform.SetPositionAndRotation(blinkAt, blinkFacing);
@@ -1226,7 +1266,8 @@ public class ZrAvatar : MonoBehaviour
         placedAt = Time.time;
         if (b == ZrAvatarMind.Behaviour.Intent)
             stepMoved = true;
-        else
+        // The game's turn is the game's to follow (Game), not its end.
+        else if (b != ZrAvatarMind.Behaviour.Play)
             mind.Finished(b);
     }
 
@@ -1463,6 +1504,205 @@ public class ZrAvatar : MonoBehaviour
             Call(!mind.IsOut, "the triangle");
         }
     }
+
+    // ---- Play: fetch with the fox (avatar spec, Play) ----
+
+    // The ball loose on the deck within her call, nobody holding it, and the fox about to fetch it.
+    bool BallFree()
+    {
+        var ball = pet != null ? pet.Toy : null;
+        return ball != null && drawn >= 1 && ball.Grounded && ball.Speed < 0.1f &&
+               Vector3.Distance(ball.Position, transform.position) < ZrBall.IrisCallFar &&
+               Vector3.Distance(pet.transform.position, transform.position) < FoxAbout;
+    }
+
+    // Her palm: between her wrist and her index finger's root, where the ball sits.
+    Vector3 Palm() => rightHand != null && rightIndex != null
+        ? Vector3.Lerp(rightHand.position, rightIndex.position, 0.6f)
+        : transform.position + Vector3.up * Chest + transform.right * 0.25f;
+
+    void BeginGame()
+    {
+        rounds = 0;
+        fetch = Fetch.None;
+        fetchMoved = Time.time;
+    }
+
+    // The game over (or cut): the ball let go if she has it, her hand down.
+    void EndGame()
+    {
+        var ball = pet != null ? pet.Toy : null;
+        if (ball != null && ball.Held == ZrBall.Holder.Iris)
+            ball.Release();
+        Debug.Log($"zr: iris game over after {rounds} throws");
+        fetch = Fetch.None;
+    }
+
+    void Step(Fetch f)
+    {
+        fetch = f;
+        fetchAt = fetchMoved = Time.time;
+    }
+
+    // The game's steps: the ball called into her hand (off the deck, or out of the fox's mouth as it brings it), held
+    // a moment, turned toward where it is to land, her hand up toward it and the ball off; then the fox fetches.
+    void Game()
+    {
+        if (mind.Current != ZrAvatarMind.Behaviour.Play || drawn < 1)
+            return;
+        var ball = pet != null ? pet.Toy : null;
+        if (ball == null)
+        {
+            mind.Finished(ZrAvatarMind.Behaviour.Play);
+            return;
+        }
+        if (ball.InHand)
+        {
+            Debug.Log("zr: iris the user took the ball");
+            mind.Finished(ZrAvatarMind.Behaviour.Play);
+            return;
+        }
+        if (Time.time - fetchMoved > PlayStuck)
+        {
+            Debug.Log($"zr: iris game stuck ({fetch}, the ball {ball.Held})");
+            mind.Finished(ZrAvatarMind.Behaviour.Play);
+            return;
+        }
+        float t = Time.time - fetchAt;
+        switch (fetch)
+        {
+            case Fetch.None:
+            case Fetch.Waiting:
+            {
+                // Waiting: the fox bringing it, she calls it within TakeFrom; loose on the deck and the fox not after
+                // it, she calls it from there. After the last round the fox keeps it: it drops it at her feet.
+                bool bringing = pet.BringingToIris && Vector3.Distance(ball.Position, transform.position) < TakeFrom;
+                bool loose = BallFree() && (fetch == Fetch.None || t > 4 && !pet.Fetching);
+                if (ball.Held == ZrBall.Holder.Iris)
+                    Step(Fetch.Holding);
+                else if ((bringing || loose) && rounds >= Rounds)
+                {
+                    Debug.Log($"zr: iris game done, {rounds} throws");
+                    mind.Finished(ZrAvatarMind.Behaviour.Play);
+                }
+                else if (bringing || loose)
+                {
+                    ball.CallToIris(Palm);
+                    Step(Fetch.Calling);
+                }
+                break;
+            }
+            case Fetch.Calling:
+                if (ball.Held != ZrBall.Holder.Iris)
+                    Step(Fetch.Waiting);
+                else if (t > 0.9f)
+                    Step(Fetch.Holding);
+                break;
+            case Fetch.Holding:
+                if (t > HoldFor)
+                {
+                    tossTo = TossTo(ball);
+                    Vector3 to = Flat(tossTo - transform.position);
+                    // Turned so it is a little to her right: she flicks with her right hand.
+                    if (to.sqrMagnitude > 1e-4f)
+                        Go(transform.position, Quaternion.LookRotation(to) * Quaternion.Euler(0, -PointAside, 0));
+                    Step(Fetch.Turning);
+                }
+                break;
+            case Fetch.Turning:
+                if (moving == 0 || t > 3)
+                    Step(Fetch.Flicking);
+                break;
+            case Fetch.Flicking:
+                if (t >= FlickUp && ball.Held == ZrBall.Holder.Iris)
+                {
+                    ball.Launch(Flight(ball.Position, tossTo));
+                    rounds++;
+                    launchedAt = Time.time;
+                    ballTrailed.Clear();
+                }
+                if (t >= FlickUp + FlickDown)
+                    Step(Fetch.Waiting);
+                break;
+        }
+        if (fetch == Fetch.Waiting && (pet.BringingToIris || !ball.Grounded))
+            fetchMoved = Time.time;
+
+        if (look == null)
+            return;
+        // Her look: on the ball wherever it is; her hand up toward where it goes as she flicks it, else at her side.
+        look.target = Vector3.Lerp(look.target, ball.Position, 1 - Mathf.Exp(-Time.deltaTime / 0.2f));
+        if (fetch == Fetch.Calling)
+        {
+            look.pointAt = ball.Position;
+            look.point = Mathf.SmoothStep(0, 0.6f, t / 0.3f);
+        }
+        else if (fetch == Fetch.Flicking)
+        {
+            look.pointAt = tossTo + Vector3.up * 1.2f;
+            look.point = t < FlickUp ? Mathf.SmoothStep(0, 1, t / FlickUp) : 1 - Mathf.SmoothStep(0, 1, (t - FlickUp) / FlickDown);
+        }
+    }
+
+    // Where to toss it: Toss (then TossShort) m out from her, starting away from the user and round from there, the
+    // first whose throw, run through the ball's own physics, comes to rest where the fox can get it, clear of the user
+    // and the panels; else short toward the user's side of her, which is on the deck.
+    Vector3 TossTo(ZrBall ball)
+    {
+        Vector3 user = rig.centerEyeAnchor.position;
+        Vector3 away = Flat(transform.position - user);
+        away = away.sqrMagnitude > 1e-4f ? away.normalized : transform.forward;
+        float floor = area != null ? area.Floor : transform.position.y;
+        Vector3 from = Palm();
+        foreach (float far in new[] { Toss, TossShort })
+            foreach (float a in TossAngles)
+            {
+                Vector3 p = transform.position + Quaternion.Euler(0, a, 0) * away * far;
+                p.y = floor + ZrBall.Radius;
+                Vector3 rest = ball.RestsAt(from, Flight(from, p));
+                if (pet.Reaches(rest) && Flat(rest - user).magnitude >= UserClear && NearestPanel(rest) >= PanelClear)
+                {
+                    Debug.Log($"zr: iris tosses {far:F1} m at {a:F0} deg from away, to rest {Flat(rest - transform.position).magnitude:F1} m off");
+                    return p;
+                }
+            }
+        Debug.Log("zr: iris tosses short: no throw comes to rest where the fox can get it");
+        Vector3 near = transform.position - away * TossShort * 0.5f;
+        return new Vector3(near.x, floor + ZrBall.Radius, near.z);
+    }
+
+    // The velocity that carries it from `from` to `to` in a flight as long as the distance asks.
+    static Vector3 Flight(Vector3 from, Vector3 to)
+    {
+        Vector3 d = to - from;
+        float flat = Flat(d).magnitude, time = FlightBase + FlightPer * flat;
+        Vector3 v = Flat(d) / time;
+        v.y = (d.y + 0.5f * 9.81f * time * time) / time;
+        return v;
+    }
+
+    // The ball's streak of her light, for its flight after her flick: from where it was a moment ago to where it is.
+    void BallStreak()
+    {
+        if (ballStreak == null)
+            return;
+        var ball = pet != null ? pet.Toy : null;
+        float since = Time.time - launchedAt;
+        bool on = ball != null && since < StreakFor && ball.Free;
+        if (ballStreak.enabled != on)
+            ballStreak.enabled = on;
+        if (!on)
+            return;
+        ballTrailed.Enqueue((Time.time, ball.Position));
+        while (ballTrailed.Count > 1 && Time.time - ballTrailed.Peek().t > BallTrailLag)
+            ballTrailed.Dequeue();
+        ballStreakBlock.SetVector("_Head", ball.Position);
+        ballStreakBlock.SetVector("_Tail", ballTrailed.Peek().p);
+        ballStreakBlock.SetFloat("_Width", BallTrailWidth);
+        ballStreakBlock.SetFloat("_Fade", TrailBright * (1 - since / StreakFor));
+        ballStreak.SetPropertyBlock(ballStreakBlock);
+    }
+
 }
 
 /// iris's state for the host (proto/wire.md, companion 2): her needs, what she does, whether her session is up.

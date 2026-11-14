@@ -1105,6 +1105,8 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     orb's presence on her body (heartbeat on the orb's pulse, waver, break-up, alignment, dimming) and the orb dimmed
     while she is out. Built, not yet on the headset. Measurements wait for one pass after all features (the user,
     2026-11-14): A1, A3-A6, R3 for two.)
+    (2026-11-14, Play (the spec's Play, the user's pick): iris plays fetch with the fox, her light flick rather than a
+    captured throw; three throws fetched back to her on the headset.)
 
 **Exit:** the agent can answer "what's on my left panel?" (if allowed) and rearrange/operate windows.
 That half is checked (2026-11-04). The NPC half's criteria come with its spec: far from met (the user, 2026-11-07).

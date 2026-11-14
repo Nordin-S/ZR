@@ -14,9 +14,12 @@ using System;
 /// Slice 3, the stack for two: the small LLM and Claude ask her (Ask) to come out, go in, or take a step (Intent: go
 /// to, look at, wait), which ZrAvatar carries out and ends (Finished). Asked, she ranks below what the user started
 /// with her (a call, a hand held out, a greeting) and above what she would do by herself, as the fox's intents do.
+///
+/// Play (avatar spec, Play): a game of fetch with the fox, on her own while the user idles with the ball loose and the
+/// fox about, at most every PlayEvery; or asked (Claude's plan, behave play). Below watching: the user's work ends it.
 public class ZrAvatarMind
 {
-    public enum Behaviour { In, Out, Rest, Follow, Watch, Greet, Investigate, Come, Leave, Intent }
+    public enum Behaviour { In, Out, Rest, Follow, Watch, Greet, Investigate, Come, Leave, Intent, Play }
 
     // Rates per second, tuned on the headset. Company, her want of it: grows in the core or out unattended (from 0 to
     // OutCompany in about 8 minutes), met while the user attends to her or she greets them.
@@ -33,6 +36,8 @@ public class ZrAvatarMind
     public const float GreetGiveUp = 10, InvestigateGiveUp = 12, ComeGiveUp = 10, FollowGiveUp = 10, NoticeFor = 5;
     // A hand held out calls her for this long after it was last seen held out.
     public const float BeckonFor = 2;
+    // Play on her own: the user idle this long (s), and this long since her last game.
+    public const float PlayQuiet = 20, PlayEvery = 180;
     public const float Margin = 0.1f;
 
     public float Company = 0.5f, Curiosity = 0.3f;
@@ -51,10 +56,11 @@ public class ZrAvatarMind
         public float Quiet;     // seconds since the user last attended, worked a panel, or anything new happened
         public bool Beckoned;   // a hand held out toward her, still for a moment
         public bool PlaceBad;   // her place broke the rules: too near or far from the user, or in their way
+        public bool BallFree;   // the ball loose on the deck, nobody holding it, the fox about to fetch it
     }
 
-    bool greeting, coming, calledOut, sentBack, askedOut, askedIn, intending;
-    float beckoned, noticed, worked, breakFor;
+    bool greeting, coming, calledOut, sentBack, askedOut, askedIn, intending, askedPlay;
+    float beckoned, noticed, worked, breakFor, sincePlay = PlayEvery;
 
     /// The user's call (the triangle, the wrist hub's tile): out, or back in. Out without her session, she stays in.
     public void Call(bool @out)
@@ -70,10 +76,11 @@ public class ZrAvatarMind
         askedOut = b == Behaviour.Out && !IsOut;
         askedIn = b == Behaviour.Leave && IsOut;
         intending = b == Behaviour.Intent;
+        askedPlay = b == Behaviour.Play;
     }
 
     /// What she was asked, dropped (a step cut, expired or given up on).
-    public void Drop() => askedOut = askedIn = intending = false;
+    public void Drop() => askedOut = askedIn = intending = askedPlay = false;
 
     /// Whether she is out of the core or on her way out (her body drawn, or being drawn).
     public bool IsOut => Current != Behaviour.In && Current != Behaviour.Leave;
@@ -116,6 +123,9 @@ public class ZrAvatarMind
                 noticed = 0;
                 Curiosity = Clamp(Curiosity - InvestigateCuriosity);
                 break;
+            case Behaviour.Play:
+                askedPlay = false;
+                break;
         }
         if (b != Behaviour.Out && b != Behaviour.Leave)
             Switch(Behaviour.Rest, $"{Name(b)} done");
@@ -143,6 +153,7 @@ public class ZrAvatarMind
         Company = Clamp(Company + dt * (together ? -CompanyAttended : CompanyAlone));
         Curiosity = Clamp(Curiosity + dt * CuriosityQuiet);
         Since += dt;
+        sincePlay = Current == Behaviour.Play ? 0 : sincePlay + dt;
         noticed = Current == Behaviour.Investigate ? (Since > InvestigateGiveUp ? 0 : noticed) : noticed - dt;
         if (Current == Behaviour.Greet && Since > GreetGiveUp)
             greeting = false;
@@ -150,7 +161,7 @@ public class ZrAvatarMind
             coming = false;
         if (!s.Present)
         {
-            calledOut = coming = greeting = false;
+            calledOut = coming = greeting = askedPlay = false;
             Drop();
             noticed = 0;
         }
@@ -205,7 +216,7 @@ public class ZrAvatarMind
                 if (coming && beckoned > 0)
                     return 0.93f;
                 // Asked out, or asked a step: any step brings her out first.
-                if (askedOut || intending)
+                if (askedOut || intending || askedPlay)
                     return 0.9f;
                 return Company >= OutCompany && s.Quiet >= OutQuiet && !s.Working ? 0.6f : 0;
             case Behaviour.Leave:
@@ -239,6 +250,12 @@ public class ZrAvatarMind
                 return noticed > 0 && Curiosity >= Curious ? 0.88f : 0;
             case Behaviour.Intent:
                 return intending ? 0.9f : 0;
+            case Behaviour.Play:
+                if (askedPlay)
+                    return 0.9f;
+                if (Current == Behaviour.Play)
+                    return 0.5f;
+                return !s.Working && s.BallFree && s.Quiet >= PlayQuiet && sincePlay >= PlayEvery ? 0.5f : 0;
         }
         return 0;
     }
@@ -249,12 +266,14 @@ public class ZrAvatarMind
         {
             case Behaviour.Out:
                 return calledOut ? "called out by the user" : greeting ? "the user is back" : coming ? "a hand held out to her"
-                    : askedOut || intending ? "asked out" : $"lonely (company {Company:F2}), the user idle {s.Quiet:F0} s";
+                    : askedOut || intending || askedPlay ? "asked out" : $"lonely (company {Company:F2}), the user idle {s.Quiet:F0} s";
             case Behaviour.Leave:
                 return !s.Present ? "her session is gone" : sentBack ? "sent back by the user" : askedIn ? "asked in"
                     : $"the user has worked {worked / 60:F0} min";
             case Behaviour.Intent:
                 return "asked";
+            case Behaviour.Play:
+                return askedPlay ? "asked to play" : $"the ball loose and the fox about, the user idle {s.Quiet:F0} s";
             case Behaviour.Rest:
                 return "nothing else on";
             case Behaviour.Watch:

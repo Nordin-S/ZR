@@ -13,7 +13,7 @@
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
-use crate::small::{BEHAVIOURS, EMOTES, IRIS_BEHAVIOURS, IRIS_GESTURES};
+use crate::small::{BEHAVIOURS, EMOTES, IRIS_GESTURES};
 
 /// Steps a plan may hold, and its expiry in seconds (spec: the next 5-15 s).
 pub const MOST_STEPS: usize = 5;
@@ -22,6 +22,9 @@ pub const DEFAULT_SECONDS: i64 = 10;
 /// Where a step goes or looks: the user, the deck's edge, or a window's panel (by id). No `event`: a plan answers
 /// no one event.
 pub const TARGETS: [&str; 3] = ["user", "rail", "window"];
+/// iris's behaviours in a plan: out, in, or a game of fetch with the fox (play: done once she starts it, the game
+/// going on by itself). The small LLM's intents keep to out and in (small.rs).
+pub const IRIS_PLAN_BEHAVIOURS: [&str; 3] = ["out", "in", "play"];
 /// Where iris goes: to the user, or by a window's panel (she has no walk to the rail).
 pub const IRIS_GO: [&str; 2] = ["user", "window"];
 /// What iris looks at, and points at (a window at u, v, or the pet).
@@ -87,7 +90,7 @@ pub fn steps(given: &Value, iris: bool) -> anyhow::Result<(Vec<Value>, Vec<u64>)
         let mut step = match intent {
             "go_to" if iris => target(&IRIS_GO).map_err(at)?,
             "behave" if iris => {
-                json!({"behaviour": one_of("behaviour", &IRIS_BEHAVIOURS).map_err(at)?})
+                json!({"behaviour": one_of("behaviour", &IRIS_PLAN_BEHAVIOURS).map_err(at)?})
             }
             "emote" if iris => {
                 bail!(
@@ -211,6 +214,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s[0], json!({"intent": "behave", "behaviour": "out"}));
+        assert!(steps(&json!([{"intent": "behave", "behaviour": "play"}]), true).is_ok());
         assert_eq!(w, [7, 7]);
         for bad in [
             json!([{"intent": "emote", "emote": "chirp"}]),

@@ -48,15 +48,24 @@ public class ZrBall : MonoBehaviour
     // past its walls or through its floor somehow, by Gone). Dissolving over DerezFor, rebuilding over RezFor.
     const float TakeFor = 0.15f, Lost = 1, Gone = 15, DerezFor = 0.45f, RezFor = 0.6f;
 
-    public enum Holder { None, Left, Right, Pet, Summoned, Rezzing }
+    // Called to iris's hand (avatar spec, Play): it rises to it over IrisCallFor, lifted out of a fox's mouth or off the
+    // deck, from up to IrisCallFar away.
+    const float IrisCallFor = 0.8f;
+    public const float IrisCallFar = 12;
+
+    public enum Holder { None, Left, Right, Pet, Summoned, Rezzing, Iris }
 
     public Holder Held { get; private set; }
-    /// Throws so far: ZrPet sees a new one as the user's game.
+    /// Throws so far: ZrPet sees a new one as a game of fetch, the user's or iris's.
     public int Throws { get; private set; }
+    /// The last throw was iris's: the fox brings it back to her.
+    public bool ByIris { get; private set; }
     public Vector3 Position => transform.position;
     public float Speed => velocity.magnitude;
     public bool Free => Held == Holder.None;
     public bool InHand => Held == Holder.Left || Held == Holder.Right || Held == Holder.Summoned;
+    /// Someone has it to throw: the user, or iris.
+    public bool Taken => InHand || Held == Holder.Iris;
     /// Lying or rolling on something, nobody holding it.
     public bool Grounded => Free && grounded;
 
@@ -68,6 +77,7 @@ public class ZrBall : MonoBehaviour
     OVRCameraRig rig;
     Vector3 velocity, spin;
     Transform mouth;
+    System.Func<Vector3> irisHand;
     Vector3 mouthLocal, takenFrom, summonFrom;
     float takenAt, summonAt;
     readonly bool[] closed = new bool[2];
@@ -165,6 +175,41 @@ public class ZrBall : MonoBehaviour
         velocity = spin = Vector3.zero;
     }
 
+    /// iris calls it to her hand: `hand` says where her palm is each frame. From the deck, the air or a fox's mouth.
+    public void CallToIris(System.Func<Vector3> hand)
+    {
+        if (!Free && Held != Holder.Pet)
+            return;
+        Debug.Log($"zr: ball called by iris from {Vector3.Distance(transform.position, hand()):F1} m{(Held == Holder.Pet ? ", out of the fox's mouth" : "")}");
+        Held = Holder.Iris;
+        irisHand = hand;
+        mouth = null;
+        takenFrom = transform.position;
+        takenAt = Time.time;
+        velocity = spin = Vector3.zero;
+    }
+
+    /// iris lets it fly with `v` from her hand: thrown, for the fox to fetch back to her (her light flick).
+    public void Launch(Vector3 v)
+    {
+        if (Held != Holder.Iris)
+            return;
+        Held = Holder.None;
+        velocity = v;
+        Throws++;
+        ByIris = true;
+        Debug.Log($"zr: ball thrown by iris {v.magnitude:F1} m/s, lands {area.Distance(Ahead(4)):F1} m from the centre");
+    }
+
+    /// iris lets it go without a throw (the game over, or she goes back in).
+    public void Release()
+    {
+        if (Held != Holder.Iris)
+            return;
+        Held = Holder.None;
+        velocity = Vector3.down * 0.5f;
+    }
+
     /// The fox lets go of it.
     public void Drop(Vector3 v)
     {
@@ -190,6 +235,16 @@ public class ZrBall : MonoBehaviour
             return p;
         const float dt = 1f / 15;
         for (float t = 0; t < Mathf.Min(seconds, 3) && v != Vector3.zero; t += dt)
+            Step(ref p, ref v, dt, false, out _);
+        return p;
+    }
+
+    /// Where it would come to rest (or be after `seconds`) thrown from `from` with `v`: iris's aim (her flick).
+    public Vector3 RestsAt(Vector3 from, Vector3 v, float seconds = 4)
+    {
+        Vector3 p = from;
+        const float dt = 1f / 15;
+        for (float t = 0; t < seconds && v != Vector3.zero; t += dt)
             Step(ref p, ref v, dt, false, out _);
         return p;
     }
@@ -270,6 +325,10 @@ public class ZrBall : MonoBehaviour
                 transform.position = Vector3.Lerp(takenFrom, mouth.TransformPoint(mouthLocal),
                     Mathf.SmoothStep(0, 1, (Time.time - takenAt) / TakeFor));
                 break;
+            case Holder.Iris:
+                transform.position = Vector3.Lerp(takenFrom, irisHand(),
+                    Mathf.SmoothStep(0, 1, (Time.time - takenAt) / IrisCallFor));
+                break;
             case Holder.Summoned:
             {
                 float t = (Time.time - summonAt) / SummonFor;
@@ -329,9 +388,10 @@ public class ZrBall : MonoBehaviour
                 continue;
             }
             // Swept from where the hand was, so a quick snatch doesn't pass it between two frames.
-            if (grab && Time.time - closedAt[i] <= CatchFor && (Free || Held == Holder.Pet) &&
+            if (grab && Time.time - closedAt[i] <= CatchFor && (Free || Held == Holder.Pet || Held == Holder.Iris) &&
                 Near(lastAt[i] == default ? at : lastAt[i], at, transform.position) < Reach + Radius)
-                Hold(me, at, how, Held == Holder.Pet ? "taken from the fox" : Grounded ? "picked up" : $"caught at {Speed:F1} m/s");
+                Hold(me, at, how, Held == Holder.Pet ? "taken from the fox" : Held == Holder.Iris ? "taken from iris"
+                    : Grounded ? "picked up" : $"caught at {Speed:F1} m/s");
             lastAt[i] = at;
         }
     }
@@ -365,6 +425,7 @@ public class ZrBall : MonoBehaviour
         if (s >= ThrowSpeed)
         {
             Throws++;
+            ByIris = false;
             Debug.Log($"zr: ball thrown {s:F1} m/s, {up:F0} deg up, lands {area.Distance(Ahead(4)):F1} m from the centre ({how})");
         }
         else
@@ -582,7 +643,7 @@ public class ZrBall : MonoBehaviour
         float age = Time.time - fieldHitAt;
         if (age < 3)
             Shader.SetGlobalVector(FieldHitId, new Vector4(fieldHit.x, fieldHit.y, fieldHit.z, age));
-        bool lively = InHand || Held == Holder.Pet || (Free && !Grounded && Speed > 1.5f);
+        bool lively = Taken || Held == Holder.Pet || (Free && !Grounded && Speed > 1.5f);
         glow = Mathf.MoveTowards(glow, lively ? 1 : 0, dt * 3);
         // Aimed at: pulsing, faster and fuller the nearer the ray; snapped, full and still.
         pulse += dt * 2 * Mathf.PI * Mathf.Lerp(PulseSlow, PulseFast, aimed);

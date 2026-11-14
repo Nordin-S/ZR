@@ -133,6 +133,7 @@ fn iris_line(state: &Value) -> String {
         "investigate" => "out, looking into something new",
         "come" => "coming to the user's hand",
         "intent" => "out, busy with something she was asked",
+        "play" => "out, playing fetch with the fox",
         _ => "out, standing by the user",
     };
     let need = |k: &str| s[k].as_f64().unwrap_or(0.5);

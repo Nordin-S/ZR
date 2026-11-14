@@ -753,6 +753,22 @@ public class ZrPet : MonoBehaviour
     const float RezAfter = 1;
     enum Game { None, Chase, Carry, Offer, Bow, Bat, Done }
     ZrBall ball;
+    ZrAvatar iris;
+
+    // iris out of the core, to fetch the ball back to: else her throw is brought to the user.
+    ZrAvatar Iris()
+    {
+        if (iris == null)
+            iris = FindFirstObjectByType<ZrAvatar>();
+        return iris != null && iris.Whole ? iris : null;
+    }
+
+    /// The ball, for iris's game; whether it could get the ball at `p`, and whether it is after it now.
+    public ZrBall Toy => ball;
+    public bool Reaches(Vector3 p) => Reachable(p);
+    public bool Fetching => mind.Current == B.Fetch;
+    /// Fetching iris's throw, the ball in its mouth: hers to call back.
+    public bool BringingToIris => ball != null && ball.ByIris && ball.Held == ZrBall.Holder.Pet && mind.Current == B.Fetch;
     Game game;
     bool bring;
     int bats, batsLeft, throwsSeen;
@@ -922,7 +938,8 @@ public class ZrPet : MonoBehaviour
                 Thrown = thrown,
                 BallLoose = BallLoose(),
             };
-            if (thrown)
+            // The user's throw is an event; iris's is her own game, in her behaviour's log.
+            if (thrown && !ball.ByIris)
                 Perceive("threw_ball", 60);
             if (beckoned)
                 Perceive("beckoned");
@@ -1414,7 +1431,15 @@ public class ZrPet : MonoBehaviour
             case B.Fetch:
                 wag = true;
                 Ears("ears_perk");
-                if (ball != null)
+                // iris's throw goes back to her (avatar spec, Play), while she is out to take it.
+                if (ball != null && ball.ByIris && Iris() is ZrAvatar her)
+                {
+                    Vector3 fromHer = transform.position - her.transform.position;
+                    fromHer.y = 0;
+                    fromHer = fromHer.sqrMagnitude > 1e-4f ? fromHer.normalized : -transform.forward;
+                    Ball(her.Eyes, her.Eyes, fromHer);
+                }
+                else if (ball != null)
                     Ball(user, eye, fromUser);
                 else
                     mind.Finished(B.Fetch);
@@ -1425,7 +1450,7 @@ public class ZrPet : MonoBehaviour
                 if (PlayBall(user, eye, fromUser))
                     break;
                 // The ball in the user's hand, its eyes on it.
-                lookAt = ball != null && ball.InHand ? ball.Position : eye;
+                lookAt = ball != null && ball.Taken ? ball.Position : eye;
                 if (!Moving)
                 {
                     // Round the user a quarter at a time from where it is, a bow at each stop; first over to them.
@@ -1562,7 +1587,7 @@ public class ZrPet : MonoBehaviour
         if (game == Game.None)
         {
             bool withUser = Time.time - attendedAt < WithUser;
-            if (ball.InHand || !BallLoose() || (withUser && Across(ball.Position - user) < BringBack))
+            if (ball.Taken || !BallLoose() || (withUser && Across(ball.Position - user) < BringBack))
                 return false;
             game = Game.Chase;
             bring = withUser;
@@ -1578,13 +1603,13 @@ public class ZrPet : MonoBehaviour
     // their feet, a bow. The user taking it, or catching it, ends it with the bow.
     void Ball(Vector3 user, Vector3 eye, Vector3 fromUser)
     {
-        if (ball.InHand && game != Game.Bow && game != Game.Done)
+        if (ball.Taken && game != Game.Bow && game != Game.Done)
         {
             game = Game.Bow;
             pose = null;
             if (agent.hasPath)
                 agent.ResetPath();
-            Debug.Log("zr: pet the user has the ball");
+            Debug.Log($"zr: pet {(ball.InHand ? "the user" : "iris")} has the ball");
         }
         switch (game)
         {

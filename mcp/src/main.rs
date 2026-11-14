@@ -319,7 +319,8 @@ fn tools() -> Value {
                 wait until it ends. A gesture at the pet cuts it; a step that can't start or doesn't finish ends \
                 it there (aborted, with the step). The reply says whether it started and how long that took; how \
                 it ended is the plan's outcome in companion_events. A newer plan replaces one going. \
-                iris's steps are her own: behave (behaviour: out of the core or in; no seconds), go_to (the user \
+                iris's steps are her own: behave (behaviour: out of the core, in, or play: a game of fetch with \
+                the fox, done once it starts; no seconds), go_to (the user \
                 or a window's panel: she walks to a place by it), look_at (also the pet), point_at (target window \
                 with window and u, v, 0-1 from the panel's top left; or the pet), gesture (wave, nod, shrug, or \
                 look: a hand shading her eyes), say (text, at most 280 characters, shown by her head for its \

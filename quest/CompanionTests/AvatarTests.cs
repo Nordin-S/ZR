@@ -29,6 +29,8 @@ static class AvatarTests
         AnIntentBringsHerOutFirst();
         TheUserBeatsAnIntent();
         NoSessionNoAsks();
+        PlaysWhenIdleWithTheBallLoose();
+        AskedToPlay();
     }
 
     static ZrAvatarMind.Senses Here() => new ZrAvatarMind.Senses { Present = true };
@@ -380,5 +382,44 @@ static class AvatarTests
         o.Call(false);
         Run(o, s, Tick);
         Tests.Check("why she went in", o.Why == "sent back by the user", o.Why);
+    }
+
+    static void PlaysWhenIdleWithTheBallLoose()
+    {
+        var s = Here();
+        var m = OutAndRested(s);
+        Tests.Check("no game without the ball loose", Run(m, s, 30) == B.Rest, m.Current.ToString());
+        s.BallFree = true;
+        s.Quiet = ZrAvatarMind.PlayQuiet;
+        Tests.Check("the ball loose, the user idle: she plays", Run(m, s, Tick) == B.Play, m.Current.ToString());
+        Tests.Check("says why", m.Why.Contains("ball loose"), m.Why);
+        s.Working = true;
+        s.Quiet = 0;
+        Tests.Check("the user's work ends the game", Run(m, s, Tick) == B.Watch, m.Current.ToString());
+        s.Working = false;
+        s.Quiet = ZrAvatarMind.PlayQuiet;
+        Tests.Check("not again soon", Run(m, s, 60) != B.Play, m.Current.ToString());
+        s.Quiet = ZrAvatarMind.PlayQuiet;
+        Tests.Check("again after a while", Run(m, s, ZrAvatarMind.PlayEvery) == B.Play, m.Current.ToString());
+        m.Finished(B.Play);
+        Tests.Check("the game over, she rests", m.Current == B.Rest, m.Current.ToString());
+        var w = OutAndRested(Here());
+        var busy = Here();
+        busy.BallFree = true;
+        busy.Quiet = ZrAvatarMind.PlayQuiet;
+        busy.Working = true;
+        Tests.Check("not while the user works", Run(w, busy, 30) == B.Watch, w.Current.ToString());
+    }
+
+    static void AskedToPlay()
+    {
+        var m = new ZrAvatarMind();
+        m.Ask(B.Play);
+        Tests.Check("asked to play in the core, she comes out first", Run(m, Here(), Tick) == B.Out, m.Current.ToString());
+        m.Finished(B.Out);
+        Run(m, Here(), Tick);
+        m.Finished(B.Greet);
+        Tests.Check("then plays, even with the ball not loose", Run(m, Here(), Tick) == B.Play, m.Current.ToString());
+        Tests.Check("asked", m.Why == "asked to play", m.Why);
     }
 }

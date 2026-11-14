@@ -48,8 +48,6 @@ something with them, and goes back in when they need to work undisturbed.";
 /// at ~50-65 ms a token under constraint, that field's ten tokens made every answer, the fox's too, about 1 s
 /// slower (`route-bench`, 2026-11-13). `parse` maps each back to the intent the headset takes.
 pub const IRIS_TARGETS: [&str; 2] = ["user", "event"];
-/// Her behaviours in a plan's steps (`plan.rs`) and as the headset takes them.
-pub const IRIS_BEHAVIOURS: [&str; 2] = ["out", "in"];
 /// Her gestures (slice 4): captured clips, but the nod, which is her look's.
 pub const IRIS_GESTURES: [&str; 4] = ["wave", "nod", "shrug", "look"];
 
