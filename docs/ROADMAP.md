@@ -1123,6 +1123,12 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     glides on the NavMesh in a floating pose (their reference) at up to 1.5 m/s, a streak on the deck below; pointing
     (`point_at`, error p95 under 1.5 degrees) and gestures (wave, nod, shrug, look) as plan steps, the small LLM's
     `iris_gesture`. Open: the glide seen whole after the vanishing fix (a pose layer), A7's motion, A1's cost.)
+    (2026-11-16/17, motion reworked on the user's "doesn't feel 100%": the glide's parts overlap (off half risen,
+    arcs round corners, facing and landing over the last stretch), springs for height and speed, a pendulum's lean and
+    bank with a gather before and follow-through after; the streak dropped ("adds no value"). Her arms, all but still
+    in the captured idles (Arm Down-Up under a degree over 19 s), swing from her shoulders as pendulums and breathe
+    and drift (`ZrAvatarSway`). Seen on the headset: "much better", then "better". The glide held, no vanishing, so
+    its diagnostic is gone. Open: her fingers (frozen in every clip), A7's verdict, A1's cost.)
     (2026-11-14, iris's own (the spec's slice 5): `say` as a plan step and `companion_say`, a card above her head (or
     the orb) for its reading time, refused if it names a window not visible to AI; `companion_look` from her eyes; the
     orb's presence on her body (heartbeat on the orb's pulse, waver, break-up, alignment, dimming) and the orb dimmed

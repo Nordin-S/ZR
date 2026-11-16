@@ -14,9 +14,13 @@ using UnityEngine.AI;
 ///
 /// Slice 4, motion: she glides to a new place along the fox's NavMesh (its path's corners pushed out to her width from
 /// the core): she rises a quarter metre into a floating pose (her controller's second layer, ZrAvatarImport: legs
-/// together, feet pointed, hands loosely closed; the user's reference), glides there, easing in and out, turning as a whole toward the way she goes and at
-/// the end to face as her place says, and settles back to her feet; a streak of her amber trails on the deck below
-/// her. A captured walk and stepped turns were tried first and looked "scary" on the headset, not an AI's presence;
+/// together, feet pointed, hands loosely closed; the user's reference), glides there, and settles back to her feet. Its
+/// parts overlap, as animation's principles have it (2026-11-16, the user: the glide didn't feel right): she sets off
+/// half risen, her head leading; arcs round the path's corners; eases in and out on springs; leans into what moves her
+/// as a body hung from its chest would, banking into turns, gathering back before she sets off and swinging a little
+/// past upright when she stops; her arms swing from her shoulders as she moves (ZrAvatarSway); and she turns to face as her place
+/// says and lands over the last of the way, as one. Her amber trail on the deck is gone (it added nothing, the user).
+/// A captured walk and stepped turns were tried first and looked "scary" on the headset, not an AI's presence;
 /// then a 4 cm glide in her idle at 0.6 m/s didn't sell it, and was too slow (the user, 2026-11-14). A turn on the spot
 /// of under FloatTurn degrees (as to point) she makes standing, lifted only a little. Without a path (no NavMesh) she moves by dissolving and rezzing at the
 /// place, as before. At rest she glances at the fox when it starts something new. Her steps add point_at (a window's panel at u, v, or the fox: she turns so it is a little to her
@@ -74,16 +78,27 @@ public class ZrAvatar : MonoBehaviour
     const long PlanStep = -1;
     // Seconds to rez out and dissolve back in, and each half of a move to a new place without a path.
     const float RezOut = 1.4f, RezIn = 1f, Blink = 0.4f;
-    // Her glide: how high she rises (m) and in how long (s), her speed (m/s) and how gently she gets up to it and slows
-    // (m/s^2), her turn's fastest (degrees/s) and how gently it starts and stops (degrees/s^2), how near a corner counts
-    // as reached and the end as arrived (m).
-    const float Hover = 0.25f, HoverRise = 0.7f, GlideSpeed = 1.5f, GlideAccel = 1.5f, GlideTurn = 180, TurnAccel = 360,
-                CornerReach = 0.3f, Arrive = 0.03f;
+    // Her glide (2026-11-16, the user: the glide didn't feel right; it ran rise, turn, go, stop, turn, land one after
+    // another, each starting and stopping dead, upright throughout). How high she rises (m); her height a spring of
+    // HoverHz and HoverDamping (a rise of about 0.6 s, eased at both ends, no bounce through the deck); her speed (m/s),
+    // eased up to over SpeedEase s and braked at GlideBrake m/s^2; her turn's fastest (degrees/s) and how gently it
+    // starts and stops (degrees/s^2); how near a corner counts as reached and the end as arrived (m).
+    const float Hover = 0.25f, HoverHz = 0.85f, HoverDamping = 0.85f, GlideSpeed = 1.5f, SpeedEase = 0.3f,
+                GlideBrake = 1.1f, GlideTurn = 180, TurnAccel = 360, CornerReach = 0.3f, Arrive = 0.03f;
+    // Overlap and arcs: she sets off once Off of her rise is done; steers for a point Lead m on along her way, so its
+    // corners round into arcs, a corner left behind within CornerPast m; turns to face as asked over the last FaceOver
+    // m, and settles over the last SettleOver m, arriving, facing and landing as one. Her head looks LookLead m ahead.
+    const float Off = 0.5f, Lead = 0.6f, CornerPast = 0.45f, FaceOver = 0.9f, SettleOver = 0.7f, LookLead = 1.5f;
+    // Her lean: hung from her chest, she tips into what moves her as a pendulum would under LeanG m/s^2 (a stylised
+    // gravity: 1.5 m/s^2 is 6 degrees), at most LeanMost degrees, on a spring of LeanHz and LeanDamping that swings a
+    // little past and settles when she stops (follow-through); banking into turns as well. Setting off, she gathers
+    // first: a lean back as if pushed by GatherPush m/s^2 for Gather s (anticipation).
+    const float LeanG = 14, LeanMost = 9, LeanHz = 0.8f, LeanDamping = 0.5f, GatherPush = 1.2f, Gather = 0.3f;
     // A turn on the spot of more than FloatTurn degrees floats too; less, she rises only Lifted (m). Floating, she bobs
     // Bob m every BobEvery s.
     const float FloatTurn = 45, Lifted = 0.03f, Bob = 0.015f, BobEvery = 3.5f;
-    // Her trail: from her feet back to where she was this long ago (s), its width (m), and its brightest.
-    const float TrailLag = 0.7f, TrailWidth = 0.06f, TrailBright = 0.7f;
+    // The ball's streak's brightest. (Her own trail is gone: it added nothing, the user, 2026-11-16.)
+    const float TrailBright = 0.7f;
     // Her path's corners kept this far (m) from the core's ledge: the fox's NavMesh is cut for its 0.15 m, she is 0.25.
     const float LedgeClear = 0.25f;
     // Pointing: the target this many degrees to her right as she turns to it (she points with her right hand); her
@@ -210,15 +225,14 @@ public class ZrAvatar : MonoBehaviour
     readonly List<Vector3> route = new List<Vector3>();
     int routeAt;
     Quaternion goalFacing;
-    float speed, turnRate, hover, glidedFrom;
-    bool faced, floats, vanishLogged;
+    float speed, speedRate, turnRate, hover, hoverRate, glidedFrom, glideLeft;
+    bool faced, floats;
     readonly NavMeshPath path = new NavMeshPath();
-    // Her trail: its renderer, where she has been lately (time, place), how bright it is now.
+    // Her lean (pitch forward, roll to her right; degrees) and its rate; her arms' sway (ZrAvatarSway).
+    float pitch, pitchRate, roll, rollRate;
+    ZrAvatarSway sway;
+    // The ball's streak (zr/Streak).
     public Material trail;
-    MeshRenderer trailRenderer;
-    MaterialPropertyBlock trailBlock;
-    readonly Queue<(float t, Vector3 p)> trailed = new Queue<(float, Vector3)>();
-    float trailFade;
     // Every clip's length.
     readonly Dictionary<string, float> lengths = new Dictionary<string, float>();
     // A gesture or point going (its clip, or "nod"), since when, and for how long; the point's target and its errors.
@@ -321,12 +335,12 @@ public class ZrAvatar : MonoBehaviour
             headBone = animator.GetBoneTransform(HumanBodyBones.Head);
             rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
             rightIndex = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
+            sway = animator.gameObject.AddComponent<ZrAvatarSway>();
             foreach (var clip in animator.runtimeAnimatorController.animationClips)
                 lengths[clip.name] = clip.length;
         }
         if (trail != null)
         {
-            trailRenderer = Streak(trail);
             ballStreak = Streak(trail);
             ballStreakBlock = new MaterialPropertyBlock();
         }
@@ -1117,8 +1131,9 @@ public class ZrAvatar : MonoBehaviour
         // what a step looks or points at, or the fox for a glance.
         var panel = WorkingPanel();
         Vector3 head = transform.position + Vector3.up * 1.55f;
+        // Gliding, her head leads her body round the way's turns.
         Vector3 at = moving == 3 && stride == Stride.Glide && route.Count > 0
-            ? route[Mathf.Min(routeAt, route.Count - 1)] + Vector3.up * 1.4f
+            ? Ahead(LookLead) + Vector3.up * 1.4f
             : act == "point" ? pointTarget
             : act == "look" ? head + transform.forward * 5
             : b switch
@@ -1144,24 +1159,9 @@ public class ZrAvatar : MonoBehaviour
 
     void LateUpdate()
     {
-        // Seen on the headset (2026-11-14): gone whole while floating, her trail still there; her hips had climbed
-        // hundreds of metres, carried up by a pose set from a script each frame (now a layer). Logged once a glide if
-        // her hips leave her or she isn't drawn while in the user's view, until the layer is seen to hold.
-        if (animator != null && animator.layerCount > 1 && animator.GetLayerWeight(1) > 0 && !vanishLogged && skin != null && rig != null)
-        {
-            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
-            Vector3 off = hips != null ? hips.position - transform.position : Vector3.zero;
-            Vector3 v = rig.centerEyeAnchor.InverseTransformPoint(transform.position + Vector3.up * 1.2f);
-            bool inView = v.z > 0.3f && Mathf.Abs(v.x) < v.z && Mathf.Abs(v.y) < v.z;
-            if (float.IsNaN(off.x) || off.magnitude > 2 || inView && !skin.isVisible)
-            {
-                vanishLogged = true;
-                Debug.Log($"zr: iris vanish? hips off {off}, in view {inView}, visible {skin.isVisible}, drawn {drawn:F2}, " +
-                          $"floating {animator.GetLayerWeight(1):F2}, bounds {skin.bounds.center} {skin.bounds.size}");
-            }
-        }
-        if (moving != 3)
-            vanishLogged = false;
+        // Her right arm is the point's while she points (or flicks the ball).
+        if (sway != null && look != null)
+            sway.right = 1 - look.point;
         // The point's aim once fully raised, after the IK has had its frame (A4 later: within 3 degrees).
         if (act == "point" && look != null && look.point >= 0.99f)
             pointErrors.Add(look.error);
@@ -1218,7 +1218,7 @@ public class ZrAvatar : MonoBehaviour
         goalFacing = facing;
         route.Clear();
         routeAt = 0;
-        speed = 0;
+        speed = speedRate = 0;
         faced = false;
         glidedFrom = Time.time;
         Vector3 from = transform.position;
@@ -1279,13 +1279,14 @@ public class ZrAvatar : MonoBehaviour
     // Stops a glide where she is; she settles (Carry).
     void Halt()
     {
-        speed = turnRate = 0;
+        speed = speedRate = turnRate = 0;
         if (moving == 3)
             moving = 0;
     }
 
-    // The glide: risen, along the corners at an easy pace, turning as a whole toward the way she goes; at the end,
-    // turned to face as asked, and settled.
+    // The glide, its parts overlapping: she sets off while still rising, steers for a point a little on along her way
+    // (the corners round into arcs), eases up to speed and down to her place, turning to face as asked and settling
+    // over its last stretch; what's left of the turn she finishes there, on her feet or lifted a little.
     void Glide(ZrAvatarMind.Behaviour b, float dt)
     {
         // Cut off mid-dissolve by a new move, she comes back whole as she goes.
@@ -1293,26 +1294,27 @@ public class ZrAvatar : MonoBehaviour
         Play("idle", 0.5f);
         if (stride == Stride.Glide)
         {
-            Vector3 next = route[routeAt];
-            Vector3 to = Flat(next - transform.position);
-            float left = to.magnitude;
-            for (int i = routeAt + 1; i < route.Count; i++)
-                left += Flat(route[i] - route[i - 1]).magnitude;
-            float angle = to.sqrMagnitude > 1e-6f ? TurnToward(Quaternion.LookRotation(to), dt) : 0;
-            // Off as she rises, slower while the way is still round from her.
-            float most = GlideSpeed * Mathf.Clamp01(Mathf.Cos(angle * Mathf.Deg2Rad)) * Mathf.Clamp01(hover / Hover);
-            speed = Mathf.Min(Mathf.MoveTowards(speed, most, GlideAccel * dt), Mathf.Sqrt(2 * GlideAccel * left) + 0.02f);
-            if (to.sqrMagnitude > 1e-6f)
-                transform.position += to.normalized * Mathf.Min(speed * dt, to.magnitude);
-            if (routeAt < route.Count - 1)
+            if (routeAt < route.Count - 1 && Flat(route[routeAt] - transform.position).magnitude < Mathf.Max(CornerReach, CornerPast))
+                routeAt++;
+            glideLeft = Left();
+            Vector3 aim = Flat(Ahead(Lead) - transform.position);
+            Quaternion way = aim.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(aim) : transform.rotation;
+            float facing = Mathf.SmoothStep(0, 1, 1 - glideLeft / FaceOver);
+            TurnToward(Quaternion.Slerp(way, goalFacing, facing), dt);
+            // Slower while the way is still round from her; not for her turn to face at the end.
+            float round = aim.sqrMagnitude > 1e-6f ? Vector3.Angle(transform.forward, aim) * (1 - facing) : 0;
+            float most = GlideSpeed * Mathf.Clamp01(Mathf.Cos(round * Mathf.Deg2Rad)) *
+                         Mathf.SmoothStep(0, 1, Mathf.InverseLerp(Off * 0.5f, Off, hover / Hover));
+            float want = Mathf.Min(most, Mathf.Sqrt(2 * GlideBrake * Mathf.Max(0, glideLeft - Arrive)));
+            speed = Mathf.Max(0, Mathf.SmoothDamp(speed, want, ref speedRate, SpeedEase, Mathf.Infinity, dt));
+            if (aim.sqrMagnitude > 1e-6f)
+                transform.position += aim.normalized * Mathf.Min(speed * dt, aim.magnitude);
+            if (routeAt == route.Count - 1 && Flat(route[routeAt] - transform.position).magnitude < Arrive)
             {
-                if (to.magnitude < CornerReach)
-                    routeAt++;
-            }
-            else if (Flat(next - transform.position).magnitude < Arrive)
-            {
-                transform.position = new Vector3(next.x, transform.position.y, next.z);
-                speed = 0;
+                var end = route[routeAt];
+                transform.position = new Vector3(end.x, transform.position.y, end.z);
+                speed = speedRate = 0;
+                glideLeft = 0;
                 stride = Stride.Face;
             }
             return;
@@ -1322,11 +1324,35 @@ public class ZrAvatar : MonoBehaviour
             transform.rotation = goalFacing;
             faced = true;
         }
-        if (faced && hover <= 0)
+        if (faced && hover <= 0.002f && Mathf.Abs(hoverRate) < 0.02f)
         {
             Debug.Log($"zr: iris arrived after {Time.time - glidedFrom:F1} s");
             Arrived(b);
         }
+    }
+
+    // The way left along her route (m), and the point `d` m on along it from where she is.
+    float Left()
+    {
+        float left = Flat(route[routeAt] - transform.position).magnitude;
+        for (int i = routeAt + 1; i < route.Count; i++)
+            left += Flat(route[i] - route[i - 1]).magnitude;
+        return left;
+    }
+
+    Vector3 Ahead(float d)
+    {
+        Vector3 from = transform.position;
+        for (int i = routeAt; i < route.Count; i++)
+        {
+            Vector3 leg = Flat(route[i] - from);
+            float m = leg.magnitude;
+            if (m >= d && m > 1e-6f)
+                return from + leg / m * d;
+            d -= m;
+            from = new Vector3(route[i].x, from.y, route[i].z);
+        }
+        return from;
     }
 
     // Turns her as a whole toward `goal`, the rate easing up and down (never past it); the angle left (degrees).
@@ -1361,36 +1387,53 @@ public class ZrAvatar : MonoBehaviour
         return r;
     }
 
-    // Her height off the deck, and the trail behind her feet, by how fast she goes.
+    // Her height off the deck and her lean, each a spring: risen while she moves, settling over the glide's last
+    // stretch; leaning into her speeding up, slowing and turning, hung from her chest (her arms swing of themselves,
+    // ZrAvatarSway).
     void Lift(float dt)
     {
-        bool up = moving == 3 && !(stride == Stride.Face && faced);
         float top = floats ? Hover : Lifted;
-        hover = Mathf.MoveTowards(hover, up ? top : 0, Hover * dt / HoverRise);
+        float target = moving != 3 ? 0
+            : stride == Stride.Glide ? top * Mathf.SmoothStep(0, 1, glideLeft / SettleOver)
+            : faced ? 0
+            : Quaternion.Angle(transform.rotation, goalFacing) > FloatTurn ? top : Mathf.Min(Lifted, top);
+        float w = 2 * Mathf.PI * HoverHz;
+        hoverRate += (w * w * (target - hover) - 2 * HoverDamping * w * hoverRate) * dt;
+        hover += hoverRate * dt;
+        if (hover < 0)
+            hover = hoverRate = 0;
         float risen = Mathf.SmoothStep(0, 1, hover / Hover);
+
+        // What moves her: speeding up along her way (a gather back as she sets off) and turning at speed.
+        bool gliding = moving == 3 && stride == Stride.Glide;
+        float ahead = gliding ? speedRate - (Time.time - glidedFrom < Gather ? GatherPush : 0) : 0;
+        float aside = gliding ? speed * turnRate * Mathf.Deg2Rad : 0;
+        Spring(ref pitch, ref pitchRate, Lean(ahead), LeanHz, LeanDamping, dt);
+        Spring(ref roll, ref rollRate, Lean(aside), LeanHz, LeanDamping, dt);
+
         if (animator != null)
-            animator.transform.localPosition = Vector3.up * (hover + risen * Bob * Mathf.Sin(Time.time * 2 * Mathf.PI / BobEvery));
+        {
+            // Tipped about her chest, so her feet swing as she leans; on her feet, upright.
+            var tilt = Quaternion.Euler(pitch * risen, 0, -roll * risen);
+            Vector3 chest = Vector3.up * Chest;
+            animator.transform.localRotation = tilt;
+            animator.transform.localPosition = Vector3.up * (hover + risen * Bob * Mathf.Sin(Time.time * 2 * Mathf.PI / BobEvery)) +
+                                               chest - tilt * chest;
+        }
         // Her floating pose, the controller's second layer (ZrAvatarImport), taken as she rises.
         if (animator != null && animator.layerCount > 1)
             animator.SetLayerWeight(1, risen);
-        if (trailRenderer == null)
-            return;
-        Vector3 feet = transform.position + Vector3.up * 0.01f;
-        trailed.Enqueue((Time.time, feet));
-        while (trailed.Count > 1 && Time.time - trailed.Peek().t > TrailLag)
-            trailed.Dequeue();
-        trailFade = Mathf.MoveTowards(trailFade, moving == 3 ? Mathf.Clamp01(speed / GlideSpeed) : 0, dt * 1.5f);
-        Vector3 tail = trailed.Peek().p;
-        bool shown = trailFade > 0.01f && drawn > 0 && (feet - tail).sqrMagnitude > 1e-4f;
-        trailRenderer.enabled = shown;
-        if (!shown)
-            return;
-        trailBlock ??= new MaterialPropertyBlock();
-        trailBlock.SetVector("_Head", feet);
-        trailBlock.SetVector("_Tail", tail);
-        trailBlock.SetFloat("_Width", TrailWidth);
-        trailBlock.SetFloat("_Fade", trailFade * TrailBright * drawn);
-        trailRenderer.SetPropertyBlock(trailBlock);
+    }
+
+    // A pendulum's lean (degrees) under `accel` m/s^2.
+    static float Lean(float accel) => Mathf.Clamp(Mathf.Atan2(accel, LeanG) * Mathf.Rad2Deg, -LeanMost, LeanMost);
+
+    // A damped spring of `hz` and `damping` toward `target`.
+    static void Spring(ref float x, ref float rate, float target, float hz, float damping, float dt)
+    {
+        float w = 2 * Mathf.PI * hz;
+        rate += (w * w * (target - x) - 2 * damping * w * rate) * dt;
+        x += rate * dt;
     }
 
     // The move is over: a step's to end (StepTick), else the behaviour's done. Her place counts from here.
