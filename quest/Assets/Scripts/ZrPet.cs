@@ -59,8 +59,14 @@ public class ZrPet : MonoBehaviour
     // speeds up and slows.
     const float TurnWalking = 120, TurnTrotting = 80, TurnOnSpot = 90, Accel = 2.5f, Decel = 2f;
     // Further than RunFrom to go when it hurries (coming, greeting, after the ball and back with it), it runs, at
-    // RunShare of the run's speed; nearer, it trots, and under 2 m walks.
-    const float RunFrom = 4, RunShare = 0.8f;
+    // RunShare of the run's speed; nearer, it trots, and under 2 m walks. The gallop (Quaternius's) is one 0.57 s
+    // stride of 1.1 m: played slower than its own speed it read as slow motion on the headset (2026-11-16), and a
+    // gallop's cadence only rises with its speed. Its run is never slower than twice RunBand over RunAbove, so it
+    // gets into the run and keeps it through the turns its path takes, whatever a kind's gait speeds.
+    const float RunFrom = 4, RunShare = 1.3f;
+    // Gaits switch a band either side of the speed between two gaits' speeds, so they don't flicker.
+    const float RunBand = 0.1f, TrotBand = 0.05f;
+    float RunAbove => (kind.trotSpeed + kind.runSpeed) / 2;
     // Its turning speeds up and slows at this many degrees a second per second, and eases into the heading at this
     // rate per second: no turn starts or stops dead.
     const float TurnAccel = 400, TurnEase = 4;
@@ -1947,9 +1953,9 @@ public class ZrPet : MonoBehaviour
             if (pace > 0.03f)
             {
                 // Between two gaits' speeds, a little either way so it doesn't flicker.
-                float walkTrot = (kind.walkSpeed + kind.trotSpeed) / 2, trotRun = (kind.trotSpeed + kind.runSpeed) / 2;
-                bool run = pace > (playing == "run" ? trotRun - 0.1f : trotRun + 0.1f);
-                bool trot = !run && pace > (playing == "trot" || playing == "run" ? walkTrot - 0.05f : walkTrot + 0.05f);
+                float walkTrot = (kind.walkSpeed + kind.trotSpeed) / 2;
+                bool run = pace > (playing == "run" ? RunAbove - RunBand : RunAbove + RunBand);
+                bool trot = !run && pace > (playing == "trot" || playing == "run" ? walkTrot - TrotBand : walkTrot + TrotBand);
                 Play(run ? "run" : trot ? "trot" : "walk", pace / (run ? kind.runSpeed : trot ? kind.trotSpeed : kind.walkSpeed));
             }
             else if (posture == Posture.Stand)
@@ -2308,7 +2314,8 @@ public class ZrPet : MonoBehaviour
     static float Across(Vector3 v) => new Vector2(v.x, v.z).magnitude;
 
     // How fast it goes somewhere `far` metres off when it hurries: runs, trots or walks.
-    float Hurry(float far) => far > RunFrom ? kind.runSpeed * RunShare : far > 2 ? kind.trotSpeed : kind.walkSpeed;
+    float Hurry(float far) => far > RunFrom ? Mathf.Max(kind.runSpeed * RunShare, RunAbove + 2 * RunBand)
+        : far > 2 ? kind.trotSpeed : kind.walkSpeed;
 
     static Vector3 Flat(Vector3 v)
     {
