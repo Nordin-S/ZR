@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""iris's voice (avatar spec, Voice): Kokoro's af_bella with "the light" on it, the user's pick of 2026-11-14.
+"""iris's voice (avatar spec, Voice): Kokoro's af_bella with "the light" on it, the user's pick of 2026-11-14; in
+Swedish, kokoro-sv's Klara (Kokoro retrained on Swedish speech, the user's pick of 2026-11-15), as af_bella read
+Swedish with an English accent. Each utterance in one voice: Swedish if it reads as Swedish (swedish()).
 
 zr-host starts this once and keeps it warm (the first line after a cold start takes seconds, a warm one ~0.2 s on
 the GTX 1660 Ti). stdin: one utterance a line, `<id>\t<text>`. stdout: binary frames, nothing else:
@@ -20,6 +22,14 @@ import sys
 
 RATE = 24000
 VOICE = "af_bella"
+SWEDISH_VOICE = "Klara"
+# Words common in Swedish and rare in English, for telling her Swedish lines from her English ones; å, ä and ö settle
+# it alone.
+SWEDISH_WORDS = {
+    "jag", "du", "och", "är", "det", "att", "inte", "vad", "med", "för", "på", "har", "kan", "vill", "som", "om",
+    "ja", "nej", "hej", "men", "eller", "här", "där", "nu", "så", "mig", "dig", "vi", "ni", "den", "ett", "av",
+    "till", "från", "också", "bara", "just", "lite", "mycket", "tack", "precis",
+}
 # Speaking level (RMS where voiced) and the limiter's knee, of full scale.
 LOUD, KNEE = 0.2, 0.7
 
@@ -84,6 +94,29 @@ def loud(y, np):
     return y
 
 
+def swedish(text):
+    """Whether a line reads as Swedish: å, ä or ö in it, or Swedish words outnumbering one in five."""
+    if re.search(r"[åäöÅÄÖ]", text):
+        return True
+    words = re.findall(r"[a-zA-Z]+", text.lower())
+    return bool(words) and sum(w in SWEDISH_WORDS for w in words) / len(words) > 0.2
+
+
+def load_swedish():
+    """kokoro-sv's Klara, warmed with her own model, on the CPU: on the GPU it wanted 1.6 GB, which with Hyprland,
+    NVENC, af_bella and the small LLM there wasn't (2026-11-15). On the CPU, a 6 s line in ~2.5 s. None, said why on
+    stderr, when it can't load: then Swedish is read by af_bella as before."""
+    try:
+        from kokoro_sv import SwedishKokoro
+
+        tts = SwedishKokoro(device="cpu")
+        tts.synthesize("Klar.", voice=SWEDISH_VOICE)
+        return tts
+    except Exception as err:  # noqa: BLE001
+        print(f"iris's Swedish voice couldn't load: {err}", file=sys.stderr, flush=True)
+        return None
+
+
 def warm(pipeline):
     """The first call loads the voice and compiles kernels."""
     for _ in pipeline("Ready.", voice=VOICE):
@@ -122,7 +155,18 @@ def main():
     except Exception as err:  # noqa: BLE001 — zr-host logs why and carries on with the card alone
         print(f"iris's voice couldn't load: {err}", file=sys.stderr, flush=True)
         return 1
+    sv = load_swedish()
     print("READY", file=sys.stderr, flush=True)
+
+    def english(sentence):
+        chunks = []
+        for r in pipeline(sentence, voice=VOICE):
+            a = r.audio.detach().cpu().numpy() if hasattr(r.audio, "detach") else np.asarray(r.audio)
+            chunks.append(np.asarray(a, dtype=np.float32).reshape(-1))
+        return np.concatenate(chunks) if chunks else None
+
+    def klara(sentence):
+        return np.asarray(sv.synthesize(sentence, voice=SWEDISH_VOICE), dtype=np.float32).reshape(-1)
 
     for line in sys.stdin:
         id, _, text = line.rstrip("\n").partition("\t")
@@ -132,15 +176,13 @@ def main():
             continue
         try:
             parts = sentences(text)
+            speak = klara if sv is not None and swedish(text) else english
             ended = False
             for i, sentence in enumerate(parts):
-                chunks = []
-                for r in pipeline(sentence, voice=VOICE):
-                    a = r.audio.detach().cpu().numpy() if hasattr(r.audio, "detach") else np.asarray(r.audio)
-                    chunks.append(np.asarray(a, dtype=np.float32).reshape(-1))
-                if not chunks:
+                said = speak(sentence)
+                if said is None or said.size == 0:
                     continue
-                y = light(np.nan_to_num(np.concatenate(chunks)), np)
+                y = light(np.nan_to_num(said), np)
                 ended = i == len(parts) - 1
                 frame(out, id, (np.clip(y, -1, 1) * 32767).astype("<i2"), ended)
             if not ended:

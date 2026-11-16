@@ -37,6 +37,19 @@ const GAP: Duration = Duration::from_secs(60);
 const EXPIRES: Duration = Duration::from_secs(300);
 /// What the user said, not yet given to iris: past this the moment has gone, and they're told.
 const HEARD_EXPIRES: Duration = Duration::from_secs(120);
+/// What's recalled with the user's words: the best few, each cut short, and no longer a wait for the embedding than
+/// this (recall p95 31 ms with it warm; by words only past it), since she's answering aloud.
+const RECALLED: usize = 3;
+const RECALLED_CHARS: usize = 240;
+const RECALL_WAIT: Duration = Duration::from_millis(1500);
+
+/// `s` cut to at most `most` characters, at a character boundary, marked where it was cut.
+fn shorten(s: &str, most: usize) -> String {
+    match s.char_indices().nth(most) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -119,6 +132,9 @@ pub struct Interrupt {
     /// The user's own words to iris (listen.rs), not an event: each goes, in order, as soon as iris is ready,
     /// without the minute's gap.
     pub heard: bool,
+    /// What memory holds on the user's words, recalled as they come (one line each), so she has it without having
+    /// to think to ask (iris's own review of her memory, 2026-11-14).
+    pub recalled: Vec<String>,
 }
 
 /// What became of an interrupt, noted on its event in the log for the digest to pick up.
@@ -203,10 +219,13 @@ impl<A: Agent> Bridge<A> {
         }
         // The user's words first: they're talking to her.
         if let Some(h) = self.heard.pop_front() {
-            let line = format!(
+            let mut line = format!(
                 "[zr] The user says to you in VR: \"{}\" (event {}). Answer aloud with companion_say.",
                 h.text, h.event
             );
+            if !h.recalled.is_empty() {
+                line += &format!(" From memory (recall has more): {}", h.recalled.join(" | "));
+            }
             settled.push((
                 h.event,
                 match self.agent.prompt(&line) {
@@ -259,10 +278,10 @@ pub fn start(
     tx
 }
 
-/// How long iris must have been away, the stretch since the last digest untold, before it goes to memory as a draft
-/// episode (companions spec, Memory: the small LLM drafts what happened without Claude): long enough to be worth an
-/// episode, and to leave a short absence to the digest iris gets on its return.
-const DRAFT_AFTER: Duration = Duration::from_secs(3600);
+/// How long iris must have been away for the digest she gets on her return to ask her to write the stretch to memory
+/// herself. Until 2026-11-14 the small LLM drafted such stretches as episodes for her to check; its drafts put the
+/// fox's energy on the user and invented reasons (iris's own review), and she reads the digest better than it does.
+const AWAY_EPISODE: Duration = Duration::from_secs(3600);
 
 fn run(
     mut bridge: Bridge<Herdr>,
@@ -278,11 +297,29 @@ fn run(
     // At most one an interval, a restart included: the first is due an interval after the last one went.
     let since = unix_ms() - from;
     let mut due = Instant::now() + every.saturating_sub(Duration::from_millis(since.max(0) as u64));
+    // When iris was first seen gone (unix ms), until the digest on her return.
+    let mut away_from: Option<i64> = None;
     println!("claude: digests every {} min", every.as_secs() / 60);
     loop {
         // An interrupt is tried as it comes (C1: within 2 s of the event), not at the next poll.
         match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
-            Ok(i) => {
+            Ok(mut i) => {
+                if i.heard
+                    && let Some(memory) = &memory
+                {
+                    let start = Instant::now();
+                    i.recalled =
+                        crate::memory::recall_lines(memory, &i.text, RECALLED, RECALL_WAIT)
+                            .into_iter()
+                            .map(|l| shorten(&l, RECALLED_CHARS))
+                            .collect();
+                    println!(
+                        "claude: recalled {} for event {} in {} ms",
+                        i.recalled.len(),
+                        i.event,
+                        start.elapsed().as_millis()
+                    );
+                }
                 if let Some((event, fate)) = bridge.add(i) {
                     settle(&companions, event, fate);
                 }
@@ -291,35 +328,24 @@ fn run(
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let now = Instant::now();
-        // Not while no one is there to read it; built while it works, to wait for it.
-        if now >= due
-            && bridge.state == State::Absent
-            && let Some(memory) = &memory
-            && unix_ms() - from >= DRAFT_AFTER.as_millis() as i64
-        {
-            due = now + every;
-            let stretch = companions.lock().unwrap().digest(upto, from);
-            if let Some((text, last)) = stretch {
-                let d = Digest {
-                    upto: last,
-                    built: unix_ms(),
-                    text,
-                };
-                match crate::memory::draft(memory, upto + 1, last, &d.text) {
-                    Ok(e) => {
-                        println!("claude: {AGENT} away; events to {last} drafted as episode {e}");
-                        companions.lock().unwrap().drafted(&d, e);
-                        upto = d.upto;
-                        from = d.built;
-                    }
-                    // Kept for the next try, or for iris's digest when it's back.
-                    Err(e) => println!("claude: not drafted: {e:#}"),
-                }
-            }
+        if bridge.state == State::Absent {
+            away_from.get_or_insert(unix_ms());
         }
+        // Not while no one is there to read it: what happened meanwhile waits for her return, as one digest.
         if now >= due && bridge.state != State::Absent {
             due = now + every;
-            if let Some((text, last)) = companions.lock().unwrap().digest(upto, from) {
+            let away = away_from
+                .take()
+                .filter(|&a| unix_ms() - a.max(from) >= AWAY_EPISODE.as_millis() as i64);
+            if let Some((mut text, last)) = companions.lock().unwrap().digest(upto, from) {
+                if let Some(a) = away {
+                    let hours = (unix_ms() - a) as f64 / 3_600_000.0;
+                    text = format!(
+                        "[zr] You were away about {hours:.0} h. If this stretch holds anything worth keeping, \
+                         write it to memory as an episode (remember, from what companion_events says, not from \
+                         this digest's counts alone).\n{text}"
+                    );
+                }
                 bridge.digest(Digest {
                     upto: last,
                     built: unix_ms(),
@@ -401,6 +427,7 @@ mod tests {
             text: format!("event {event}"),
             at,
             heard: false,
+            recalled: Vec::new(),
         }
     }
 
@@ -433,6 +460,7 @@ mod tests {
             text: text.to_string(),
             at,
             heard: true,
+            recalled: Vec::new(),
         };
         let mut f = fake(State::Working);
         let mut b = Bridge::new(&mut f);

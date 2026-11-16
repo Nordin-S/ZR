@@ -227,7 +227,7 @@ fn request(
             if who == companion::PET {
                 c.looked_at("pet");
             }
-            let (recent, _) = c.events(None, None, 5)?;
+            let (recent, _) = c.events(None, None, None, &Default::default(), 5)?;
             let mut state = pet(who, c.last(who), head.as_ref(), recent);
             state["persona"] = c.persona(who);
             Ok(state)
@@ -252,9 +252,31 @@ fn request(
         }
         Some("companion_events") => {
             let limit = req["limit"].as_u64().unwrap_or(50).clamp(1, 200) as usize;
+            let filter = companion::EventFilter {
+                kinds: req["kinds"]
+                    .as_array()
+                    .map(|k| {
+                        k.iter()
+                            .filter_map(|k| Some(k.as_str()?.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                source: req["source"].as_str().map(str::to_string),
+                companion: match &req["companion"] {
+                    Value::Null => None,
+                    name => Some(companion::named(name)?),
+                },
+                contains: req["contains"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_string),
+            };
             let (events, more) = companions.lock().unwrap().events(
                 req["after_id"].as_i64(),
                 req["since_unix_ms"].as_i64(),
+                req["before_id"].as_i64(),
+                &filter,
                 limit,
             )?;
             Ok(json!({ "events": events, "more": more }))

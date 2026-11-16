@@ -1,18 +1,33 @@
 //! Listening (avatar spec, Listening): what the user says to iris in VR, while they hold left X or the phone sign.
-//! The headset sends the microphone's PCM as it records (HEAR); zr-host keeps it only until it is transcribed, by
-//! whisper.cpp's `whisper-server` with `base.en`, started once and kept warm. On the CPU (`--no-gpu`): ggml picks
-//! CUDA by itself, and there the first real utterance aborted on an allocation, the GPU's 6 GB taken by the renderer,
-//! the encoder, the small LLM and her voice (2026-11-14). Warm on the CPU, a 7 s line: base.en 1.2 s, small.en 4.4 s,
-//! the same words; base.en, as it adds least to her answer. The words go to iris's session (herdr.rs) and back to the
-//! headset for her card; the audio is never written anywhere.
+//! The headset sends the microphone's PCM as it records (HEAR); zr-host keeps it only until it is transcribed by
+//! whisper.cpp's `whisper-server`, started once and kept warm. On the CPU (`--no-gpu`): ggml picks CUDA by itself, and
+//! there the first real utterance aborted on an allocation, the GPU's 6 GB taken by the renderer, the encoder, the
+//! small LLM and her voice (2026-11-14). The words go to iris's session (herdr.rs) and back to the headset for her
+//! card; the audio is never written anywhere.
 //!
-//! Fail soft: without whisper-server or the model, the headset is told she can't hear, and nothing else changes.
+//! The user speaks English and Swedish to her, so three servers: `tiny` only says which of the two it is, then
+//! KBLab's Swedish `kb-whisper-base`, told it's Swedish, or `base.en` writes it down. How it came to that:
+//! - base.en alone (2026-11-14; a 7 s line in 1.2 s, small.en 4.4 s, the same words) garbled every Swedish word.
+//! - `base` finding the language itself: on short Swedish it guessed Japanese once and English twice live, and
+//!   finding it doubled its time (11 s line: 1.5 s, 2.5 s).
+//! - kb-whisper-base told it's Swedish: 10% of Swedish words wrong over 21 lines against base's 36%, but on the
+//!   headset it turned the user's English into Swedish ("Tack för att du", 2026-11-16), and she answered in Swedish.
+//!   Left to find the language, it calls everything Swedish (p 1.0 on plain English).
+//! - Measured 2026-11-16 on 10 English lines (3 Piper voices) and 10 Swedish (2 Piper voices and Klara), as built:
+//!   English heard as English 30/30, Swedish as Swedish 26/30, its misses words the same in both ("Status.",
+//!   "Hej iris"), which base.en writes down right anyway; 1.74 s a line at p50 (p95 1.94 s), kb alone 1.2 s. kb and
+//!   tiny at once, waiting on base.en only for English, made English 3.4 s: they slow each other on the CPU. Both
+//!   models transcribing and keeping the surer one picked worse (27/30, 23/30).
+//!
+//! Fail soft: without whisper-server or a model, the headset is told she can't hear, and nothing else changes;
+//! without tiny or base.en, one server hears as before, and English comes out in Swedish.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -24,44 +39,115 @@ pub const RATE: u32 = 16_000;
 pub const MOST: usize = 60 * RATE as usize;
 /// The least worth transcribing (samples): a tap of the button, not speech.
 pub const LEAST: usize = RATE as usize * 3 / 10;
-const ADDR: &str = "127.0.0.1:7611";
+/// The server that writes down Swedish, or the only one; the one for English; the one that picks between them.
+const SWEDISH: &str = "127.0.0.1:7611";
+const ENGLISH: &str = "127.0.0.1:7612";
+const WHICH: &str = "127.0.0.1:7613";
 /// Whisper's warm time for a minute's audio is under 10 s on this CPU; past this it's stuck.
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Below this peak (of full scale) there's no voice in it, only the room: whisper makes words of silence ("you").
 const QUIET: f32 = 0.02;
 
-/// `$ZR_WHISPER_MODEL`, or the model `dev.sh voice` puts in place.
-fn model() -> Option<PathBuf> {
-    std::env::var_os("ZR_WHISPER_MODEL")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(".local/share/zr/whisper/ggml-base.en.bin"))
-        })
-        .filter(|p| p.exists())
+/// One whisper-server: where it answers and its model.
+struct Ear {
+    addr: &'static str,
+    model: PathBuf,
+}
+
+/// Whether the three ears are up: else the one at SWEDISH hears alone.
+static BOTH: OnceLock<bool> = OnceLock::new();
+
+/// The ears `dev.sh voice` puts in place: tiny, kb-whisper-base and base.en when all three are there; else the one
+/// model there is, or `$ZR_WHISPER_MODEL`, alone.
+fn ears() -> anyhow::Result<Vec<Ear>> {
+    let one = |model: PathBuf| {
+        vec![Ear {
+            addr: SWEDISH,
+            model,
+        }]
+    };
+    if let Some(m) = std::env::var_os("ZR_WHISPER_MODEL") {
+        let m = PathBuf::from(m);
+        anyhow::ensure!(m.exists(), "no {}", m.display());
+        return Ok(one(m));
+    }
+    let dir =
+        PathBuf::from(std::env::var_os("HOME").context("no HOME")?).join(".local/share/zr/whisper");
+    let (sv, en, which) = (
+        dir.join("ggml-kb-base.bin"),
+        dir.join("ggml-base.en.bin"),
+        dir.join("ggml-tiny.bin"),
+    );
+    if sv.exists() && en.exists() && which.exists() {
+        return Ok(vec![
+            Ear {
+                addr: SWEDISH,
+                model: sv,
+            },
+            Ear {
+                addr: ENGLISH,
+                model: en,
+            },
+            Ear {
+                addr: WHICH,
+                model: which,
+            },
+        ]);
+    }
+    [sv, dir.join("ggml-base.bin"), en]
+        .into_iter()
+        .find(|p| p.exists())
+        .map(one)
+        .context("no whisper model (./dev.sh voice puts them in place)")
 }
 
 /// How often a server that died is started again in one run, a while apart.
 const RESTARTS: u32 = 5;
 const RESTART_AFTER: Duration = Duration::from_secs(5);
 
-/// Starts whisper-server for the host's life (it dies with zr-host), again if it dies; false, logged, when it can't.
+/// Starts the whisper-servers for the host's life (they die with zr-host), each again if it dies; false, logged,
+/// when she can't hear.
 pub fn start() -> bool {
-    let cmd = match command() {
-        Ok(c) => c,
+    let ears = match ears() {
+        Ok(e) => e,
         Err(e) => {
             println!("listen: iris can't hear: {e:#}");
             return false;
         }
     };
-    let mut child = match cmd()
+    let both = ears.len() == 3;
+    let mut up = 0;
+    for ear in ears {
+        if keep(ear) {
+            up += 1;
+        } else if up == 0 {
+            // The first is the one that writes down Swedish, or the only one: without it she can't hear.
+            return false;
+        }
+    }
+    let _ = BOTH.set(both && up == 3);
+    if both && up < 3 {
+        println!("listen: English and Swedish apart need all three servers; Swedish only");
+    }
+    true
+}
+
+/// Starts one ear's server and keeps it running; false, logged, when it can't start.
+fn keep(ear: Ear) -> bool {
+    let name = ear
+        .model
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut child = match server(&ear)
         .spawn()
         .context("whisper-server (the whisper.cpp package)")
     {
         Ok(c) => c,
         Err(e) => {
-            println!("listen: iris can't hear: {e:#}");
+            println!("listen: {name} can't hear: {e:#}");
             return false;
         }
     };
@@ -69,26 +155,29 @@ pub fn start() -> bool {
         for restart in 0..=RESTARTS {
             let started = Instant::now();
             // Up once it answers.
-            while child.try_wait().ok().flatten().is_none() && TcpStream::connect(ADDR).is_err() {
+            while child.try_wait().ok().flatten().is_none() && TcpStream::connect(ear.addr).is_err()
+            {
                 std::thread::sleep(Duration::from_millis(250));
             }
             if child.try_wait().ok().flatten().is_none() {
                 println!(
-                    "listen: whisper is up ({:.1} s)",
+                    "listen: whisper is up with {name} ({:.1} s)",
                     started.elapsed().as_secs_f64()
                 );
             }
             let status = child.wait().map(|s| s.to_string()).unwrap_or_default();
             if restart == RESTARTS {
-                println!("listen: whisper-server stopped ({status}); iris can't hear");
+                println!("listen: whisper-server with {name} stopped ({status}); not again");
                 return;
             }
-            println!("listen: whisper-server stopped ({status}); again in {RESTART_AFTER:?}");
+            println!(
+                "listen: whisper-server with {name} stopped ({status}); again in {RESTART_AFTER:?}"
+            );
             std::thread::sleep(RESTART_AFTER);
-            match cmd().spawn() {
+            match server(&ear).spawn() {
                 Ok(c) => child = c,
                 Err(e) => {
-                    println!("listen: whisper-server didn't start again: {e:#}; iris can't hear");
+                    println!("listen: whisper-server with {name} didn't start again: {e:#}");
                     return;
                 }
             }
@@ -97,16 +186,23 @@ pub fn start() -> bool {
     true
 }
 
-/// The server's command, made afresh for each start.
-fn command() -> anyhow::Result<impl Fn() -> Command> {
-    let model = model().context("no whisper model (./dev.sh voice puts one in place)")?;
-    Ok(move || server(&model))
+/// The language a model is told: KBLab's Swedish; an English-only one has only English; OpenAI's multilingual ones
+/// find it.
+fn language(model: &Path) -> Option<&'static str> {
+    let name = model.to_string_lossy();
+    if name.contains("kb-") {
+        Some("sv")
+    } else if name.contains(".en.") {
+        None
+    } else {
+        Some("auto")
+    }
 }
 
-fn server(model: &std::path::Path) -> Command {
-    let (host, port) = ADDR.split_once(':').unwrap();
+fn server(ear: &Ear) -> Command {
+    let (host, port) = ear.addr.split_once(':').unwrap();
     let mut cmd = Command::new("whisper-server");
-    cmd.arg("-m").arg(model).args([
+    cmd.arg("-m").arg(&ear.model).args([
         "--host",
         host,
         "--port",
@@ -116,9 +212,12 @@ fn server(model: &std::path::Path) -> Command {
         "--no-timestamps",
         "--no-gpu",
     ]);
+    if let Some(lang) = language(&ear.model) {
+        cmd.args(["-l", lang]);
+    }
     // Silero's voice detection beside the model, when there: only the stretches with speech in them reach whisper,
     // which otherwise hears words in a pause.
-    let vad = model.with_file_name("ggml-silero-vad.bin");
+    let vad = ear.model.with_file_name("ggml-silero-vad.bin");
     if vad.exists() {
         // Padded past Silero's 30 ms: at that it clipped a first word spoken right as the recording began.
         cmd.arg("--vad").arg("-vm").arg(&vad).args(["-vp", "250"]);
@@ -141,8 +240,39 @@ pub fn transcribe(pcm: &[u8]) -> anyhow::Result<Option<String>> {
     if peak(pcm) < QUIET {
         return Ok(None);
     }
-    let text = post(&wav(pcm))?;
-    Ok(words(&text))
+    let wav = wav(pcm);
+    if !BOTH.get().copied().unwrap_or(false) {
+        return Ok(words(text(&post(SWEDISH, &wav, &[])?)));
+    }
+    // Plain JSON gives tiny's first guess only; asking for every language's chance runs its guessing twice (0.5 s
+    // against 1.05 s a line).
+    let english = match post(WHICH, &wav, &[("detect_language", "true")]) {
+        Ok(found) => {
+            let english = english(&found);
+            println!(
+                "listen: heard as {} ({})",
+                if english { "English" } else { "Swedish" },
+                found["language"].as_str().unwrap_or("?")
+            );
+            english
+        }
+        Err(e) => {
+            println!("listen: no telling English from Swedish ({e:#}); as Swedish");
+            false
+        }
+    };
+    let answer = post(if english { ENGLISH } else { SWEDISH }, &wav, &[])?;
+    Ok(words(text(&answer)))
+}
+
+/// Whether tiny's first guess is English. Any other is taken for Swedish, as its other guesses on short Swedish lines
+/// are its neighbours or stranger (Finnish, Norwegian, Hindi for "Hej iris").
+fn english(found: &Value) -> bool {
+    found["language"].as_str() == Some("english")
+}
+
+fn text(answer: &Value) -> &str {
+    answer["text"].as_str().unwrap_or_default()
 }
 
 /// Whisper's text as words: without its marks for silence and noise (`[BLANK_AUDIO]`, `(wind blowing)`), trimmed;
@@ -187,26 +317,38 @@ fn wav(pcm: &[u8]) -> Vec<u8> {
     w
 }
 
-/// POSTs the WAV to whisper-server's /inference and returns its text.
-fn post(wav: &[u8]) -> anyhow::Result<String> {
-    let addr: SocketAddr = ADDR.parse()?;
-    let mut sock = TcpStream::connect_timeout(&addr, Duration::from_secs(1))
-        .context("whisper-server isn't answering")?;
+/// POSTs the WAV to the whisper-server at `addr`, with these form fields (JSON unless one says otherwise), and
+/// returns its answer.
+fn post(addr: &str, wav: &[u8], fields: &[(&str, &str)]) -> anyhow::Result<Value> {
+    let sock_addr: SocketAddr = addr.parse()?;
+    let mut sock = TcpStream::connect_timeout(&sock_addr, Duration::from_secs(1))
+        .with_context(|| format!("whisper-server at {addr} isn't answering"))?;
     sock.set_read_timeout(Some(DEADLINE))?;
     sock.set_write_timeout(Some(DEADLINE))?;
     let boundary = "zr-listen-7f3a";
     let mut body = Vec::with_capacity(wav.len() + 512);
+    let json = [("response_format", "json")];
+    let format = if fields.iter().any(|(k, _)| *k == "response_format") {
+        &[][..]
+    } else {
+        &json[..]
+    };
+    for (k, v) in format.iter().chain(fields) {
+        write!(
+            body,
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n"
+        )?;
+    }
     write!(
         body,
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n\
-         --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"said.wav\"\r\n\
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"said.wav\"\r\n\
          Content-Type: audio/wav\r\n\r\n"
     )?;
     body.extend_from_slice(wav);
     write!(body, "\r\n--{boundary}--\r\n")?;
     write!(
         sock,
-        "POST /inference HTTP/1.1\r\nHost: {ADDR}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\n\
+        "POST /inference HTTP/1.1\r\nHost: {addr}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
@@ -228,7 +370,7 @@ fn post(wav: &[u8]) -> anyhow::Result<String> {
             answer["error"].as_str().unwrap_or("?")
         );
     }
-    Ok(answer["text"].as_str().unwrap_or_default().to_string())
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -247,6 +389,15 @@ mod tests {
     }
 
     #[test]
+    fn only_english_is_english() {
+        let found = |l: &str| serde_json::json!({ "text": "", "language": l });
+        assert!(english(&found("english")));
+        assert!(!english(&found("swedish")));
+        assert!(!english(&found("hindi")));
+        assert!(!english(&serde_json::json!({ "text": "" })));
+    }
+
+    #[test]
     fn a_wav_says_what_it_holds() {
         let w = wav(&[0, 0, 1, 0]);
         assert_eq!(&w[..4], b"RIFF");
@@ -261,7 +412,7 @@ mod tests {
     fn silence_is_heard_as_nothing() {
         assert!(start());
         let up = Instant::now();
-        while TcpStream::connect(ADDR).is_err() && up.elapsed() < Duration::from_secs(30) {
+        while TcpStream::connect(SWEDISH).is_err() && up.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(250));
         }
         // Not silence, so whisper gets it: a quiet hum with nothing said.

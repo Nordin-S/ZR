@@ -388,48 +388,6 @@ pub fn forget(shared: &Shared, what: Forget) -> anyhow::Result<Forgotten> {
     Ok(gone)
 }
 
-/// A stretch without Claude as a draft episode, summarised by the small LLM from its digest (`first`..`last` are
-/// its events): for Claude to accept, edit or forget. Never claims: the small LLM doesn't write memory.
-pub fn draft(shared: &Shared, first: i64, last: i64, digest: &str) -> anyhow::Result<i64> {
-    let answer = crate::ollama::chat(
-        crate::small::MODEL,
-        DRAFT_PROMPT,
-        digest,
-        &json!({"type": "object", "properties": {"summary": {"type": "string", "maxLength": 300}},
-                "required": ["summary"]}),
-        0.2,
-        200,
-        DRAFT_WAIT,
-    )?;
-    // After its first line the 0.8b model sometimes goes on to made-up metadata.
-    let summary = serde_json::from_str::<Value>(&answer)
-        .with_context(|| format!("the small LLM's answer {answer:?}"))?["summary"]
-        .as_str()
-        .and_then(|s| s.lines().next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .context("the small LLM gave no summary")?
-        .to_string();
-    let episode = EpisodeIn {
-        summary,
-        salience: 0.3,
-        tags: vec!["away".into()],
-        user_state: None,
-    };
-    let m = shared.lock().unwrap();
-    let id = m.episode(&format!("draft:{first}-{last}"), unix_ms(), &episode, true)?;
-    m.write_vault();
-    Ok(id)
-}
-
-/// What the small LLM is told. Tried on a real digest, 2026-11-11, with qwen3.5:0.8b: about a second, and a usable
-/// draft, though now and then with a clause the digest doesn't hold ("requiring immediate attention"), so drafts are
-/// shown with their events for Claude to check.
-const DRAFT_PROMPT: &str = "You write one memory of a stretch of time in the user's VR desktop, from a log digest. \
-    Two or three short sentences in the past tense: what the user did (apps, windows, music, where they were) and \
-    what their pet fox did. Leave out event ids, scores and routes. Say only what the digest says.";
-const DRAFT_WAIT: Duration = Duration::from_secs(30);
-
 /// Embed what isn't yet, Ollama called with the lock released.
 pub fn embed_pending(shared: &Shared) -> anyhow::Result<()> {
     loop {
@@ -451,11 +409,37 @@ pub fn embed_pending(shared: &Shared) -> anyhow::Result<()> {
 
 /// `recall`: the compact model with no query, else what's remembered about it.
 pub fn recall(shared: &Shared, query: Option<&str>, limit: usize) -> anyhow::Result<String> {
+    recall_within(shared, query, limit, EMBED_WAIT)
+}
+
+/// What's remembered about `query`, as lines, waiting at most `wait` for its embedding (by words only past that);
+/// none when nothing is. For what the user says to iris in VR, recalled before she reads it (herdr.rs).
+pub fn recall_lines(shared: &Shared, query: &str, limit: usize, wait: Duration) -> Vec<String> {
+    match recall_within(shared, Some(query), limit, wait) {
+        Ok(text) if !text.starts_with("Nothing remembered") => text
+            .lines()
+            .filter(|l| !l.starts_with("(by words only"))
+            .map(str::to_string)
+            .collect(),
+        Ok(_) => Vec::new(),
+        Err(e) => {
+            println!("memory: no recall for what was heard: {e:#}");
+            Vec::new()
+        }
+    }
+}
+
+fn recall_within(
+    shared: &Shared,
+    query: Option<&str>,
+    limit: usize,
+    wait: Duration,
+) -> anyhow::Result<String> {
     let now = unix_ms();
     let Some(query) = query.map(str::trim).filter(|q| !q.is_empty()) else {
         return shared.lock().unwrap().compact(now);
     };
-    let vector = crate::ollama::embed(&[format!("search_query: {query}")], EMBED_WAIT)
+    let vector = crate::ollama::embed(&[format!("search_query: {query}")], wait)
         .inspect_err(|e| println!("memory: recall by words only: {e:#}"))
         .ok()
         .map(|mut v| v.remove(0));
@@ -2461,30 +2445,6 @@ mod tests {
         );
         assert_eq!(m.unembedded(5).unwrap().len(), 1, "embedded again");
         assert!(m.remember("p", T0, &w).is_err(), "no longer a draft");
-    }
-
-    /// The small LLM drafting from a real digest's shape. Needs Ollama: `cargo test --release draft_live -- --ignored
-    /// --nocapture`.
-    #[test]
-    #[ignore]
-    fn draft_live() {
-        let shared = Arc::new(Mutex::new(store()));
-        let digest = "[zr digest] the last 60 min, events 4678-4722.\nRouted 8: claude 0, small 0, local 7, ignore 1.\n\
-            Happened: desktop window_closed (brave-app.slack.com) 4678, perceived attended x3, desktop notification \
-            (zr-test) x2.\nPet: sleep 94%, rest 4%, play 1%; 27 behaviour changes. Needs now: energy 0.86; in the Hub.";
-        let t = std::time::Instant::now();
-        let e = draft(&shared, 4678, 4722, digest).unwrap();
-        let summary: String = shared
-            .lock()
-            .unwrap()
-            .db
-            .query_row(
-                "SELECT summary FROM episodes WHERE id = ?1 AND draft = 1",
-                [e],
-                |r| r.get(0),
-            )
-            .unwrap();
-        println!("{:.1} s: {summary}", t.elapsed().as_secs_f64());
     }
 
     /// M4: recall over 10k claims and 5k episodes, the query embedded by Ollama as in use. Words from the keyboard's

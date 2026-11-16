@@ -879,23 +879,24 @@ warp() {
 }
 
 # iris's voice (host/src/voice.rs): its own venv, so zr needs no one else's. uv links what it has cached. Her ears
-# (host/src/listen.rs): whisper.cpp's base.en (on the CPU), voxtype's copy if it has one, else from whisper.cpp's models.
+# (host/src/listen.rs): KBLab's Swedish kb-whisper-base in whisper.cpp's format, base.en for English and tiny to
+# tell the two apart (all on the CPU); the Silero VAD, voxtype's copy if it has one.
 voice() {
     local venv="$HOME/.local/share/zr/kokoro"
     uv venv -q --allow-existing --python 3.11 "$venv" &&
         uv pip install -q --python "$venv/bin/python" -r "$root/host/voice/requirements.txt" &&
         "$venv/bin/python" -c "import kokoro, torch; print('voice ready, cuda:', torch.cuda.is_available())" || return
-    local model="$HOME/.local/share/zr/whisper/ggml-base.en.bin"
+    local model="$HOME/.local/share/zr/whisper/ggml-kb-base.bin"
     command -v whisper-server >/dev/null || { echo "no whisper-server: install whisper.cpp to let iris hear" >&2; return 1; }
     if [[ ! -s $model ]]; then
         mkdir -p "${model%/*}"
-        local theirs="$HOME/.local/share/voxtype/models/ggml-base.en.bin"
-        if [[ -s $theirs ]]; then
-            cp "$theirs" "$model"
-        else
-            curl -fL -o "$model" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin || return
-        fi
+        curl -fL -o "$model" https://huggingface.co/KBLab/kb-whisper-base/resolve/main/ggml-model.bin || return
     fi
+    local m
+    for m in base.en tiny; do
+        [[ -s ${model%/*}/ggml-$m.bin ]] ||
+            curl -fL -o "${model%/*}/ggml-$m.bin" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$m.bin" || return
+    done
     local vad="${model%/*}/ggml-silero-vad.bin" theirs_vad="$HOME/.local/share/voxtype/models/ggml-silero-vad.bin"
     if [[ ! -s $vad ]]; then
         if [[ -s $theirs_vad ]]; then cp "$theirs_vad" "$vad"
@@ -982,7 +983,7 @@ usage: ./dev.sh <command>
   route-label [n]  companions R2: label up to n (default 100) events the router routed, newest first, one per event
                   whatever its state line, each label a router example (zr-host route-label; --by claude for Claude's)
   voice           make iris's voice and ears: a Kokoro venv at ~/.local/share/zr/kokoro (host/voice/requirements.txt)
-                  and whisper's base.en at ~/.local/share/zr/whisper; zr-host speaks and listens with them when
+                  and whisper's models at ~/.local/share/zr/whisper (Swedish, English, which is which); zr-host speaks and listens with them when
                   they're there, and does without when not
   route-eval      companions R2: each labelled text routed with its own left out; accuracy, misses up and down
   router-ab [secs]

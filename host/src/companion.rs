@@ -44,6 +44,16 @@ pub fn named(name: &Value) -> anyhow::Result<i64> {
     }
 }
 
+/// Which events `companion_events` returns, besides where they start: any of these kinds, from this source, the
+/// pet's or iris's, with these words in them (case aside).
+#[derive(Default)]
+pub struct EventFilter {
+    pub kinds: Vec<String>,
+    pub source: Option<String>,
+    pub companion: Option<i64>,
+    pub contains: Option<String>,
+}
+
 /// The companion a message is for or from.
 fn of(m: &Value) -> i64 {
     m["companion"].as_i64().unwrap_or(PET)
@@ -381,6 +391,7 @@ impl Companions {
                 text,
                 at: std::time::Instant::now(),
                 heard: true,
+                recalled: Vec::new(),
             });
         }
     }
@@ -603,6 +614,7 @@ impl Companions {
                 text: text.to_string(),
                 at: std::time::Instant::now(),
                 heard: false,
+                recalled: Vec::new(),
             });
         }
     }
@@ -1060,19 +1072,62 @@ impl Companions {
         Ok(())
     }
 
-    /// Logged events for `companion_events`, oldest first: those after id `after` or from unix ms `since`, the
-    /// first `limit` of them; with neither, the newest `limit`. Whether more lie past the ones returned.
+    /// Logged events for `companion_events`, oldest first, those `filter` lets through: those after id `after` or
+    /// from unix ms `since`, the first `limit` of them; with neither, the newest `limit` (before id `before`, if
+    /// given). Whether more lie past the ones returned.
     pub fn events(
         &self,
         after: Option<i64>,
         since: Option<i64>,
+        before: Option<i64>,
+        filter: &EventFilter,
         limit: usize,
     ) -> anyhow::Result<(Vec<Value>, bool)> {
         let db = self.db.as_ref().context("no companions database")?;
         let newest = after.is_none() && since.is_none();
-        let sql = format!(
+        let mut sql = String::from(
             "SELECT id, at, source, kind, body, route, scores, text, label, outcome FROM events
-             WHERE id > ?1 AND at >= ?2 ORDER BY id {} LIMIT ?3",
+             WHERE id > ?1 AND at >= ?2 AND id < ?3",
+        );
+        let mut args: Vec<rusqlite::types::Value> = vec![
+            after.unwrap_or(0).into(),
+            since.unwrap_or(0).into(),
+            before.unwrap_or(i64::MAX).into(),
+            (limit as i64 + 1).into(),
+        ];
+        if !filter.kinds.is_empty() {
+            let at = args.len();
+            sql += &format!(
+                " AND kind IN ({})",
+                (0..filter.kinds.len())
+                    .map(|i| format!("?{}", at + i + 1))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            args.extend(filter.kinds.iter().map(|k| k.clone().into()));
+        }
+        if let Some(source) = &filter.source {
+            args.push(source.clone().into());
+            sql += &format!(" AND source = ?{}", args.len());
+        }
+        // The pet's events carry no companion (it came first); the desktop's and the host's are no companion's.
+        match filter.companion {
+            Some(IRIS) => sql += &format!(" AND json_extract(body, '$.companion') = {IRIS}"),
+            Some(_) => {
+                sql += &format!(
+                    " AND coalesce(json_extract(body, '$.companion'), {PET}) = {PET} \
+                     AND source NOT IN ('desktop', 'host')"
+                )
+            }
+            None => {}
+        }
+        if let Some(words) = &filter.contains {
+            args.push(format!("%{}%", words.replace(['%', '_'], "")).into());
+            let n = args.len();
+            sql += &format!(" AND (body LIKE ?{n} OR coalesce(text, '') LIKE ?{n})");
+        }
+        sql += &format!(
+            " ORDER BY id {} LIMIT ?4",
             if newest { "DESC" } else { "ASC" }
         );
         let json = |s: Option<String>| {
@@ -1082,36 +1137,33 @@ impl Companions {
         let now = unix_ms();
         let mut rows: Vec<Value> = db
             .prepare(&sql)?
-            .query_map(
-                params![after.unwrap_or(0), since.unwrap_or(0), limit as i64 + 1],
-                |r| {
-                    let mut body = json(r.get(4)?);
-                    // Clock readings for N3's timing, not what happened.
-                    if let Value::Object(b) = &mut body {
-                        b.remove("sent_ns");
-                        b.remove("at");
+            .query_map(rusqlite::params_from_iter(args), |r| {
+                let mut body = json(r.get(4)?);
+                // Clock readings for N3's timing, not what happened.
+                if let Value::Object(b) = &mut body {
+                    b.remove("sent_ns");
+                    b.remove("at");
+                }
+                let mut e = json!({
+                    "id": r.get::<_, i64>(0)?,
+                    "ago_s": (now - r.get::<_, i64>(1)?) / 1000,
+                    "source": r.get::<_, String>(2)?,
+                    "kind": r.get::<_, String>(3)?,
+                    "body": body,
+                });
+                for (i, key) in [(5, "route"), (7, "text"), (8, "label")] {
+                    if let Some(v) = r.get::<_, Option<String>>(i)? {
+                        e[key] = json!(v);
                     }
-                    let mut e = json!({
-                        "id": r.get::<_, i64>(0)?,
-                        "ago_s": (now - r.get::<_, i64>(1)?) / 1000,
-                        "source": r.get::<_, String>(2)?,
-                        "kind": r.get::<_, String>(3)?,
-                        "body": body,
-                    });
-                    for (i, key) in [(5, "route"), (7, "text"), (8, "label")] {
-                        if let Some(v) = r.get::<_, Option<String>>(i)? {
-                            e[key] = json!(v);
-                        }
+                }
+                for (i, key) in [(6, "scores"), (9, "outcome")] {
+                    let v = json(r.get(i)?);
+                    if !v.is_null() {
+                        e[key] = v;
                     }
-                    for (i, key) in [(6, "scores"), (9, "outcome")] {
-                        let v = json(r.get(i)?);
-                        if !v.is_null() {
-                            e[key] = v;
-                        }
-                    }
-                    Ok(e)
-                },
-            )?
+                }
+                Ok(e)
+            })?
             .collect::<rusqlite::Result<_>>()?;
         let more = rows.len() > limit;
         rows.truncate(limit);
@@ -1193,16 +1245,6 @@ impl Companions {
             "host",
             "digest",
             &json!({"upto": d.upto, "built": d.built, "chars": d.text.len(), "text": d.text}),
-        );
-    }
-
-    /// A stretch iris wasn't there for went to memory as a draft episode instead: logged as a digest, so the next
-    /// one starts after it.
-    pub fn drafted(&self, d: &herdr::Digest, episode: i64) {
-        self.log(
-            "host",
-            "digest",
-            &json!({"upto": d.upto, "built": d.built, "chars": d.text.len(), "text": d.text, "drafted": episode}),
         );
     }
 
@@ -1705,12 +1747,105 @@ mod tests {
     }
 
     #[test]
+    fn events_filter_by_kind_source_companion_and_words() {
+        let mut c = memory();
+        c.desktop("notification", json!({"app_id": "slack"}));
+        c.desktop("window_opened", json!({"app_id": "kitty"}));
+        c.log(
+            "headset",
+            "behaviour",
+            &json!({"from": "rest", "to": "fetch"}),
+        );
+        c.log(
+            "headset",
+            "behaviour",
+            &json!({"companion": IRIS, "from": "rest", "to": "follow"}),
+        );
+        c.log(
+            "headset",
+            "behaviour",
+            &json!({"from": "fetch", "to": "sleep"}),
+        );
+        let ids = |f: EventFilter, before: Option<i64>| -> Vec<i64> {
+            c.events(None, None, before, &f, 10)
+                .unwrap()
+                .0
+                .iter()
+                .map(|e| e["id"].as_i64().unwrap())
+                .collect()
+        };
+        let kinds = |k: &[&str]| k.iter().map(|k| k.to_string()).collect();
+        assert_eq!(
+            ids(
+                EventFilter {
+                    kinds: kinds(&["notification", "window_opened"]),
+                    ..Default::default()
+                },
+                None
+            ),
+            [1, 2]
+        );
+        assert_eq!(
+            ids(
+                EventFilter {
+                    source: Some("headset".into()),
+                    ..Default::default()
+                },
+                None
+            ),
+            [3, 4, 5]
+        );
+        assert_eq!(
+            ids(
+                EventFilter {
+                    companion: Some(IRIS),
+                    ..Default::default()
+                },
+                None
+            ),
+            [4]
+        );
+        assert_eq!(
+            ids(
+                EventFilter {
+                    companion: Some(PET),
+                    ..Default::default()
+                },
+                None
+            ),
+            [3, 5],
+            "not the desktop's"
+        );
+        assert_eq!(
+            ids(
+                EventFilter {
+                    contains: Some("FETCH".into()),
+                    ..Default::default()
+                },
+                None
+            ),
+            [3, 5]
+        );
+        assert_eq!(
+            ids(
+                EventFilter {
+                    contains: Some("fetch".into()),
+                    ..Default::default()
+                },
+                Some(5)
+            ),
+            [3],
+            "before 5"
+        );
+    }
+
+    #[test]
     fn events_page_forward_from_an_id_or_end_with_the_newest() {
         let mut c = memory();
         for app in ["a", "b", "c"] {
             c.desktop("notification", json!({"app_id": app}));
         }
-        let (newest, more) = c.events(None, None, 2).unwrap();
+        let (newest, more) = c.events(None, None, None, &Default::default(), 2).unwrap();
         assert!(more);
         let ids: Vec<i64> = newest.iter().map(|e| e["id"].as_i64().unwrap()).collect();
         assert_eq!(ids, [2, 3]);
@@ -1720,13 +1855,17 @@ mod tests {
             json!({"app_id": "c"}),
             "no clock readings"
         );
-        let (after, more) = c.events(Some(1), None, 5).unwrap();
+        let (after, more) = c
+            .events(Some(1), None, None, &Default::default(), 5)
+            .unwrap();
         assert!(!more);
         assert_eq!(after.len(), 2);
         assert_eq!(after[0]["id"], 2);
 
         c.label(2, Route::Ignore, "claude").unwrap();
-        let (e, _) = c.events(Some(1), None, 1).unwrap();
+        let (e, _) = c
+            .events(Some(1), None, None, &Default::default(), 1)
+            .unwrap();
         assert_eq!(e[0]["label"], "ignore");
         let by: String =
             c.db.as_ref()
@@ -1765,7 +1904,7 @@ mod tests {
         );
         c.headset(&json!({"type": "said", "companion": IRIS, "id": id, "at": 0}).to_string())
             .unwrap();
-        let (log, _) = c.events(None, None, 5).unwrap();
+        let (log, _) = c.events(None, None, None, &Default::default(), 5).unwrap();
         let said = log.iter().find(|e| e["id"] == id).unwrap();
         assert_eq!(said["kind"], "say");
         assert!(said["outcome"]["shown_ms"].is_number(), "{said}");
@@ -1821,7 +1960,7 @@ mod tests {
         c.say("I'm iris.").unwrap();
         c.ack_tick(t0 + Duration::from_secs(21));
         assert!(of(&rx, "thought").is_empty() && c.awaiting.is_none());
-        let (log, _) = c.events(None, None, 10).unwrap();
+        let (log, _) = c.events(None, None, None, &Default::default(), 10).unwrap();
         let e = log.iter().find(|e| e["id"] == event).unwrap();
         assert_eq!(e["outcome"]["acks"], 2, "{e}");
 
@@ -1891,7 +2030,7 @@ mod tests {
             voices.try_iter().collect::<Vec<_>>(),
             [vec![1, 2, 3], vec![4]]
         );
-        let (log, _) = c.events(None, None, 10).unwrap();
+        let (log, _) = c.events(None, None, None, &Default::default(), 10).unwrap();
         let say = log.iter().find(|e| e["id"] == id).unwrap();
         assert!(say["outcome"]["voice_ms"].is_number(), "{say}");
         assert!(
@@ -1944,7 +2083,7 @@ mod tests {
         );
         let i = interrupts.try_recv().unwrap();
         assert!(i.heard && i.text == "come out");
-        let (log, _) = c.events(None, None, 10).unwrap();
+        let (log, _) = c.events(None, None, None, &Default::default(), 10).unwrap();
         let e = log.iter().find(|e| e["id"] == i.event).unwrap();
         assert_eq!(
             (e["kind"].as_str(), e["body"]["seconds"].as_f64()),
@@ -1992,7 +2131,7 @@ mod tests {
         headset.join().unwrap();
         let c = shared.lock().unwrap();
         assert!(c.looks.is_empty());
-        let (log, _) = c.events(None, None, 5).unwrap();
+        let (log, _) = c.events(None, None, None, &Default::default(), 5).unwrap();
         assert_eq!(
             log.iter().filter(|e| e["kind"] == "look").count(),
             1,
@@ -2149,7 +2288,9 @@ mod tests {
         assert!(begun["started_ms"].as_f64().unwrap() >= 40.0, "{begun}");
         let c = shared.lock().unwrap();
         assert!(c.plans.is_empty());
-        let (log, _) = c.events(Some(id - 1), None, 1).unwrap();
+        let (log, _) = c
+            .events(Some(id - 1), None, None, &Default::default(), 1)
+            .unwrap();
         assert_eq!(log[0]["kind"], "plan");
         assert_eq!(log[0]["outcome"]["outcome"], "aborted");
         assert_eq!(log[0]["outcome"]["step"], 1);
@@ -2203,7 +2344,7 @@ mod tests {
         c.headset(&state(200, 0.4)).unwrap();
         let m: Value = serde_json::from_str(&c.subscribe().0[0]).unwrap();
         assert_eq!(m["persona"], p);
-        let (log, _) = c.events(None, None, 1).unwrap();
+        let (log, _) = c.events(None, None, None, &Default::default(), 1).unwrap();
         assert_eq!(log[0]["kind"], "persona");
         assert_eq!(log[0]["body"]["by"], "claude");
         c.set_persona(PET, &json!({"text": null}), "claude")

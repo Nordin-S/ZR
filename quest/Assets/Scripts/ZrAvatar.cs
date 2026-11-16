@@ -140,6 +140,8 @@ public class ZrAvatar : MonoBehaviour
     public bool Out => mind.IsOut;
     /// Drawn whole: her eyes and body are there to look from and speak by (ZrOrbPresence's cone, the say card).
     public bool Whole => drawn >= 1;
+    /// Thinking over what the user said, until her answer (the core's rings tremble with it, ZrOrbPresence).
+    public bool Pondering => thinkingSince >= 0;
     /// Her eyes, and where they look (avatar spec, The design: two points of light, its cameras).
     public Vector3 Eyes => headBone != null
         ? headBone.TransformPoint((LeftEye + RightEye) / 2)

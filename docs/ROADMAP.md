@@ -1075,6 +1075,27 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
       vault in Obsidian, "reads right".)
     M1-M5 met: M2 and M3 by tests, M4 measured (p95 31.4 ms against 50), M1 and M5 with the user. Left open: drafts
     not yet seen live, and the event log's 30-day roll-up, waiting for a log that old.
+    - [ ] After iris's own review of her memory (2026-11-14; the user: "do them all"). She found recall waited on her
+      thinking to call it, the small LLM's drafts wrong (e10 and e12 put the fox's energy on the user), the log
+      searchable only by paging, and Swedish garbled by base.en. All four checked against the code and the store.
+      - [x] Recall with the user's words: the bridge recalls on what they said (3 best, each cut to 240 characters,
+        1.5 s at most for the embedding) and adds it to the line she gets. Not yet seen live.
+      - [x] No more small-LLM drafts: a stretch of an hour or more without her waits for her return, as one digest
+        asking her to write it to memory herself. The 10 drafts already there (e3-e12) are hers to check or forget.
+      - [x] `companion_events` narrowed by kinds, source, companion and words, and paged back by `before_id` (a test).
+      - [x] Recall's quality measured, as R2 measures the router: `zr-mcp recall-eval`, labelled questions in
+        `~/.local/state/zr/recall-eval.tsv` (private, as the memories). 2026-11-14, 16 questions by Claude over 7
+        claims and 17 episodes: hit@1 56%, hit@3 75%, MRR 0.70, recall@5 85%; p50 11 ms. Misses are vague questions
+        ("what's on at the cinema") ranking claims over the episode that answers them.
+      - [x] Her ears hear Swedish: first whisper `base` finding the language (2.5 s against base.en's 1.5 s on an 11
+        s line); live it took short Swedish for Japanese once and English twice. Now KBLab's `kb-whisper-base` told
+        it's Swedish: 10% of words wrong over 21 Swedish lines (Piper voices) against base's 36%, the same 1.2 s.
+        2026-11-16 on the headset it turned the user's English into Swedish and she answered in Swedish, so `tiny`
+        now says which language it is first, and `base.en` writes English: 60 takes of 20 lines, English right 30/30,
+        Swedish 26/30 (the misses "Status.", "Hej iris"), 1.74 s a line at p50 against 1.2 s. Live, one line each way, both heard right, 1.3 s each.
+      - [x] Her voice speaks Swedish: af_bella gave Swedish an English accent (the user, live), so Swedish lines go to
+        kokoro-sv's Klara (the user's pick of six), on the CPU: first sound 1.7 s, written back word for word by
+        KB-whisper. Heard on the headset 2026-11-16 ("Bra, tack! Lugn dag.").
   - [ ] Slice 5: the avatar, its own spec
     (Spec, 2026-11-11: `docs/avatar-feature/Avatar — Implementation Spec.md`. The design is Claude's (the user:
     iris and the dev session are one individual): a human-scale figure of dark glass with amber light lines, a glass

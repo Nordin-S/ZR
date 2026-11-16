@@ -45,6 +45,9 @@ fn main() -> anyhow::Result<()> {
         hook(args.get(2).map_or("", String::as_str));
         return Ok(());
     }
+    if args.get(1).map(String::as_str) == Some("recall-eval") {
+        return recall_eval(args.get(2).map(String::as_str));
+    }
     if args.get(1).map(String::as_str) == Some("recall") {
         match ask(json!({ "op": "recall" })) {
             Ok(v) => println!("{}", v["text"].as_str().unwrap_or_default()),
@@ -64,6 +67,68 @@ fn main() -> anyhow::Result<()> {
             stdout.flush()?;
         }
     }
+    Ok(())
+}
+
+/// Recall's quality over labelled questions, as R2 measures the router (iris's own review of her memory,
+/// 2026-11-14): each line of `file` (default `~/.local/state/zr/recall-eval.tsv`, private, as the memories are) a
+/// question, a tab, and the ids (`c12 e3`) a recall should find; `#` lines are notes. Through the running zr-host's
+/// recall, as iris and her VR words get it. Hit@3 is what the line with the user's words carries (herdr.rs RECALLED).
+fn recall_eval(file: Option<&str>) -> anyhow::Result<()> {
+    let path = match file {
+        Some(f) => std::path::PathBuf::from(f),
+        None => {
+            std::path::PathBuf::from(std::env::var("HOME")?).join(".local/state/zr/recall-eval.tsv")
+        }
+    };
+    let text = std::fs::read_to_string(&path).with_context(|| format!("{}", path.display()))?;
+    let (mut n, mut hit1, mut hit3, mut rr, mut found5, mut wanted) = (0, 0, 0, 0.0, 0, 0);
+    let mut ms = Vec::new();
+    for line in text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+    {
+        let Some((question, ids)) = line.split_once('\t') else {
+            println!("skipped, no tab: {line}");
+            continue;
+        };
+        let want: Vec<&str> = ids.split_whitespace().collect();
+        let start = std::time::Instant::now();
+        let answer = ask(json!({ "op": "recall", "query": question, "limit": 5 }))?;
+        ms.push(start.elapsed().as_millis());
+        let got: Vec<String> = answer["text"]
+            .as_str()
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_whitespace().next().map(str::to_string))
+            .collect();
+        let rank = got.iter().position(|g| want.contains(&g.as_str()));
+        n += 1;
+        hit1 += (rank == Some(0)) as usize;
+        hit3 += rank.is_some_and(|r| r < 3) as usize;
+        rr += rank.map_or(0.0, |r| 1.0 / (r as f64 + 1.0));
+        found5 += want.iter().filter(|w| got.iter().any(|g| g == *w)).count();
+        wanted += want.len();
+        if rank.is_none_or(|r| r >= 3) {
+            println!(
+                "miss: {question:?} wants {} got {}",
+                want.join(" "),
+                got.join(" ")
+            );
+        }
+    }
+    anyhow::ensure!(n > 0, "no questions in {}", path.display());
+    ms.sort();
+    let pct = |k: usize| 100.0 * k as f64 / n as f64;
+    println!(
+        "{n} questions: hit@1 {:.0}%, hit@3 {:.0}%, MRR {:.2}, recall@5 {:.0}% of {wanted} wanted; p50 {} ms, max {} ms",
+        pct(hit1),
+        pct(hit3),
+        rr / n as f64,
+        100.0 * found5 as f64 / wanted.max(1) as f64,
+        ms[ms.len() / 2],
+        ms[ms.len() - 1]
+    );
     Ok(())
 }
 
@@ -232,13 +297,23 @@ fn tools() -> Value {
                 pet, where they look), the pet's behaviour changes and reactions, and the small model's intents. \
                 A routed event has the text it was routed by, its route (ignore, local, small, claude), the \
                 router's scores and margin, any label, and its outcome. Events carry the app, never a title or \
-                contents. Give after_id to read on from an event, or since_unix_ms; with neither, the newest. \
+                contents. Give after_id to read on from an event, or since_unix_ms; with neither, the newest \
+                (before before_id, to page back). Narrow it by kinds, source, companion and contains (words in the \
+                event, case aside), e.g. the pet's last fetch: companion pet, kinds [behaviour], contains fetch, \
+                limit 1. Kinds: behaviour, reaction, attended, returned, beckoned, threw_ball, poked, stroked, \
+                intent (headset); window_opened, window_closed, notification, media_started, media_stopped, \
+                environment_changed (desktop); heard (user); say, plan, look, persona (claude); digest (host). \
                 more says whether more lie past these.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "after_id": { "type": "integer", "description": "Events after this id" },
                     "since_unix_ms": { "type": "integer", "description": "Events from this time on" },
+                    "before_id": { "type": "integer", "description": "With neither of those: the newest before this id" },
+                    "kinds": { "type": "array", "items": { "type": "string" }, "description": "Only these kinds" },
+                    "source": { "type": "string", "enum": ["headset", "desktop", "user", "claude", "small", "host"] },
+                    "companion": { "type": "string", "enum": ["pet", "iris"], "description": "Only this companion's events" },
+                    "contains": { "type": "string", "maxLength": 100, "description": "Only events with these words in them" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },
                 },
                 "additionalProperties": false,
@@ -639,6 +714,11 @@ fn call(params: &Value) -> Value {
             "op": "companion_events",
             "after_id": args["after_id"],
             "since_unix_ms": args["since_unix_ms"],
+            "before_id": args["before_id"],
+            "kinds": args["kinds"],
+            "source": args["source"],
+            "companion": args["companion"],
+            "contains": args["contains"],
             "limit": args["limit"],
         })),
         Some("companion_persona") => {
@@ -750,7 +830,7 @@ mod tests {
         assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let tools = handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         assert_eq!(tools["result"]["tools"][0]["name"], "list_windows");
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 16);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 17);
         let unknown = handle(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
     }

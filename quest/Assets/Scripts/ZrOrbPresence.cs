@@ -311,6 +311,9 @@ public class ZrOrbPresence : MonoBehaviour
             float beat = Mathf.Lerp(1, Mathf.Lerp(BeatLow, BeatHigh, Mathf.PerlinNoise(t * BeatWander, 9.1f)), unsure);
             core.PulseSpeed = Time.time < heldUntil ? 0 : Mathf.Max(SlowestBeat, (1 + (WorkPulses - 1) * work) * beat);
             core.EyeFollowSpeed = 1 + (NearFollow - 1) * near;
+            // Claude's session at work, or iris thinking over what the user said (Claude or the local model), and
+            // not cut by an interrupt: the rings tremble.
+            core.Work = Time.time < heldUntil ? 0 : Mathf.Max(Mathf.Clamp01(work), iris != null && iris.Pondering ? 1 : 0);
         }
         Gaze();
     }

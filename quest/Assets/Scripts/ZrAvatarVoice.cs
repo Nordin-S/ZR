@@ -14,6 +14,10 @@ public class ZrAvatarVoice : MonoBehaviour
     // second), so the light follows syllables without flicker.
     const float Gain = 6.5f, Attack = 30, Release = 9;
     static readonly int VoiceId = Shader.PropertyToID("_ZrVoice");
+    // Her voice in three bands for the core's rings, as an equaliser (2026-11-14): one-pole splits at about 300 Hz
+    // and 2 kHz (filter coefficients at Rate), and each band's RMS to 0-1, the upper bands carrying less of a voice.
+    const float LowCut = 0.0755f, HighCut = 0.4076f;
+    static readonly Vector3 BandGain = new Vector3(8, 9, 30);
 
     AudioSource source;
     readonly float[] ring = new float[Most];
@@ -24,6 +28,8 @@ public class ZrAvatarVoice : MonoBehaviour
     int step = -1;
     bool ended = true, got;
     float rms, level;
+    float lowState, highState;
+    Vector3 bandRms, bands;
 
     /// Speaking now, or its voice still coming.
     public bool Speaking
@@ -50,6 +56,8 @@ public class ZrAvatarVoice : MonoBehaviour
 
     /// Her loudness now, eased, 0-1.
     public float Level => level;
+    /// Her voice's low, middle and high bands now, eased as Level, 0-1 (the core's rings show them, ZrCoreMotion).
+    public static Vector3 Bands { get; private set; }
 
     void Start()
     {
@@ -107,7 +115,7 @@ public class ZrAvatarVoice : MonoBehaviour
     // On the audio thread: what is queued, then silence; how loud this block was.
     void Fill(float[] data)
     {
-        float sum = 0;
+        float sum = 0, lowSum = 0, midSum = 0, highSum = 0;
         int real;
         lock (gate)
         {
@@ -117,6 +125,12 @@ public class ZrAvatarVoice : MonoBehaviour
                 float s = ring[(read + i) % Most];
                 data[i] = s;
                 sum += s * s;
+                lowState += LowCut * (s - lowState);
+                highState += HighCut * (s - highState);
+                float mid = highState - lowState, high = s - highState;
+                lowSum += lowState * lowState;
+                midSum += mid * mid;
+                highSum += high * high;
             }
             read = (read + real) % Most;
             count -= real;
@@ -124,6 +138,9 @@ public class ZrAvatarVoice : MonoBehaviour
         for (int i = real; i < data.Length; i++)
             data[i] = 0;
         rms = data.Length > 0 ? Mathf.Sqrt(sum / data.Length) : 0;
+        bandRms = data.Length > 0
+            ? new Vector3(Mathf.Sqrt(lowSum / data.Length), Mathf.Sqrt(midSum / data.Length), Mathf.Sqrt(highSum / data.Length))
+            : Vector3.zero;
     }
 
     void Update()
@@ -134,6 +151,10 @@ public class ZrAvatarVoice : MonoBehaviour
         if (level < 0.005f)
             level = 0;
         Shader.SetGlobalFloat(VoiceId, level);
+        var bandTo = Vector3.Min(Vector3.Scale(bandRms, BandGain), Vector3.one);
+        for (int b = 0; b < 3; b++)
+            bands[b] = Mathf.Lerp(bands[b], bandTo[b], 1 - Mathf.Exp(-(bandTo[b] > bands[b] ? Attack : Release) * Time.deltaTime));
+        Bands = bands;
         Talking = Speaking;
         source.volume = ZrSoundLevels.Of(ZrSoundLevels.Kind.Voice);
     }
@@ -145,5 +166,6 @@ public class ZrAvatarVoice : MonoBehaviour
             desktop.Voice -= Piece;
         Shader.SetGlobalFloat(VoiceId, 0);
         Talking = false;
+        Bands = Vector3.zero;
     }
 }

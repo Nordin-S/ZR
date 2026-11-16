@@ -274,7 +274,9 @@ sensitive categories opt-in; ask, don't assume; guard against self-fulfilling lo
 - **Who writes:** Claude extracts episodes and claims and reconciles them, in sessions; either of us saying "remember
   this" writes a `stated`, pinned claim. The router scores salience and finds candidate matches for reconciliation
   (nearest claims by embedding). The small LLM only drafts episode summaries for stretches spent in VR without
-  Claude, marked as drafts for Claude to accept, edit or drop.
+  Claude, marked as drafts for Claude to accept, edit or drop. (Changed 2026-11-14: its drafts put the fox's energy
+  on the user and made up reasons, iris's own review found. A stretch of an hour or more without her now waits for
+  her return, as one digest asking her to write it to memory herself.)
 - **Precision by level:**
 
   | Level | Kept | Precision |
