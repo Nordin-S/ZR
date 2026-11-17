@@ -86,14 +86,106 @@ pub trait Agent {
     fn prompt(&mut self, text: &str) -> anyhow::Result<()>;
 }
 
-pub struct Herdr;
+/// The folder iris's session runs in (`iris/` in the repo, with her own CLAUDE.md), by which an unnamed session is
+/// known to be hers.
+fn home() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../iris")
+}
+
+/// How often an unnamed session is looked for while `iris` is absent.
+const ADOPT_EVERY: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+pub struct Herdr {
+    looked: Option<Instant>,
+    /// What the last look found, so the same miss is said once.
+    found: Option<String>,
+}
+
+impl Herdr {
+    /// herdr has lost the name `iris` more than once while her session ran on (a herdr restart; 2026-11-14 and
+    /// 2026-11-17), and zr-host then took her for asleep. A Claude session in her folder with no name is hers: it is
+    /// named again. Two or more, or one named otherwise, are left to the user.
+    fn adopt(&mut self) -> bool {
+        if self.looked.is_some_and(|t| t.elapsed() < ADOPT_EVERY) {
+            return false;
+        }
+        self.looked = Some(Instant::now());
+        let Ok(out) = Command::new("herdr").args(["agent", "list"]).output() else {
+            return false;
+        };
+        let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let home = std::fs::canonicalize(home()).unwrap_or_else(|_| home());
+        let found = unnamed_in(&list, &home);
+        let said = format!("{found:?}");
+        let new = self.found.as_deref() != Some(said.as_str());
+        self.found = Some(said);
+        match found.as_slice() {
+            [pane] => {
+                let renamed = Command::new("herdr")
+                    .args(["agent", "rename", pane, AGENT])
+                    .output()
+                    .is_ok_and(|o| o.status.success());
+                println!(
+                    "claude: herdr's session in {} had no name: {}",
+                    home.display(),
+                    if renamed {
+                        format!("{pane} named {AGENT}")
+                    } else {
+                        format!("couldn't name {pane}")
+                    }
+                );
+                renamed
+            }
+            [] => false,
+            panes => {
+                if new {
+                    println!(
+                        "claude: {} unnamed sessions in {} ({}): none named {AGENT}",
+                        panes.len(),
+                        home.display(),
+                        panes.join(", ")
+                    );
+                }
+                false
+            }
+        }
+    }
+}
+
+/// The panes of unnamed Claude sessions running in `home`, from `herdr agent list`.
+fn unnamed_in(list: &Value, home: &std::path::Path) -> Vec<String> {
+    let Some(agents) = list["result"]["agents"].as_array() else {
+        return Vec::new();
+    };
+    agents
+        .iter()
+        .filter(|a| a["agent"].as_str() == Some("claude"))
+        .filter(|a| a["name"].as_str().is_none_or(str::is_empty))
+        .filter(|a| {
+            ["cwd", "foreground_cwd"].iter().any(|k| {
+                a[*k]
+                    .as_str()
+                    .is_some_and(|d| std::fs::canonicalize(d).unwrap_or_else(|_| d.into()) == home)
+            })
+        })
+        .filter_map(|a| a["pane_id"].as_str().map(String::from))
+        .collect()
+}
 
 impl Agent for Herdr {
     fn state(&mut self) -> State {
-        let Ok(out) = Command::new("herdr").args(["agent", "get", AGENT]).output() else {
-            return State::Absent;
+        let get = || {
+            let out = Command::new("herdr")
+                .args(["agent", "get", AGENT])
+                .output()
+                .ok()?;
+            serde_json::from_slice::<Value>(&out.stdout).ok()
         };
-        let reply: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let mut reply = get().unwrap_or(Value::Null);
+        if reply["result"].is_null() && self.adopt() {
+            reply = get().unwrap_or(Value::Null);
+        }
         let info = &reply["result"];
         let status = info["agent"]["agent_status"]
             .as_str()
@@ -274,7 +366,15 @@ pub fn start(
     memory: Option<crate::memory::Shared>,
 ) -> Sender<Interrupt> {
     let (tx, rx) = mpsc::channel::<Interrupt>();
-    std::thread::spawn(move || run(Bridge::new(Herdr), rx, companions, status, memory));
+    std::thread::spawn(move || {
+        run(
+            Bridge::new(Herdr::default()),
+            rx,
+            companions,
+            status,
+            memory,
+        )
+    });
     tx
 }
 
@@ -393,6 +493,22 @@ fn settle(companions: &companion::Shared, event: i64, fate: Fate) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unnamed_claude_session_in_her_folder_is_hers() {
+        let home = std::env::temp_dir();
+        let h = home.to_str().unwrap();
+        let list = serde_json::json!({"result": {"agents": [
+            {"agent": "claude", "cwd": h, "pane_id": "w5:p1"},
+            {"agent": "claude", "cwd": h, "name": "other", "pane_id": "w5:p2"},
+            {"agent": "claude", "cwd": "/nowhere", "pane_id": "w1:p1"},
+            {"agent": "codex", "cwd": h, "pane_id": "w6:p1"},
+            {"agent": "claude", "cwd": "/nowhere", "foreground_cwd": h, "name": "", "pane_id": "w7:p1"},
+        ]}});
+        let home = std::fs::canonicalize(&home).unwrap();
+        assert_eq!(unnamed_in(&list, &home), ["w5:p1", "w7:p1"]);
+        assert!(unnamed_in(&Value::Null, &home).is_empty());
+    }
 
     struct Fake {
         state: State,
