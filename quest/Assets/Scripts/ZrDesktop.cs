@@ -350,6 +350,9 @@ public class ZrDesktop : MonoBehaviour
     {
         windows?.Call("stop");
         windows?.Dispose();
+        // Gone, not just disposed: the fox and iris, destroyed after this as the app quits, save last through
+        // SendCompanion, and a disposed object's call threw (ZrPet.OnDestroy, 2026-11-17).
+        windows = null;
     }
 }
 
