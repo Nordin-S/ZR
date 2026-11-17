@@ -7,9 +7,9 @@ using UnityEngine.SceneManagement;
 /// this waits until none is. Without a controller the right hand is the stick (HandLocomotion): an upright fist, the
 /// thumb pressed down aims the arc and raised jumps, the fist rolled left or right turns.
 ///
-/// It moves the camera rig, and the panels are children of the rig, so windows travel with the user and their
-/// poses in tracking space, which the host keeps (ZrDesktop), stay valid. The sky is infinitely far, so it and its
-/// reflections need nothing.
+/// It moves the camera rig. The panels stay where they are in the world unless the user has them follow
+/// (ZrDesktop.PanelsFollow); either way their poses in the panels' space, which the host keeps, stay valid. The sky is
+/// infinitely far, so it and its reflections need nothing.
 public class ZrLocomotion : MonoBehaviour
 {
     public float glideMetersPerSecond = 2f;
@@ -85,6 +85,9 @@ public class ZrLocomotion : MonoBehaviour
             MoveHeadTo(new Vector3(c.x, 0, c.z) + ahead.normalized * ((area.inner + area.radius) / 2));
             Debug.Log($"zr: arrived on the deck, {area.Distance(rig.centerEyeAnchor.position):F2} m from the centre");
         }
+        // The panels come along to the new start, laid out round the user as they were.
+        if (desktop != null)
+            desktop.Anchor();
         aiming = false;
         ShowArc(false);
     }

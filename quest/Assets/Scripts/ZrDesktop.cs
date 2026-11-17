@@ -4,8 +4,8 @@ using UnityEngine;
 
 /// One panel per window the host shows; windows it only lists get none, but the hand menu offers them all. The host's window list arrives through the native plugin
 /// (dev.zr.Windows); each window gets a clone of the template panel, which then streams it on its own connection.
-/// The host also keeps where panels were left (PLACE / PLACED): poses go both ways in tracking space, which stays
-/// put across runs while the world positions of the rig don't.
+/// The host also keeps where panels were left (PLACE / PLACED): poses go both ways in the panels' space (Space), which
+/// stays put across runs while the world positions of the rig don't.
 public class ZrDesktop : MonoBehaviour
 {
     // Over USB through `adb reverse`; a `host` file in the app's files folder (dev.sh pushes it) names the host's
@@ -87,6 +87,55 @@ public class ZrDesktop : MonoBehaviour
 
     /// Now in host time (proto/wire.md, Clock sync, on the window-list connection), 0 until synced or off the headset.
     public long HostNow() => windows != null ? windows.Call<long>("hostNow") : 0;
+
+    Transform group;
+    bool follow;
+
+    /// The panels' space, which every pose the host hears or sends is in (the head, the panels, the fox and iris):
+    /// the rig's tracking space as it was when the environment started (Anchor). By default it stays there in the
+    /// world as the user glides, teleports or turns, so windows stay where they were put; with PanelsFollow it travels
+    /// with the rig as tracking space does. Off the headset or without a rig, the world.
+    public Transform Space
+    {
+        get
+        {
+            if (group == null && rig != null)
+            {
+                group = new GameObject("zr panels").transform;
+                // Made under the rig first: it then lives in the rig's scene, which an environment change doesn't
+                // unload, and starts where tracking space is.
+                group.SetParent(rig.trackingSpace, false);
+                if (template != null)
+                    template.transform.SetParent(group, true);
+                if (!follow)
+                    group.SetParent(null, true);
+            }
+            return group;
+        }
+    }
+
+    /// Whether the panels travel with the user (glide, teleport, snap turn) or stay put in the world, the default
+    /// (the user's call, 2026-11-17: panels attached to the user was the only way before). Switching moves no panel.
+    public bool PanelsFollow
+    {
+        get => follow;
+        set
+        {
+            follow = value;
+            if (Space != null)
+                Space.SetParent(value ? rig.trackingSpace : null, true);
+            Debug.Log($"zr: panels {(value ? "follow the user" : "stay in the world")}");
+        }
+    }
+
+    /// Put the panels' space where tracking space is now, which brings every panel round the user as they were laid
+    /// out: when an environment starts (ZrLocomotion), as each starts where the app did.
+    public void Anchor()
+    {
+        if (Space == null)
+            return;
+        Space.SetPositionAndRotation(rig.trackingSpace.position, rig.trackingSpace.rotation);
+    }
 
     /// Whether any panel is pointed at, held or being edited (ZrStream.InUse).
     public bool PanelInUse
@@ -204,12 +253,12 @@ public class ZrDesktop : MonoBehaviour
         }
     }
 
-    /// The head and every panel in tracking space, the space the host keeps poses in.
+    /// The head and every panel in the panels' space, the space the host keeps poses in.
     void SendView()
     {
         if (rig == null)
             return;
-        Transform space = rig.trackingSpace, eye = rig.centerEyeAnchor;
+        Transform space = Space, eye = rig.centerEyeAnchor;
         Vector3 hp = space.InverseTransformPoint(eye.position);
         Quaternion hq = Quaternion.Inverse(space.rotation) * eye.rotation;
         var head = new[] { hp.x, hp.y, hp.z, hq.x, hq.y, hq.z, hq.w };
@@ -292,16 +341,19 @@ public class ZrDesktop : MonoBehaviour
         {
             int slot = Slots.Free(slots.Values);
             slots[id] = slot;
-            panel = Instantiate(template, template.transform.parent);
+            panel = Instantiate(template, Space != null ? Space : template.transform.parent);
             panel.windowId = id;
             panel.host = host;
             panel.key = key;
             panel.Placed = Placed;
-            // Swing the template's pose around a vertical axis through the user.
+            // Swing the template's pose around a vertical axis through the user. Placed from where the user is now, as
+            // the template is from where they started: a new window opens in front of them, even after a teleport.
             var swing = Quaternion.Euler(0, Slots.Yaw(slot, spacingDegrees), 0);
-            Vector3 pivot = rig != null ? rig.trackingSpace.position : Vector3.zero;
-            Transform t = template.transform;
-            panel.transform.SetPositionAndRotation(pivot + swing * (t.position - pivot), swing * t.rotation);
+            Transform t = template.transform, user = rig != null ? rig.trackingSpace : null;
+            Vector3 pivot = user != null ? user.position : Vector3.zero;
+            Vector3 at = user != null ? user.TransformPoint(t.localPosition) : t.position;
+            Quaternion facing = user != null ? user.rotation * t.localRotation : t.rotation;
+            panel.transform.SetPositionAndRotation(pivot + swing * (at - pivot), swing * facing);
             panels[id] = panel;
             panel.gameObject.SetActive(true);
             Debug.Log($"zr: window {id} opened in slot {slot}");
@@ -319,7 +371,7 @@ public class ZrDesktop : MonoBehaviour
         float F(int i) => float.Parse(f[i], CultureInfo.InvariantCulture);
         var position = new Vector3(F(2), F(3), F(4));
         var rotation = new Quaternion(F(5), F(6), F(7), F(8));
-        Transform space = rig != null ? rig.trackingSpace : null;
+        Transform space = Space;
         if (space != null)
             panel.transform.SetPositionAndRotation(space.TransformPoint(position), space.rotation * rotation);
         else
@@ -330,7 +382,7 @@ public class ZrDesktop : MonoBehaviour
 
     void Placed(ZrStream panel)
     {
-        Transform space = rig != null ? rig.trackingSpace : null;
+        Transform space = Space;
         Vector3 p = space != null ? space.InverseTransformPoint(panel.transform.position) : panel.transform.position;
         Quaternion q = space != null ? Quaternion.Inverse(space.rotation) * panel.transform.rotation : panel.transform.rotation;
         windows?.Call<bool>("placed", panel.windowId, p.x, p.y, p.z, q.x, q.y, q.z, q.w);

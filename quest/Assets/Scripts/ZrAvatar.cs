@@ -606,7 +606,7 @@ public class ZrAvatar : MonoBehaviour
         if (!reconciled || desktop == null || rig == null)
             return;
         updated = ZrPetState.Now();
-        Vector3 t = rig.trackingSpace.InverseTransformPoint(transform.position);
+        Vector3 t = (desktop != null && desktop.Space != null ? desktop.Space : rig.trackingSpace).InverseTransformPoint(transform.position);
         desktop.SendCompanion(JsonUtility.ToJson(new ZrAvatarState
         {
             updated = updated,

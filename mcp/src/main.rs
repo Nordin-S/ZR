@@ -192,7 +192,7 @@ fn tools() -> Value {
                 made it visible to AI (visible_to_ai); only windows visible to AI carry their title. A window on a \
                 panel has the panel's pose and size, and panel.from_head: azimuth_deg (negative = to the user's \
                 left, positive = right, measured from where the user's head faces on the floor plane), \
-                elevation_deg (positive = up) and distance_m. Poses are in the headset's tracking space (metres, \
+                elevation_deg (positive = up) and distance_m. Poses are in the panels' space, fixed in the world unless the user has panels follow them (metres, \
                 x right, y up, z forward; rotation a quaternion x, y, z, w). Without a headset connected there is \
                 no head and no panel poses.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },

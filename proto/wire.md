@@ -29,7 +29,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 10 | OPEN | headset → host | `u16 version`, `u32 window`: first message of a window's connection |
 | 11 | WINDOW | host → headset | `u32 window`, `u8 state` (0 closed, 1 listed, 2 shown), `u8 ai` (1 while the user lets AI see the window), `str app_id`, `str title` |
 | 12 | RESIZE | headset → host | `u16 logical_width`, `u16 logical_height`: the window size the user dragged the panel to |
-| 13 | PLACE | host → headset | `u32 window`, `f32 x, y, z` position, `f32 x, y, z, w` rotation: where this window's panel goes, in the headset's tracking space: where it was left last time, or where AI moved it |
+| 13 | PLACE | host → headset | `u32 window`, `f32 x, y, z` position, `f32 x, y, z, w` rotation: where this window's panel goes, in the panels' space (the headset's tracking space as it was when the environment started; panels stay put in it unless the user has them follow, ARCHITECTURE Moving in environments): where it was left last time, or where AI moved it |
 | 14 | PLACED | headset → host | same payload as PLACE: the panel's pose after the user moved or resized it, or after a PLACE |
 | 15 | SHOW | headset → host | `u32 window`, `u8 shown` (1 show on a panel, 0 take off its panel): the user picked the window in the switcher |
 | 16 | APPS | host → headset | `u16 count`, then per app `str id` (desktop entry id), `str name`: the launcher's apps, sorted by name; sent once on the window-list connection, after the initial windows |
@@ -37,7 +37,7 @@ All integers are little-endian. Timestamps are `CLOCK_MONOTONIC` nanoseconds; `h
 | 18 | STATUS | host → headset | `str module`, `str state`: a status module's state (below); on the window-list connection after APPS, then whenever it changes |
 | 19 | ACTION | headset → host | `str module`, `str action`, `str arg`: act on a status module (below) |
 | 20 | AI | headset → host | `u32 window`, `u8 visible` (1 let AI see the window, 0 stop): the user's choice on the window's page |
-| 21 | VIEW | headset → host | `f32 x, y, z`, `f32 x, y, z, w`: the user's head; `u16 count`, then per panel `u32 window`, its position and rotation as in PLACE, `f32 width, height` in metres. All in tracking space, about once a second on the window-list connection, so AI can ask where things are |
+| 21 | VIEW | headset → host | `f32 x, y, z`, `f32 x, y, z, w`: the user's head; `u16 count`, then per panel `u32 window`, its position and rotation as in PLACE, `f32 width, height` in metres. All in the panels' space as in PLACE, about once a second on the window-list connection, so AI can ask where things are |
 | 22 | TEXT | headset → host | `str text`: type this into the connection's window (VR keyboard), through the user's keymap; `u64 sent_ns`: when it was sent, in host time (Clock sync), 0 before the clock is synced |
 | 23 | KEY | headset → host | `str combo`: press this key in the connection's window, a `keymap.rs` name with `+`-joined modifiers (`Return`, `BackSpace`, `ctrl+c`); super combos are refused; `u64 sent_ns` as in TEXT |
 | 24 | COMPANION | host → headset | `str json` (cut only at the u16 length): the pet's saved state, then the desktop events it reacts to (below), on the window-list connection |
@@ -105,7 +105,7 @@ COMPANION per desktop event the router doesn't ignore: `{"type":"event","id","ki
 and `media_stopped` (`app_id`: the player), `theme_changed` and `environment_changed` (`name`). An event carries no
 title, summary or body, and nothing of a window or app the policy denies. `sent_ns` is host time. The headset sends
 COMPANION_EVENT with its state (`{"type":"state",...}` as above without `persona` and with `tracking`, the pet's
-`[x,y,z]` in tracking space as VIEW's poses are; every 5 s and on each behaviour change, once it has the host's), each behaviour change `{"type":"behaviour","from","to","at","event"}` and a reaction
+`[x,y,z]` in the panels' space as VIEW's poses are; every 5 s and on each behaviour change, once it has the host's), each behaviour change `{"type":"behaviour","from","to","at","event"}` and a reaction
 that isn't one `{"type":"reaction","from","to","at","event"}`, a plan's `{"type":"plan","id","outcome","step","at"}` (`started`, then `done`, `cut`, `aborted`,
 `expired` or `refused`, at step `step`), a look in order as
 `{"type":"look","id","part","parts","jpg"}` (base64 JPEG, in parts of 3800 characters: the host takes no message over 4096 bytes) or `{"type":"look","id","error"}` (an ear for an event while busy or asleep). `at` is host

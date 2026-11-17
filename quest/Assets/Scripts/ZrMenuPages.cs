@@ -196,7 +196,10 @@ public class ZrMenuPages
                         Go(Page.Window);
                         window = id;
                     });
-                });
+                },
+                // Over the list, where the panels are dealt with (Settings is full).
+                () => Row($"Panels: {(desktop.PanelsFollow ? "follow me" : "stay put")}", () => desktop.PanelsFollow = !desktop.PanelsFollow),
+                1);
                 break;
             case Page.Window:
             {
