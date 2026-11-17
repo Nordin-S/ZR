@@ -110,7 +110,7 @@ public static class ZrAvatarImport
             behaviour = root.AddComponent<ZrAvatar>();
         behaviour.rez = AssetDatabase.LoadAssetAtPath<AudioClip>(Dir + "rez.wav");
         behaviour.derez = AssetDatabase.LoadAssetAtPath<AudioClip>(Dir + "derez.wav");
-        // The light she leaves on the deck as she glides (ZrAvatar, slice 4): her lines' amber, additive.
+        // The streak behind the ball she throws (ZrAvatar's Play): her lines' amber, additive.
         var trail = AssetDatabase.LoadAssetAtPath<Material>(Dir + "Trail.mat");
         if (trail == null)
         {
@@ -122,10 +122,11 @@ public static class ZrAvatarImport
         EditorUtility.SetDirty(trail);
         behaviour.trail = trail;
         string floating = FloatLayer(controller, animator);
+        string fingers = FingerLayer(controller);
         var head = animator.GetBoneTransform(HumanBodyBones.Head);
         var uv1 = new System.Collections.Generic.List<Vector2>();
         skin.sharedMesh.GetUVs(1, uv1);
-        string done = $"iris: clips {clipNames}; {floating}; heart distances {(uv1.Count > 0 ? $"0-{uv1.Max(u => u.x):F2} m" : "missing")}; avatar valid {avatar != null && avatar.isValid}, human {avatar != null && avatar.isHuman}, " +
+        string done = $"iris: clips {clipNames}; {floating}; {fingers}; heart distances {(uv1.Count > 0 ? $"0-{uv1.Max(u => u.x):F2} m" : "missing")}; avatar valid {avatar != null && avatar.isValid}, human {avatar != null && avatar.isHuman}, " +
                       $"{human.Length} bones mapped; {skin.sharedMesh.vertexCount} vertices, " +
                       $"{skin.sharedMesh.triangles.Length / 3} triangles, {skin.bones.Length} bones, size {skin.sharedMesh.bounds.size}; " +
                       $"head at {(head != null ? head.position.ToString("F3") : "none")}, facing {root.transform.forward:F2}";
@@ -311,6 +312,88 @@ public static class ZrAvatarImport
         controller.layers = layers;
         AssetDatabase.SaveAssets();
         return $"float: {set} of {Float.Length} muscles set";
+    }
+
+    // Her fingers alive (2026-11-17, after the user found her arms stiff): idle2 holds them still and the float layer
+    // in a fist, so a layer over all of it adds slow motion of their own, as resting fingers drift. A finger's three
+    // joints curl together, the middle most (Joint); each finger drags its neighbours a little (Neighbour), the thumb
+    // apart; the little finger moves most and the index least (Curl, in muscle: a tenth is about 5 degrees), the
+    // spreads a little (Spread). Each a pair of sines of whole cycles in FingersFor s (periods 4-12 s), so it loops, the
+    // hands drawn apart. Additive: every curve is 0 at the clip's start, its reference pose, so the clip under it keeps
+    // its pose and gains the motion.
+    const float FingersFor = 24, Neighbour = 0.4f, Spread = 0.08f;
+    static readonly string[] Digits = { "Thumb", "Index", "Middle", "Ring", "Little" };
+    static readonly float[] Curl = { 0.1f, 0.12f, 0.14f, 0.16f, 0.18f };
+    static readonly float[] Joint = { 0.6f, 1, 0.7f };
+
+    static string FingerLayer(AnimatorController controller)
+    {
+        var random = new System.Random(17);
+        System.Func<float, float> Wave()
+        {
+            int a = random.Next(2, 7), b = random.Next(2, 7);
+            if (b == a)
+                b = a == 6 ? 2 : a + 1;
+            float sa = random.Next(2) == 0 ? 1 : -1, sb = random.Next(2) == 0 ? 1 : -1;
+            return t => 0.6f * sa * Mathf.Sin(2 * Mathf.PI * a * t / FingersFor) + 0.4f * sb * Mathf.Sin(2 * Mathf.PI * b * t / FingersFor);
+        }
+        var clip = new AnimationClip { name = "fingers" };
+        int curves = 0;
+        float most = 0;
+        void Set(string muscle, System.Func<float, float> f)
+        {
+            var curve = new AnimationCurve();
+            for (float t = 0; t <= FingersFor + 1e-3f; t += 0.1f)
+            {
+                float v = f(t);
+                curve.AddKey(t, v);
+                most = Mathf.Max(most, Mathf.Abs(v));
+            }
+            for (int k = 0; k < curve.length; k++)
+                curve.SmoothTangents(k, 0);
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), Curve(muscle)), curve);
+            curves++;
+        }
+        foreach (var side in new[] { "Left", "Right" })
+        {
+            var own = Digits.Select(_ => Wave()).ToArray();
+            for (int d = 0; d < Digits.Length; d++)
+            {
+                int digit = d;
+                System.Func<float, float> curl = digit == 0 ? own[0]
+                    : t => (own[digit](t) + Neighbour * ((digit > 1 ? own[digit - 1](t) : 0) + (digit < 4 ? own[digit + 1](t) : 0))) /
+                           (1 + Neighbour * ((digit > 1 ? 1 : 0) + (digit < 4 ? 1 : 0)));
+                for (int j = 1; j <= 3; j++)
+                {
+                    float scale = Curl[digit] * Joint[j - 1];
+                    Set($"{side} {Digits[digit]} {j} Stretched", t => scale * curl(t));
+                }
+                var spread = Wave();
+                Set($"{side} {Digits[digit]} Spread", t => Spread * spread(t));
+            }
+        }
+        var settings = AnimationUtility.GetAnimationClipSettings(clip);
+        settings.loopTime = true;
+        AnimationUtility.SetAnimationClipSettings(clip, settings);
+        AssetDatabase.DeleteAsset(Dir + "Fingers.anim");
+        AssetDatabase.CreateAsset(clip, Dir + "Fingers.anim");
+
+        var mask = new AvatarMask();
+        for (var part = AvatarMaskBodyPart.Root; part < AvatarMaskBodyPart.LastBodyPart; part++)
+            mask.SetHumanoidBodyPartActive(part, part == AvatarMaskBodyPart.LeftFingers || part == AvatarMaskBodyPart.RightFingers);
+        AssetDatabase.DeleteAsset(Dir + "Fingers.mask");
+        AssetDatabase.CreateAsset(mask, Dir + "Fingers.mask");
+        controller.AddLayer("fingers");
+        var layers = controller.layers;
+        var layer = layers[layers.Length - 1];
+        layer.avatarMask = mask;
+        layer.blendingMode = AnimatorLayerBlendingMode.Additive;
+        layer.defaultWeight = 1;
+        layer.stateMachine.defaultState = layer.stateMachine.AddState("fingers");
+        layer.stateMachine.defaultState.motion = clip;
+        controller.layers = layers;
+        AssetDatabase.SaveAssets();
+        return $"fingers: {curves} curves, at most {most:F2}";
     }
 
     // A muscle's name as a clip's curve has it: the fingers' are "LeftHand.Index.1 Stretched", "LeftHand.Thumb.Spread".

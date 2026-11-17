@@ -10,6 +10,8 @@ using UnityEngine;
 /// Only as much as an arm hangs (a gesture's raised or folded arms keep the clip's), and never inward past Inward:
 /// her hands were in her thighs before ZrAvatarImport widened her arms' range. On the Animator's object, after its IK;
 /// ZrAvatar adds it, and holds her right arm out of it while she points (ZrAvatarLook).
+// After ZrAvatarLook's bend of her chest, so it swings her arms from where they hang.
+[DefaultExecutionOrder(100)]
 public class ZrAvatarSway : MonoBehaviour
 {
     /// How much of this her right arm takes: 0 while she points.

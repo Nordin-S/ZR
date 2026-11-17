@@ -1128,7 +1128,10 @@ terminal, head moving, panels moved and scrolled: no artifacts, smooth. P7 done 
     bank with a gather before and follow-through after; the streak dropped ("adds no value"). Her arms, all but still
     in the captured idles (Arm Down-Up under a degree over 19 s), swing from her shoulders as pendulums and breathe
     and drift (`ZrAvatarSway`). Seen on the headset: "much better", then "better". The glide held, no vanishing, so
-    its diagnostic is gone. Open: her fingers (frozen in every clip), A7's verdict, A1's cost.)
+    its diagnostic is gone. Her fingers, still in idle2 and a fist while floating, drift on an additive layer
+    (ZrAvatarImport's fingers: joints and neighbours coupled, 4-12 s); "a bit better". Looking down at the fox, the
+    look IK bent her chest with her arms fixed to it; her chest is now bent after the IK, her hanging arms kept
+    hanging and her head its aim. Open: A7's verdict, A1's cost.)
     (2026-11-14, iris's own (the spec's slice 5): `say` as a plan step and `companion_say`, a card above her head (or
     the orb) for its reading time, refused if it names a window not visible to AI; `companion_look` from her eyes; the
     orb's presence on her body (heartbeat on the orb's pulse, waver, break-up, alignment, dimming) and the orb dimmed
