@@ -57,6 +57,12 @@ impl Headless {
                 );
             }
         }
+        // Hyprland brings a workspace back to the monitor it was made on when that monitor is added again: one made on
+        // an earlier zr-0 comes here with the user's windows, out of sight (2026-11-17). Nothing is on zr-0 of zr-host's
+        // yet, so whatever is here goes back.
+        if created {
+            send_back_workspaces();
+        }
         // A monitor-profile daemon may have re-applied its own rule since; this is what windows really get.
         if let Ok(a) = hyprland::usable(OUTPUT) {
             println!(
@@ -174,10 +180,20 @@ fn fit_into(window: Rect, area: Rect) -> Rect {
 
 fn put_back(identifier: &str, origin: &Origin) -> anyhow::Result<()> {
     let w = format!("window = \"stableid:{identifier}\"");
+    // The workspace it left is gone if it was left empty and the user moved on, and Hyprland makes a missing workspace
+    // on the focused monitor, which is zr-0 after a click in VR: the window was back, out of sight (2026-11-17). Made
+    // just now, it holds only this window, so it can go to a monitor the user sees as a whole.
+    let missing = hyprland::workspace_monitor(&origin.workspace)?.is_none();
     hyprland::dispatch(&format!(
         "hl.dsp.window.move({{ workspace = \"{}\", follow = false, {w} }})",
         origin.workspace
     ))?;
+    if missing
+        && hyprland::workspace_monitor(&origin.workspace)?.as_deref() == Some(OUTPUT)
+        && let Some(home) = home(&origin.monitor)?
+    {
+        hyprland::move_workspace(&origin.workspace, &home)?;
+    }
     if origin.floating {
         let (x, y) = origin.at;
         hyprland::dispatch(&format!("hl.dsp.window.move({{ x = {x}, y = {y}, {w} }})"))?;
@@ -188,6 +204,34 @@ fn put_back(identifier: &str, origin: &Origin) -> anyhow::Result<()> {
     }
     println!("put [{identifier}] back on workspace {}", origin.workspace);
     Ok(())
+}
+
+/// Every workspace with windows on zr-0 to another monitor. Best effort: a workspace left there is said so.
+fn send_back_workspaces() {
+    let (Ok(occupied), Ok(Some(home))) = (hyprland::occupied_on(OUTPUT), home("")) else {
+        return;
+    };
+    for ws in occupied {
+        match hyprland::move_workspace(&ws, &home) {
+            Ok(()) => println!("workspace {ws} was brought to {OUTPUT}: back on {home}"),
+            Err(e) => println!("workspace {ws} is on {OUTPUT}, out of sight: {e:#}"),
+        }
+    }
+}
+
+/// The monitor a window goes back to: the one it came from if it's still there, else any but zr-0.
+fn home(came_from: &str) -> anyhow::Result<Option<String>> {
+    Ok(home_among(&hyprland::monitor_names()?, came_from))
+}
+
+fn home_among(monitors: &[String], came_from: &str) -> Option<String> {
+    let usable = |m: &&String| m.as_str() != OUTPUT;
+    monitors
+        .iter()
+        .filter(usable)
+        .find(|m| m.as_str() == came_from)
+        .or_else(|| monitors.iter().find(usable))
+        .cloned()
 }
 
 #[cfg(test)]
@@ -238,5 +282,17 @@ mod tests {
             h: 600.0,
         };
         assert_eq!(fit_into(window, AREA), window);
+    }
+
+    #[test]
+    fn a_window_goes_home_to_its_monitor_or_any_but_zr0() {
+        let monitors: Vec<String> = ["zr-0", "eDP-1", "HDMI-A-1"].map(String::from).into();
+        assert_eq!(
+            home_among(&monitors, "HDMI-A-1").as_deref(),
+            Some("HDMI-A-1")
+        );
+        assert_eq!(home_among(&monitors, "DP-2").as_deref(), Some("eDP-1"));
+        assert_eq!(home_among(&monitors, OUTPUT).as_deref(), Some("eDP-1"));
+        assert_eq!(home_among(&[OUTPUT.to_string()], OUTPUT), None);
     }
 }

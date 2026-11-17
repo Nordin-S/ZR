@@ -238,6 +238,14 @@ ray/hand hit on panel ─▶ UV ─▶ window-local px (frame geometry) ─▶ +
 - `zr-host stream` creates zr-0 if needed, floats each shown window and moves it there, and on exit
   (Ctrl+C, SIGTERM, SIGHUP) moves each back to its workspace (and position, or tiled state) and removes a zr-0
   it created. If zr-host dies without that, `hyprctl output remove zr-0` returns the windows.
+- **Workspaces must not end up on zr-0** (found 2026-11-17, checked in a nested Hyprland). Hyprland drops a workspace
+  once it is empty and not shown, and makes a missing workspace on the *focused* monitor, which is zr-0 after a
+  click in VR. So a window taken off its panel went back to a workspace newly made on zr-0, out of sight. And
+  Hyprland brings a workspace back to the monitor it was made on whenever that monitor is added again, so every
+  later zr-0 pulled that workspace back, with the user's other windows on it. zr-host now moves a workspace that
+  the put-back made on zr-0 to the window's own monitor (`hl.dsp.workspace.move`, which also makes Hyprland forget
+  zr-0). When zr-host creates zr-0, it also sends back any occupied workspaces Hyprland brought there. Neither
+  changes which workspace a monitor shows or which monitor has focus.
 - A disabled headless output can't be removed (`output remove` says "not found"). Enable it, then remove it.
 - **Not testable in nested Hyprland on this GPU:** without a DRM backend, aquamarine 0.15 offers headless
   outputs only LINEAR buffers, and NVIDIA can't render to linear GBM buffers (the swapchain allocation fails).

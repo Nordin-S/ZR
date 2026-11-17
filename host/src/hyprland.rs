@@ -55,31 +55,86 @@ pub fn focus(identifier: &str) -> anyhow::Result<()> {
 pub struct Origin {
     /// As a workspace selector: an id, `name:<name>` or `special:<name>`.
     pub workspace: String,
+    /// The monitor's name, to make the workspace on again if it has gone meanwhile.
+    pub monitor: String,
     pub floating: bool,
     pub at: (f64, f64),
 }
 
 pub fn origin(identifier: &str) -> anyhow::Result<Origin> {
-    origin_of(client(&parse(&request("j/clients")?)?, identifier)?)
+    let monitors = parse(&request("j/monitors")?)?;
+    origin_of(
+        client(&parse(&request("j/clients")?)?, identifier)?,
+        &monitors,
+    )
 }
 
-fn origin_of(c: &Value) -> anyhow::Result<Origin> {
+fn origin_of(c: &Value, monitors: &Value) -> anyhow::Result<Origin> {
     let name = c["workspace"]["name"]
         .as_str()
         .context("window has no workspace")?;
-    let workspace = if name.parse::<i64>().is_ok() || name.starts_with("special:") {
-        name.to_string()
-    } else {
-        format!("name:{name}")
-    };
+    let workspace = selector(name);
+    let id = monitor_of(c)?;
+    let monitor = list(monitors, "monitors")?
+        .iter()
+        .find(|m| m["id"].as_i64() == Some(id))
+        .and_then(|m| m["name"].as_str())
+        .with_context(|| format!("Hyprland has no monitor {id}"))?
+        .to_string();
     Ok(Origin {
         workspace,
+        monitor,
         floating: c["floating"].as_bool().unwrap_or(false),
         at: (
             c["at"][0].as_f64().unwrap_or(0.0),
             c["at"][1].as_f64().unwrap_or(0.0),
         ),
     })
+}
+
+/// The monitor a workspace (selected as in [`Origin`]) is on, or none if it doesn't exist: Hyprland drops a
+/// workspace once it is empty and not shown.
+pub fn workspace_monitor(selector: &str) -> anyhow::Result<Option<String>> {
+    workspace_monitor_of(&parse(&request("j/workspaces")?)?, selector)
+}
+
+fn workspace_monitor_of(workspaces: &Value, selector: &str) -> anyhow::Result<Option<String>> {
+    let name = selector.strip_prefix("name:").unwrap_or(selector);
+    Ok(list(workspaces, "workspaces")?
+        .iter()
+        .find(|w| w["name"].as_str() == Some(name))
+        .and_then(|w| w["monitor"].as_str())
+        .map(String::from))
+}
+
+/// A workspace's name as a selector: an id, `name:<name>` or `special:<name>`.
+fn selector(name: &str) -> String {
+    if name.parse::<i64>().is_ok() || name.starts_with("special:") {
+        name.to_string()
+    } else {
+        format!("name:{name}")
+    }
+}
+
+/// The workspaces on a monitor that hold windows, as selectors.
+pub fn occupied_on(monitor: &str) -> anyhow::Result<Vec<String>> {
+    occupied_on_of(&parse(&request("j/workspaces")?)?, monitor)
+}
+
+fn occupied_on_of(workspaces: &Value, monitor: &str) -> anyhow::Result<Vec<String>> {
+    Ok(list(workspaces, "workspaces")?
+        .iter()
+        .filter(|w| w["monitor"].as_str() == Some(monitor) && w["windows"].as_i64() > Some(0))
+        .filter_map(|w| w["name"].as_str().map(selector))
+        .collect())
+}
+
+/// Move a workspace to a monitor. Hyprland then also forgets the monitor it was made on, to which it would bring the
+/// workspace back if that monitor were added again. The monitor's shown workspace and the focus stay as they are.
+pub fn move_workspace(selector: &str, monitor: &str) -> anyhow::Result<()> {
+    dispatch(&format!(
+        "hl.dsp.workspace.move({{ workspace = \"{selector}\", monitor = \"{monitor}\" }})"
+    ))
 }
 
 /// Names of the enabled monitors.
@@ -454,23 +509,59 @@ mod tests {
     }
 
     #[test]
-    fn origin_keeps_workspace_selector_and_floating() {
-        let c: Value =
-            parse(br#"{"at": [10, 20], "floating": true, "workspace": {"id": 3, "name": "3"}}"#)
-                .unwrap();
+    fn origin_keeps_workspace_selector_monitor_and_floating() {
+        let monitors = json(MONITORS);
+        let c: Value = parse(
+            br#"{"at": [10, 20], "floating": true, "monitor": 1, "workspace": {"id": 3, "name": "3"}}"#,
+        )
+        .unwrap();
         let want = Origin {
             workspace: "3".into(),
+            monitor: "zr-0".into(),
             floating: true,
             at: (10.0, 20.0),
         };
-        assert_eq!(origin_of(&c).unwrap(), want);
+        assert_eq!(origin_of(&c, &monitors).unwrap(), want);
+        let c: Value = parse(
+            br#"{"at": [0, 0], "floating": false, "monitor": 0, "workspace": {"id": 9, "name": "web"}}"#,
+        )
+        .unwrap();
+        assert_eq!(origin_of(&c, &monitors).unwrap().workspace, "name:web");
         let c: Value =
-            parse(br#"{"at": [0, 0], "floating": false, "workspace": {"id": 9, "name": "web"}}"#)
-                .unwrap();
-        assert_eq!(origin_of(&c).unwrap().workspace, "name:web");
-        let c: Value =
-            parse(br#"{"at": [0, 0], "floating": false, "workspace": {"id": -98, "name": "special:magic"}}"#).unwrap();
-        assert_eq!(origin_of(&c).unwrap().workspace, "special:magic");
+            parse(br#"{"at": [0, 0], "floating": false, "monitor": 0, "workspace": {"id": -98, "name": "special:magic"}}"#).unwrap();
+        assert_eq!(origin_of(&c, &monitors).unwrap().workspace, "special:magic");
+    }
+
+    #[test]
+    fn lists_the_occupied_workspaces_on_a_monitor() {
+        let ws = json(
+            r#"[{"name": "1", "monitor": "zr-0", "windows": 2}, {"name": "5", "monitor": "zr-0", "windows": 0},
+                {"name": "web", "monitor": "zr-0", "windows": 1}, {"name": "2", "monitor": "eDP-1", "windows": 1}]"#,
+        );
+        assert_eq!(occupied_on_of(&ws, "zr-0").unwrap(), ["1", "name:web"]);
+    }
+
+    #[test]
+    fn finds_a_workspace_by_selector_and_misses_a_gone_one() {
+        let ws = json(
+            r#"[{"id": 1, "name": "1", "monitor": "eDP-1"}, {"id": 9, "name": "web", "monitor": "zr-0"},
+                {"id": -98, "name": "special:magic", "monitor": "eDP-1"}]"#,
+        );
+        assert_eq!(
+            workspace_monitor_of(&ws, "1").unwrap().as_deref(),
+            Some("eDP-1")
+        );
+        assert_eq!(
+            workspace_monitor_of(&ws, "name:web").unwrap().as_deref(),
+            Some("zr-0")
+        );
+        assert_eq!(
+            workspace_monitor_of(&ws, "special:magic")
+                .unwrap()
+                .as_deref(),
+            Some("eDP-1")
+        );
+        assert_eq!(workspace_monitor_of(&ws, "2").unwrap(), None);
     }
 
     #[test]
