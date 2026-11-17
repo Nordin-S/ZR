@@ -12,7 +12,8 @@ using UnityEngine;
 ///
 /// Either hand holds it (ZrInput.Grabbing: a controller's grip, a tracked hand closed round it or pinching) once it
 /// closes within reach of the ball, or of it in the fox's mouth; letting go throws it with the hand's velocity over
-/// its last tenth of a second. Aimed at with the right ray it glows, pulsing faster as the ray nears it, and snaps the
+/// its last tenth of a second. A tracked hand that leaves the cameras' view keeps it until it is seen open again, so
+/// a wind-up behind the head still throws. Aimed at with the right ray it glows, pulsing faster as the ray nears it, and snaps the
 /// pointer's dot onto it; then the grip, a fist or a pinch calls it into the right hand from afar.
 [DefaultExecutionOrder(100)]  // after ZrPet's LateUpdate, which poses the head the ball sits in
 public class ZrBall : MonoBehaviour
@@ -34,6 +35,16 @@ public class ZrBall : MonoBehaviour
     // fastest Span-second stretch over the last Peak seconds instead, times HandBoost. First guesses, each logged.
     const float Reach = 0.12f, CatchFor = 0.3f, ThrowSpeed = 1.2f, Track = 0.1f, ThrowBoost = 1.3f, MostSpeed = 12;
     const float Peak = 0.2f, Span = 0.06f, HandBoost = 1.2f;
+    // Holding hand out of the cameras' view (the user's ask, 2026-11-17: it dropped the ball mid wind-up): the ball
+    // stays where the hand was last seen, in tracking space, until the hand is back. Only if it stays away HandGone
+    // seconds (put down out of view) does the ball fall. A hand seen again often comes back already opening, the swing
+    // done out of view: let go within SeenFor of its coming back, the ball stays in it that long, so the throw has the
+    // follow-through to be measured by (at once, it had one sample and fell straight down, 2026-11-17).
+    // Such a late throw is measured on a hand past its release, slowing and dropping: its speed times LateBoost, aimed
+    // at least LateUp above level. First guesses from one throw (2026-11-17: peak 2.9 m/s, 53 deg down, against
+    // 10.7 m/s for a throw let go in view), each logged. It goes where the user looks: the follow-through's own way
+    // crosses the body and missed (the user, 2026-11-17); the log has how far off it and the swing would have been.
+    const float HandGone = 5, SeenFor = 0.1f, LateBoost = 2.5f, LateUp = 25;
     // Aiming at it (the user's design, 2026-11-11: at a distance with hands it was hard to tell whether a grab would
     // take it). Dim at rest, no glow; the right ray passing within GlowFrom of it, it glows and pulses, slowly at
     // PulseSlow times a second there, faster toward PulseFast and brighter the nearer the ray; within SnapNear (never
@@ -42,6 +53,10 @@ public class ZrBall : MonoBehaviour
     // fist or a pinch calls it into the right hand, in SummonFor, from up to SummonFar away.
     const float GlowFrom = 1, PulseSlow = 0.6f, PulseFast = 4, SnapNear = 0.1f, SnapDegrees = 3, SnapKeep = 1.5f;
     const float SnapGrace = 0.3f, SummonFar = 10, SummonFor = 0.25f;
+    // The aiming ray (zr/AimRay; the user's ask, 2026-11-17: the glow alone still made it hard to aim): from the right
+    // ray's start toward the ball once the ray points within RayDegrees of it, fuller the nearer, full when snapped;
+    // it reaches as far as the ball, ending just short of it when snapped. In and out over about RayFor seconds.
+    const float RayDegrees = 20, RayFor = 0.2f;
     // Its brightness at rest, against held, flying or aimed at (1).
     const float RestStrength = 0.6f;
     // Into the fox's mouth over TakeFor; off the deck in the Void by Lost, it comes back by the user (in the Hub, out
@@ -83,11 +98,22 @@ public class ZrBall : MonoBehaviour
     readonly bool[] closed = new bool[2];
     readonly float[] closedAt = { -9, -9 };
     readonly Vector3[] lastAt = new Vector3[2];
+    // When each holding hand went out of view (-1: in view), and where it was in tracking space.
+    readonly float[] lostAt = { -1, -1 }, backAt = { -1, -1 };
+    // Each hand let go before it had been in view SeenFor: a late throw.
+    readonly bool[] late = new bool[2];
+    readonly Vector3[] lostWhere = new Vector3[2];
     const int PathLength = 32;
     readonly Vector3[] path = new Vector3[PathLength];
     readonly float[] pathAt = new float[PathLength];
     int pathCount;
     bool gripWas, takesRight, rightNear, snapped;
+    MeshRenderer ray;
+    Material rayMat;
+    Vector3 rayStart, rayEnd;
+    float rayWant, rayShown, rayHot;
+    static readonly int RayStartId = Shader.PropertyToID("_Start"), RayEndId = Shader.PropertyToID("_End"),
+        RayStrengthId = Shader.PropertyToID("_Strength"), RayHotId = Shader.PropertyToID("_Hot");
     float aimed, snappedAt = -9, pulse;
     Transform sphere, spot, halo;
     Material ballMat, spotMat, haloMat;
@@ -125,6 +151,7 @@ public class ZrBall : MonoBehaviour
         b.spot = b.Part(PrimitiveType.Quad, null, shader, 1, out b.spotMat);
         UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(b.spot.gameObject, scene);
         b.spot.rotation = Quaternion.Euler(90, 0, 0);
+        b.MakeRay(scene);
         b.sound = go.AddComponent<AudioSource>();
         b.sound.playOnAwake = false;
         b.sound.spatialBlend = 1;
@@ -146,6 +173,33 @@ public class ZrBall : MonoBehaviour
         Debug.Log($"zr: ball made, {(b.solids ? "meeting the environment's shapes" : "on a flat floor")}");
         instance = b;
         return b;
+    }
+
+    // One quad that zr/AimRay lays out between two points, in `scene` like the spot. Without its shader, no ray.
+    void MakeRay(UnityEngine.SceneManagement.Scene scene)
+    {
+        var shader = Resources.Load<Shader>("Ball/ZrAimRay");
+        if (shader == null)
+        {
+            Debug.LogWarning("zr: ball's aiming ray off: no shader");
+            return;
+        }
+        var mesh = new Mesh { name = "zr aim ray" };
+        mesh.vertices = new Vector3[4];
+        mesh.uv = new[] { new Vector2(0, -1), new Vector2(0, 1), new Vector2(1, -1), new Vector2(1, 1) };
+        mesh.triangles = new[] { 0, 1, 2, 2, 1, 3 };
+        // Where it is drawn comes from the shader, so the mesh's own place means nothing: never culled.
+        mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 10000);
+        var go = new GameObject("Ball aim ray");
+        UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        ray = go.AddComponent<MeshRenderer>();
+        rayMat = new Material(shader);
+        rayMat.SetColor("_Color", ballMat.GetColor("_Color"));
+        ray.sharedMaterial = rayMat;
+        ray.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        ray.receiveShadows = false;
+        ray.enabled = false;
     }
 
     Transform Part(PrimitiveType type, Transform parent, Shader shader, int mode, out Material material)
@@ -379,14 +433,50 @@ public class ZrBall : MonoBehaviour
             {
                 if (hand)
                 {
+                    if (lostAt[i] >= 0)
+                    {
+                        // From the last place seen to here is no motion of the hand's: the throw is measured from
+                        // what follows.
+                        Debug.Log($"zr: ball's hand back in view after {Time.time - lostAt[i]:F2} s ({how})");
+                        lostAt[i] = -1;
+                        backAt[i] = Time.time;
+                        pathCount = 0;
+                    }
                     transform.position = at;
                     Record(at);
+                    float seen = Time.time - backAt[i];
+                    if (grab)
+                        late[i] = false;
+                    else if (backAt[i] >= 0 && seen < SeenFor)
+                        late[i] = true;
+                    else
+                    {
+                        // The swing: from where the hand was last seen to where it came back.
+                        Vector3? swing = late[i] && pathCount > 0
+                            ? path[pathCount - 1] - rig.trackingSpace.TransformPoint(lostWhere[i]) : null;
+                        LetGo(backAt[i] < 0 || seen > 1 ? how : $"{how}, in view again {seen:F2} s", controller, swing);
+                        late[i] = false;
+                    }
                 }
-                if (!grab)
-                    LetGo(how, controller);
+                else if (lostAt[i] < 0)
+                {
+                    lostAt[i] = Time.time;
+                    lostWhere[i] = rig.trackingSpace.InverseTransformPoint(transform.position);
+                    Debug.Log($"zr: ball's hand out of view, still held ({(left ? "left" : "right")})");
+                }
+                else if (Time.time - lostAt[i] > HandGone)
+                {
+                    lostAt[i] = -1;
+                    pathCount = 0;
+                    LetGo($"hand out of view {HandGone:F0} s", false, null);
+                }
+                else
+                    transform.position = rig.trackingSpace.TransformPoint(lostWhere[i]);
                 lastAt[i] = at;
                 continue;
             }
+            lostAt[i] = backAt[i] = -1;
+            late[i] = false;
             // Swept from where the hand was, so a quick snatch doesn't pass it between two frames.
             if (grab && Time.time - closedAt[i] <= CatchFor && (Free || Held == Holder.Pet || Held == Holder.Iris) &&
                 Near(lastAt[i] == default ? at : lastAt[i], at, transform.position) < Reach + Radius)
@@ -407,7 +497,8 @@ public class ZrBall : MonoBehaviour
         Debug.Log($"zr: ball {what} ({(hand == Holder.Left ? "left" : "right")}, {how})");
     }
 
-    void LetGo(string how, bool controller)
+    /// `swing` is given for a late throw (SeenFor): where the hand went while out of view.
+    void LetGo(string how, bool controller, Vector3? swing)
     {
         Vector3 last = HandVelocity(Track, 0), peak = last;
         for (float ago = 0; ago <= Peak - Span; ago += 0.02f)
@@ -418,6 +509,19 @@ public class ZrBall : MonoBehaviour
         }
         Vector3 v = Vector3.ClampMagnitude(controller ? last * ThrowBoost : peak * HandBoost, MostSpeed);
         how += $", last {Track:F1} s {last.magnitude:F1} m/s, peak {peak.magnitude:F1}";
+        if (swing is Vector3 moved)
+        {
+            Vector3 look = Vector3.ProjectOnPlane(rig.centerEyeAnchor.forward, Vector3.up);
+            if (look.sqrMagnitude < 1e-4f)
+                look = Vector3.ProjectOnPlane(rig.trackingSpace.forward, Vector3.up);
+            Vector3 through = Vector3.ProjectOnPlane(peak, Vector3.up), across = Vector3.ProjectOnPlane(moved, Vector3.up);
+            float measured = Mathf.Atan2(peak.y, through.magnitude) * Mathf.Rad2Deg;
+            float lift = Mathf.Max(measured, LateUp) * Mathf.Deg2Rad;
+            v = Mathf.Min(peak.magnitude * LateBoost, MostSpeed) * (look.normalized * Mathf.Cos(lift) + Vector3.up * Mathf.Sin(lift));
+            // Off the look, + to the right: where the follow-through and the swing would have sent it.
+            how += $", late: measured {measured:F0} deg up, follow-through {Vector3.SignedAngle(look, through, Vector3.up):F0} deg off the look, " +
+                   $"swing {Vector3.SignedAngle(look, across, Vector3.up):F0} ({across.magnitude:F2} m)";
+        }
         Held = Holder.None;
         velocity = v;
         float s = v.magnitude;
@@ -473,6 +577,7 @@ public class ZrBall : MonoBehaviour
     void Aim()
     {
         aimed = 0;
+        rayWant = 0;
         bool was = snapped;
         snapped = false;
         if (Free && ZrInput.HasRay && !ZrHandMenu.TakesRight && !ZrKeyboard.TakesRight)
@@ -486,6 +591,9 @@ public class ZrBall : MonoBehaviour
                 float snap = Mathf.Max(SnapNear, along * Mathf.Tan(SnapDegrees * Mathf.Deg2Rad));
                 snapped = miss <= (was ? snap * SnapKeep : snap);
                 aimed = snapped ? 1 : Mathf.Clamp01(1 - (miss - snap) / Mathf.Max(GlowFrom - snap, 0.01f));
+                rayWant = snapped ? 1 : Mathf.Max(aimed, Mathf.SmoothStep(0, 1, 1 - Vector3.Angle(ray.direction, to) / RayDegrees));
+                rayStart = ray.origin;
+                rayEnd = snapped ? transform.position - to.normalized * Radius * 2 : ray.origin + ray.direction * along;
                 if (snapped)
                 {
                     snappedAt = Time.time;
@@ -659,6 +767,22 @@ public class ZrBall : MonoBehaviour
         spot.position = new Vector3(p.x, area.Floor + 0.003f, p.z);
         spot.localScale = Vector3.one * (0.14f + h * 0.12f);
         spotMat.SetFloat("_Strength", 0.5f * Mathf.Exp(-h * 1.2f));
+        ShowRay(dt);
+    }
+
+    void ShowRay(float dt)
+    {
+        if (ray == null)
+            return;
+        rayShown = Mathf.MoveTowards(rayShown, rayWant, dt / RayFor);
+        rayHot = Mathf.MoveTowards(rayHot, snapped ? 1 : 0, dt / RayFor);
+        ray.enabled = rayShown > 0.002f;
+        if (!ray.enabled)
+            return;
+        rayMat.SetVector(RayStartId, rayStart);
+        rayMat.SetVector(RayEndId, rayEnd);
+        rayMat.SetFloat(RayStrengthId, Mathf.SmoothStep(0, 1, rayShown));
+        rayMat.SetFloat(RayHotId, rayHot);
     }
 
     // A soft, hollow tock, falling a little in pitch, with a high glassy tick on top.
